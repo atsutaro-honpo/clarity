@@ -1,0 +1,1619 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  type AIBridgeStateSnapshot,
+  ClarityAIBridgeClient,
+  VOXEL_HOTBAR_PRESETS,
+  type CameraMode,
+  type CharacterAppearance,
+  type ConsoleLogEntry,
+  DEFAULT_CHARACTER_APPEARANCE,
+  ENGINE_VERSION,
+  type EngineSnapshot,
+  type FrameProfileStats,
+  GameEngine,
+  type GizmoMode,
+  type HudState,
+  RapierPhysics,
+  type RenderStats,
+  SimpleAABBPhysics,
+  type VariableValue,
+  type VoxelBlockPreset,
+  createDefaultBehavior,
+  createEntity,
+  getVoxelBlockIcons,
+  isEditableTarget,
+  normalizeCharacterAppearance,
+} from './engine';
+import { SandboxGame } from './games/SandboxGame';
+import { TUTORIAL_SCENES, type TutorialDefinition } from './games/TutorialScenes';
+import {
+  createWorldPresetScene,
+  type TimeOfDayKey,
+  type WorldBiomeKey,
+} from './games/WorldPresets';
+import {
+  DebugPanel,
+  type GameKey,
+  type PartPresetKey,
+  type PhysicsKey,
+} from './components/DebugPanel';
+import {
+  UI_EXPERIENCE_MODES,
+  type UIExperienceMode,
+} from './components/editor/editorStyles';
+import { HelpTooltipLayer } from './components/HelpTooltipLayer';
+import { ObjectBrowser } from './components/ObjectBrowser';
+import { CharacterStudioModal } from './components/CharacterStudioModal';
+import { AssetBrowserDrawer, type StampTarget } from './components/AssetBrowserDrawer';
+import { UIWidgetOverlay } from './components/UIWidgetOverlay';
+import {
+  INITIAL_HUD,
+  INITIAL_SNAPSHOT,
+  createGameByKey,
+  createPresetOptions,
+} from './components/editor/partPresets';
+import { getAssetById } from './games/AssetCatalog';
+import { decodeProjectFromHash } from './utils/shareUrl';
+import {
+  clearAutosave,
+  formatAutosaveTime,
+  loadAutosave,
+  saveAutosave,
+  type AutosaveRecord,
+} from './utils/autosave';
+
+const PerfStatsPill: React.FC<{ engineRef: React.MutableRefObject<GameEngine | null> }> =
+  React.memo(({ engineRef }) => {
+    const [stats, setStats] = useState<RenderStats>({
+      fps: 60,
+      drawCalls: 0,
+      triangles: 0,
+      geometries: 0,
+    });
+
+    useEffect(() => {
+      const timer = window.setInterval(() => {
+        if (engineRef.current) {
+          setStats(engineRef.current.getRenderStats());
+        }
+      }, 500);
+      return () => window.clearInterval(timer);
+    }, [engineRef]);
+
+    return (
+      <span style={{ color: '#cbd5e1', fontWeight: 500 }}>
+        {stats.fps} FPS · {stats.drawCalls} DC · {stats.triangles} tris
+      </span>
+    );
+  });
+
+const FrameProfilerCard: React.FC<{
+  engineRef: React.MutableRefObject<GameEngine | null>;
+  isPlaying: boolean;
+  timeScale: number;
+  isPaused: boolean;
+}> = React.memo(({ engineRef, isPlaying, timeScale, isPaused }) => {
+  const [profile, setProfile] = useState<FrameProfileStats>({
+    physicsMs: 0,
+    logicMs: 0,
+    renderMs: 0,
+    totalMs: 0,
+  });
+
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    return engine.onProfileChange(setProfile);
+  }, [engineRef]);
+
+  const sum = Math.max(0.01, profile.physicsMs + profile.logicMs + profile.renderMs);
+  const pPct = (profile.physicsMs / sum) * 100;
+  const lPct = (profile.logicMs / sum) * 100;
+  const rPct = (profile.renderMs / sum) * 100;
+
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        left: 12,
+        bottom: 46,
+        zIndex: 7,
+        width: 286,
+        padding: '8px 10px',
+        borderRadius: 8,
+        background: 'rgba(15, 23, 42, 0.88)',
+        border: '1px solid rgba(56, 189, 248, 0.45)',
+        backdropFilter: 'blur(6px)',
+        color: '#e2e8f0',
+        fontSize: 11,
+        fontFamily: 'ui-monospace, Menlo, Consolas, monospace',
+        pointerEvents: 'none',
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+        <strong style={{ color: '#38bdf8' }}>⏱ Frame Profiler (10Hz)</strong>
+        <span style={{ color: profile.totalMs > 16.6 ? '#fca5a5' : '#86efac' }}>
+          {profile.totalMs.toFixed(2)} ms / 16.6ms
+        </span>
+      </div>
+      <div
+        style={{
+          display: 'flex',
+          width: '100%',
+          height: 8,
+          borderRadius: 4,
+          overflow: 'hidden',
+          background: '#1e293b',
+          marginBottom: 5,
+        }}
+      >
+        <div style={{ width: `${pPct}%`, background: '#22d3ee' }} />
+        <div style={{ width: `${lPct}%`, background: '#f59e0b' }} />
+        <div style={{ width: `${rPct}%`, background: '#10b981' }} />
+      </div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, marginBottom: 6 }}>
+        <span style={{ color: '#67e8f9' }}>■ Phys {profile.physicsMs.toFixed(2)}</span>
+        <span style={{ color: '#fcd34d' }}>■ Logic/Py {profile.logicMs.toFixed(2)}</span>
+        <span style={{ color: '#6ee7b7' }}>■ Render {profile.renderMs.toFixed(2)}</span>
+      </div>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 3,
+          fontSize: 9.5,
+          color: '#cbd5e1',
+          borderTop: '1px solid #1e293b',
+          paddingTop: 4,
+        }}
+      >
+        <span style={{ color: '#94a3b8' }}>Input</span>
+        <span>→</span>
+        <span style={{ color: '#67e8f9' }}>Physics</span>
+        <span>→</span>
+        <span style={{ color: '#fcd34d' }}>4-Phase</span>
+        <span>→</span>
+        <span style={{ color: '#6ee7b7' }}>Render</span>
+        <span style={{ marginLeft: 'auto', color: '#7dd3fc' }}>
+          {isPlaying ? (isPaused ? 'PAUSED' : `${timeScale}x`) : 'EDIT'}
+        </span>
+      </div>
+    </div>
+  );
+});
+
+export const App: React.FC = () => {
+  const canvasContainerRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<GameEngine | null>(null);
+  const aiBridgeRef = useRef<ClarityAIBridgeClient | null>(null);
+
+  const [hud, setHud] = useState<HudState>(INITIAL_HUD);
+  const [aiBridgeState, setAiBridgeState] = useState<AIBridgeStateSnapshot>({
+    status: 'disconnected',
+    url: 'ws://127.0.0.1:4175',
+    lastError: null,
+    lastToolName: null,
+    lastToolAt: null,
+    toolCallCount: 0,
+    lastDiff: null,
+    recentActivities: [],
+  });
+  const [snapshot, setSnapshot] = useState<EngineSnapshot>(INITIAL_SNAPSHOT);
+  const [variables, setVariables] = useState<Record<string, VariableValue>>({});
+  const prevModeRef = useRef<EngineSnapshot['mode']>(INITIAL_SNAPSHOT.mode);
+  const [activeGame, setActiveGame] = useState<GameKey>('sandbox');
+  const [activePhysics, setActivePhysics] = useState<PhysicsKey>('aabb');
+  const [activeTutorial, setActiveTutorial] = useState<TutorialDefinition | null>(
+    TUTORIAL_SCENES[0]
+  );
+  const [completedSteps, setCompletedSteps] = useState<Record<number, boolean>>({});
+  const [showTutorialGuide, setShowTutorialGuide] = useState(true);
+  const [showEditorPanel, setShowEditorPanel] = useState(true);
+  const [uiMode, setUIMode] = useState<UIExperienceMode>(() => {
+    try {
+      if (typeof window !== 'undefined') {
+        const saved = window.localStorage.getItem('clarity_ui_mode_v1');
+        if (saved === 'beginner' || saved === 'standard' || saved === 'engineer') {
+          return saved;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'standard';
+  });
+  const handleChangeUIMode = useCallback((next: UIExperienceMode): void => {
+    setUIMode(next);
+    try {
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem('clarity_ui_mode_v1', next);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+  const [showObjectBrowser, setShowObjectBrowser] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1120 : false
+  );
+  const [showAssetBrowser, setShowAssetBrowser] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1120 : false
+  );
+  const [stampTarget, setStampTarget] = useState<StampTarget>(null);
+  const [characterStudioState, setCharacterStudioState] = useState<{
+    open: boolean;
+    targetEntityId: string | null;
+  }>({ open: false, targetEntityId: null });
+  const [playOnlyMode, setPlayOnlyMode] = useState(false);
+  const [voxelIcons] = useState<Record<VoxelBlockPreset, string>>(() => getVoxelBlockIcons());
+  const [pendingAutosave, setPendingAutosave] = useState<AutosaveRecord | null>(null);
+  const [lastAutosaveAt, setLastAutosaveAt] = useState<number | null>(null);
+  const [consoleLogs, setConsoleLogs] = useState<readonly ConsoleLogEntry[]>([]);
+  const autosaveArmedRef = useRef(false);
+
+  const getScene = useCallback(() => engineRef.current?.scene ?? null, []);
+
+  useEffect(() => {
+    if (prevModeRef.current !== 'play' && snapshot.mode === 'play') {
+      setShowTutorialGuide(false);
+      setStampTarget(null);
+    }
+    prevModeRef.current = snapshot.mode;
+  }, [snapshot.mode]);
+
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (!stampTarget) {
+      engine.setViewportClickInterceptor(null);
+      return;
+    }
+
+    engine.setViewportClickInterceptor((point) => {
+      const snap = engine.getSnapshot().gridSnap;
+      const sx = snap ? Math.round(point.x / snap) * snap : point.x;
+      const sz = snap ? Math.round(point.z / snap) * snap : point.z;
+      const sy = point.y;
+
+      if (stampTarget.kind === 'asset') {
+        const asset = getAssetById(stampTarget.id);
+        if (!asset) return false;
+        engine.spawnEntitiesBatch(asset.buildEntities(sx, sy, sz));
+        return true;
+      }
+
+      if (stampTarget.kind === 'prefab') {
+        engine.spawnPrefabAt(stampTarget.name, { x: sx, y: sy + 0.8, z: sz });
+        return true;
+      }
+      return false;
+    });
+
+    return () => {
+      engine.setViewportClickInterceptor(null);
+    };
+  }, [stampTarget]);
+
+  // Edit モードの 1.5 秒デバウンス自動保存（初回ロードで過去データを上書きしない）
+  useEffect(() => {
+    if (playOnlyMode || snapshot.mode !== 'edit') return;
+    if (pendingAutosave) return;
+    if (snapshot.history.pastCount > 0) {
+      autosaveArmedRef.current = true;
+    }
+    if (!autosaveArmedRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      const engine = engineRef.current;
+      if (!engine || engine.getMode() !== 'edit') return;
+      const now = Date.now();
+      const ok = saveAutosave({
+        savedAt: now,
+        projectJson: engine.exportProjectJSON(),
+        activeTutorialId: activeTutorial?.id ?? null,
+      });
+      if (ok) setLastAutosaveAt(now);
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [snapshot, activeTutorial, playOnlyMode, pendingAutosave]);
+
+  useEffect(() => {
+    const container = canvasContainerRef.current;
+    if (!container) return;
+
+    const engine = new GameEngine({
+      container,
+      physics: new SimpleAABBPhysics(),
+      game: new SandboxGame(),
+      initialCameraMode: '3d',
+    });
+    engineRef.current = engine;
+
+    const unsubHud = engine.onHudChange(setHud);
+    const unsubSnap = engine.onSnapshotChange(setSnapshot);
+    const unsubVars = engine.onVariablesChange(setVariables);
+    const unsubConsole = engine.onConsoleChange(setConsoleLogs);
+    const aiBridge = new ClarityAIBridgeClient(engine, {
+      resolveAsset: (assetId, x, y, z) =>
+        getAssetById(assetId)?.buildEntities(x, y, z) ?? null,
+      confirmAction: (_tool, summaryJa) =>
+        typeof window !== 'undefined' ? window.confirm(summaryJa) : false,
+    });
+    aiBridgeRef.current = aiBridge;
+    const unsubBridge = aiBridge.onChange(setAiBridgeState);
+
+    void engine.start().then(async () => {
+      try {
+        if (typeof window !== 'undefined') {
+          const savedWater = window.localStorage.getItem('blocka_realistic_water_v1');
+          if (savedWater === '0' || savedWater === 'false') {
+            engine.setRealisticWater(false);
+          } else if (savedWater === '1' || savedWater === 'true') {
+            engine.setRealisticWater(true);
+          }
+          const savedEnv = window.localStorage.getItem('blocka_realistic_env_v1');
+          if (savedEnv === '0' || savedEnv === 'false') {
+            engine.setRealisticEnvironment(false);
+          } else if (savedEnv === '1' || savedEnv === 'true') {
+            engine.setRealisticEnvironment(true);
+          }
+        }
+      } catch {
+        // localStorage 利用不可環境では既定値を使用
+      }
+
+      // 単体 HTML / Tauri EXE 埋め込み (<script id="blocka-project">) または #play=... 共有リンクで開かれた場合はプレイ専用フルスクリーンモードで自動起動
+      const embeddedProjectEl =
+        typeof document !== 'undefined' ? document.getElementById('blocka-project') : null;
+      const embeddedJson =
+        embeddedProjectEl?.textContent?.trim() &&
+        embeddedProjectEl.getAttribute('type') === 'application/json'
+          ? embeddedProjectEl.textContent.trim()
+          : null;
+      const sharedJson =
+        embeddedJson ?? (await decodeProjectFromHash(window.location.hash).catch(() => null));
+      if (sharedJson) {
+        setPlayOnlyMode(true);
+        setShowEditorPanel(false);
+        setActiveTutorial(null);
+        engine.importProjectJSON(sharedJson);
+        engine.play();
+        return;
+      }
+
+      // 通常起動時は 3D アクション冒険マップチュートリアルを読み込む
+      const firstTutorial = TUTORIAL_SCENES[0];
+      if (firstTutorial.createSceneJSON) {
+        engine.importSceneJSON(JSON.stringify(firstTutorial.createSceneJSON()));
+      }
+      engine.setCameraMode(firstTutorial.cameraMode);
+
+      // 前回の自動保存データがあれば非ブロッキング復元バナーを表示
+      const saved = loadAutosave();
+      if (saved) {
+        setPendingAutosave(saved);
+      }
+    });
+
+    return () => {
+      unsubHud();
+      unsubSnap();
+      unsubVars();
+      unsubConsole();
+      unsubBridge();
+      aiBridge.disconnect();
+      aiBridgeRef.current = null;
+      engine.dispose();
+      engineRef.current = null;
+    };
+  }, []);
+
+  // エディタショートカット（Ctrl+Z/Y, Ctrl+D 複製, Delete 削除, W/E/R ギズモ切替, Esc 選択解除）
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (
+        isEditableTarget(event.target) ||
+        isEditableTarget(document.activeElement)
+      ) {
+        return;
+      }
+
+      const engine = engineRef.current;
+      if (!engine) return;
+
+      const mod = event.ctrlKey || event.metaKey;
+      const key = event.key.toLowerCase();
+
+      if (mod) {
+        if (key === 'z' && !event.shiftKey) {
+          event.preventDefault();
+          engine.undo();
+        } else if (key === 'y' || (key === 'z' && event.shiftKey)) {
+          event.preventDefault();
+          engine.redo();
+        } else if (key === 'd' && engine.getMode() === 'edit') {
+          if (engine.getSnapshot().selectedEntityIds.length > 0) {
+            event.preventDefault();
+            engine.duplicateSelectedEntities();
+          }
+        }
+        return;
+      }
+
+      // Edit モード専用ショートカット
+      if (engine.getMode() !== 'edit') {
+        if (event.code.startsWith('Digit')) {
+          const idx = Number(event.code.replace('Digit', '')) - 1;
+          if (idx >= 0 && idx < VOXEL_HOTBAR_PRESETS.length) {
+            engine.setActiveVoxelBlock(VOXEL_HOTBAR_PRESETS[idx]);
+          }
+        }
+        return;
+      }
+
+      if (event.key === 'Delete' || event.key === 'Backspace') {
+        if (engine.getSnapshot().selectedEntityIds.length > 0) {
+          event.preventDefault();
+          engine.removeSelectedEntities();
+        }
+      } else if (event.key === 'Escape') {
+        setStampTarget(null);
+        engine.selectEntity(null);
+      } else if (key === 'f') {
+        engine.focusSelectedEntity();
+      } else if (key === 'w') {
+        engine.setGizmoMode('translate');
+      } else if (key === 'e') {
+        engine.setGizmoMode('rotate');
+      } else if (key === 'r') {
+        engine.setGizmoMode('scale');
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  const handleSelectGame = (key: GameKey): void => {
+    setActiveGame(key);
+    setActiveTutorial(null);
+    engineRef.current?.setGame(createGameByKey(key));
+  };
+
+  const handleLoadTutorial = (tutorial: TutorialDefinition): void => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    setActiveTutorial(tutorial);
+    setCompletedSteps({});
+    setShowTutorialGuide(true);
+
+    if (tutorial.recommendedPhysics) {
+      setActivePhysics(tutorial.recommendedPhysics);
+      const nextPhys =
+        tutorial.recommendedPhysics === 'rapier'
+          ? new RapierPhysics()
+          : new SimpleAABBPhysics();
+      void engine.setPhysicsEngine(nextPhys);
+    }
+
+    if (tutorial.createCustomGame) {
+      const custom = tutorial.createCustomGame();
+      setActiveGame('sandbox');
+      engine.setGame(custom);
+    } else if (tutorial.createProjectJSON) {
+      setActiveGame('sandbox');
+      engine.setGame(new SandboxGame());
+      engine.importProjectJSON(JSON.stringify(tutorial.createProjectJSON()));
+    } else if (tutorial.createSceneJSON) {
+      setActiveGame('sandbox');
+      engine.setGame(new SandboxGame());
+      engine.importSceneJSON(JSON.stringify(tutorial.createSceneJSON()));
+    }
+    engine.setCameraMode(tutorial.cameraMode);
+  };
+
+  const handleSelectPhysics = (key: PhysicsKey): void => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    setActivePhysics(key);
+    const nextPhysics = key === 'rapier' ? new RapierPhysics() : new SimpleAABBPhysics();
+    void engine.setPhysicsEngine(nextPhysics);
+  };
+
+  const handleSpawnPreset = (preset: PartPresetKey, voxelType?: VoxelBlockPreset): void => {
+    engineRef.current?.addEntity(
+      createPresetOptions(preset, snapshot.entities.length + 1, voxelType)
+    );
+  };
+
+  const handleLoadWorldPreset = (biome: WorldBiomeKey, timeOfDay: TimeOfDayKey): void => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    setActiveGame('sandbox');
+    setActiveTutorial(null);
+    engine.setGame(new SandboxGame());
+    engine.importSceneJSON(JSON.stringify(createWorldPresetScene(biome, timeOfDay)));
+    engine.setCameraMode('3d');
+  };
+
+  const handleApplyCharacter = (
+    entityId: string,
+    name: string,
+    appearance: CharacterAppearance
+  ): void => {
+    engineRef.current?.updateEntity(entityId, {
+      name,
+      renderable: {
+        type: 'character3d',
+        color: appearance.shirtColor,
+        character: appearance,
+      },
+    });
+    setCharacterStudioState({ open: false, targetEntityId: null });
+  };
+
+  const handleSpawnCharacter = (
+    role: 'player' | 'npc',
+    name: string,
+    appearance: CharacterAppearance
+  ): void => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const jitterX = Number(((Math.random() - 0.5) * 3).toFixed(2));
+    const added = engine.addEntity({
+      name,
+      tag: role === 'player' ? 'player' : 'enemy',
+      transform: { x: jitterX, y: 1.5, z: 0, width: 0.9, height: 1.8, depth: 0.75 },
+      renderable: {
+        type: 'character3d',
+        color: appearance.shirtColor,
+        character: appearance,
+      },
+      gravityScale: 1,
+      components:
+        role === 'player'
+          ? { playerControl: createDefaultBehavior('playerControl') }
+          : { patrol: createDefaultBehavior('patrol') },
+    });
+    engine.focusEntity(added.id);
+    setCharacterStudioState({ open: false, targetEntityId: null });
+  };
+
+  const handleSaveCharacterPrefab = (
+    name: string,
+    appearance: CharacterAppearance
+  ): void => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const template = createEntity({
+      name,
+      tag: 'character',
+      transform: { x: 0, y: 1.5, z: 0, width: 0.9, height: 1.8, depth: 0.75 },
+      renderable: {
+        type: 'character3d',
+        color: appearance.shirtColor,
+        character: appearance,
+      },
+      gravityScale: 1,
+    });
+    engine.registerPrefab(name, template);
+  };
+
+  const studioTargetEntity = characterStudioState.targetEntityId
+    ? snapshot.entities.find((e) => e.id === characterStudioState.targetEntityId) ?? null
+    : null;
+
+  return (
+    <div style={{ display: 'flex', width: '100%', height: '100%', overflow: 'hidden' }}>
+      {showObjectBrowser && !playOnlyMode && (
+        <ObjectBrowser
+          mode="dock"
+          entities={snapshot.entities}
+          selectedEntityId={snapshot.selectedEntityId}
+          selectedEntityIds={snapshot.selectedEntityIds}
+          onSelectEntity={(id, additive) => engineRef.current?.selectEntity(id, additive)}
+          onSelectEntities={(ids) => engineRef.current?.selectEntities(ids)}
+          onFocusEntity={(id) => engineRef.current?.focusEntity(id)}
+          onToggleVisible={(id, visible) =>
+            engineRef.current?.updateEntity(id, { renderable: { visible } })
+          }
+          onDuplicateSelected={() => {
+            engineRef.current?.duplicateSelectedEntities();
+          }}
+          onRemoveSelected={() => {
+            engineRef.current?.removeSelectedEntities();
+          }}
+          onGroupSelected={() => {
+            engineRef.current?.groupSelectedEntities();
+          }}
+          onRemoveEntity={(id) => {
+            engineRef.current?.removeEntity(id);
+          }}
+          onOpenCharacterStudio={(entityId) =>
+            setCharacterStudioState({ open: true, targetEntityId: entityId ?? null })
+          }
+          onCloseDock={() => setShowObjectBrowser(false)}
+        />
+      )}
+      {/* Center Column: Scene/Game Viewport + Bottom Project/Asset Browser (Unity 3-pane layout) */}
+      <div
+        style={{
+          flex: 1,
+          minWidth: 0,
+          minHeight: 0,
+          height: '100%',
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+        }}
+      >
+        {/* Viewport + HUD (minWidth: 0 で縮小時にキャンバスが見切れないようにする) */}
+        <div
+          style={{
+            position: 'relative',
+            flex: 1,
+            minWidth: 0,
+            minHeight: 0,
+            overflow: 'hidden',
+            cursor: stampTarget && snapshot.mode === 'edit' ? 'crosshair' : undefined,
+          }}
+        >
+        <div
+          ref={canvasContainerRef}
+          style={{ width: '100%', height: '100%', position: 'relative', overflow: 'hidden' }}
+        />
+
+        {/* Top HUD Bar */}
+        <div
+          style={{
+            position: 'absolute',
+            top: 12,
+            left: 12,
+            right: 12,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 8,
+            pointerEvents: 'none',
+            zIndex: 7,
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              gap: 12,
+              background: 'rgba(15, 23, 42, 0.78)',
+              border: '1px solid rgba(148, 163, 184, 0.25)',
+              backdropFilter: 'blur(6px)',
+              borderRadius: 8,
+              padding: '7px 14px',
+              fontSize: 14,
+              fontWeight: 600,
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 7,
+                paddingRight: 10,
+                borderRight: '1px solid rgba(148, 163, 184, 0.28)',
+              }}
+              title={`Clarity Engine v${ENGINE_VERSION} by atsutaro`}
+            >
+              <img
+                src="./atsutaro-logo.png"
+                alt="atsutaro"
+                style={{ height: 18, width: 'auto', display: 'block', objectFit: 'contain' }}
+              />
+              <span
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  padding: '1px 6px',
+                  borderRadius: 999,
+                  background: 'rgba(56, 189, 248, 0.16)',
+                  border: '1px solid rgba(56, 189, 248, 0.45)',
+                  color: '#7dd3fc',
+                  letterSpacing: 0.3,
+                }}
+              >
+                Clarity v{ENGINE_VERSION}
+              </span>
+            </div>
+            <span>SCORE: {hud.score}</span>
+            <span>TIME: {hud.timeLeft.toFixed(1)}s</span>
+            <span style={{ color: '#38bdf8' }}>
+              {snapshot.mode.toUpperCase()} / {snapshot.cameraMode.toUpperCase()}
+            </span>
+            {uiMode !== 'beginner' && <PerfStatsPill engineRef={engineRef} />}
+            {lastAutosaveAt !== null && snapshot.mode === 'edit' && !playOnlyMode && (
+              <span
+                style={{
+                  fontSize: 11.5,
+                  color: '#86efac',
+                  fontWeight: 500,
+                }}
+                title="ブラウザの localStorage へ自動保存されています"
+              >
+                💾 {formatAutosaveTime(lastAutosaveAt)}
+              </span>
+            )}
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              pointerEvents: 'auto',
+            }}
+          >
+            {playOnlyMode ? (
+              <button
+                type="button"
+                data-help-title="エディタを開く"
+                data-help="プレイ専用モードを終了し、エディタを開いてこのゲームを自由に編集・改造します。"
+                onClick={() => {
+                  setPlayOnlyMode(false);
+                  setShowEditorPanel(true);
+                  engineRef.current?.stopPlay();
+                }}
+                style={{
+                  padding: '7px 13px',
+                  borderRadius: 8,
+                  border: '1px solid #38bdf8',
+                  background: 'rgba(15, 23, 42, 0.85)',
+                  color: '#38bdf8',
+                  fontSize: 14,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                🛠️ Edit / Remix
+              </button>
+            ) : (
+              <>
+                {snapshot.mode === 'edit' ? (
+                  <button
+                    type="button"
+                    data-help-title="テストプレイ開始"
+                    data-help="ゲームを実行してテストプレイを開始します。■ STOP で編集前の状態に自動復元されます。"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      engineRef.current?.play();
+                    }}
+                    style={{
+                      padding: '7px 13px',
+                      borderRadius: 8,
+                      border: '1px solid #10b981',
+                      background: '#047857',
+                      color: '#ffffff',
+                      fontSize: 14,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    ▶ PLAY
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      data-help-title="編集モードへ戻る"
+                      data-help="テストプレイを終了し、PLAY 開始前の編集状態へ戻します。"
+                      onClick={() => engineRef.current?.stopPlay()}
+                      style={{
+                        padding: '7px 12px',
+                        borderRadius: 8,
+                        border: '1px solid #f87171',
+                        background: '#991b1b',
+                        color: '#ffffff',
+                        fontSize: 13.5,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      ■ STOP
+                    </button>
+                    <button
+                      type="button"
+                      data-help-title="一時停止 / 再開"
+                      data-help="Play 中の時間を止めたり再開したりします。"
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        engineRef.current?.setPaused(!snapshot.isPaused);
+                      }}
+                      style={{
+                        padding: '7px 10px',
+                        borderRadius: 8,
+                        border: `1px solid ${snapshot.isPaused ? '#facc15' : '#334155'}`,
+                        background: snapshot.isPaused ? 'rgba(161, 98, 7, 0.85)' : 'rgba(15, 23, 42, 0.85)',
+                        color: '#f8fafc',
+                        fontSize: 13,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {snapshot.isPaused ? '▶ 再開' : '⏸ 停止'}
+                    </button>
+                    <button
+                      type="button"
+                      data-help-title="1フレーム実行 (1/60s)"
+                      data-help="一時停止して正確に 1 固定フレーム（1/60 秒）だけ進めます。"
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        engineRef.current?.stepOneFrame();
+                      }}
+                      style={{
+                        padding: '7px 9px',
+                        borderRadius: 8,
+                        border: '1px solid #334155',
+                        background: 'rgba(15, 23, 42, 0.85)',
+                        color: '#7dd3fc',
+                        fontSize: 12.5,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      ⏭ 1f
+                    </button>
+                    <select
+                      aria-label="再生速度"
+                      title="スローモーション速度切替"
+                      value={String(snapshot.timeScale)}
+                      onChange={(e) => {
+                        e.currentTarget.blur();
+                        engineRef.current?.setTimeScale(Number(e.target.value));
+                      }}
+                      style={{
+                        padding: '6px 6px',
+                        borderRadius: 8,
+                        border: '1px solid #334155',
+                        background: 'rgba(15, 23, 42, 0.9)',
+                        color: snapshot.timeScale < 1 ? '#fde047' : '#e2e8f0',
+                        fontSize: 12.5,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <option value="1">1.0×</option>
+                      <option value="0.5">0.5×</option>
+                      <option value="0.2">0.2×</option>
+                    </select>
+                  </>
+                )}
+                {uiMode !== 'beginner' && (
+                  <button
+                    type="button"
+                    data-help-title="X線デバッグビュー (X-Ray)"
+                    data-help="コライダー枠・速度/重力ベクトル矢印・Raycast 光線・SpatialHashGrid をゼロアロケーションで可視化します。"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      engineRef.current?.setXRayEnabled(!snapshot.xrayEnabled);
+                    }}
+                    style={{
+                      padding: '7px 10px',
+                      borderRadius: 8,
+                      border: `1px solid ${snapshot.xrayEnabled ? '#22d3ee' : '#334155'}`,
+                      background: snapshot.xrayEnabled ? 'rgba(8, 145, 178, 0.4)' : 'rgba(15, 23, 42, 0.85)',
+                      color: snapshot.xrayEnabled ? '#a5f3fc' : '#e2e8f0',
+                      fontSize: 13,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    🦴 X-Ray
+                  </button>
+                )}
+                <button
+                  type="button"
+                  data-help-title="Hierarchy（オブジェクトブラウザ）"
+                  data-help="画面左側に全高の Hierarchy パネルを開閉し、シーン内の全アイテムをツリーやタグ別フォルダで俯瞰します。"
+                  onClick={() => setShowObjectBrowser((v) => !v)}
+                  style={{
+                    padding: '7px 11px',
+                    borderRadius: 8,
+                    border: `1px solid ${showObjectBrowser ? '#38bdf8' : '#334155'}`,
+                    background: showObjectBrowser ? '#0c4a6e' : 'rgba(15, 23, 42, 0.85)',
+                    color: showObjectBrowser ? '#e0f2fe' : '#e2e8f0',
+                    fontSize: 13.5,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  🌳 Hierarchy
+                </button>
+                <button
+                  type="button"
+                  data-help-title="Project / Assets ブラウザ"
+                  data-help="画面下部に内蔵アセット（自然・建築・キャラ/敵・ギミック）と自作 Prefab の一覧を開閉します。地面クリックで連続配置もできます。"
+                  onClick={() => setShowAssetBrowser((v) => !v)}
+                  style={{
+                    padding: '7px 11px',
+                    borderRadius: 8,
+                    border: `1px solid ${showAssetBrowser ? '#fb923c' : '#334155'}`,
+                    background: showAssetBrowser ? '#7c2d12' : 'rgba(15, 23, 42, 0.85)',
+                    color: showAssetBrowser ? '#ffedd5' : '#e2e8f0',
+                    fontSize: 13.5,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  📦 Assets
+                </button>
+                <button
+                  type="button"
+                  data-help-title="Character Studio"
+                  data-help="3D ブロック人形キャラクターをカスタマイズして、プレイヤー・NPC・Prefab としてシーンに追加できます。"
+                  onClick={() =>
+                    setCharacterStudioState({
+                      open: true,
+                      targetEntityId:
+                        snapshot.entities.find((e) => e.id === snapshot.selectedEntityId)
+                          ?.renderable.type === 'character3d'
+                          ? snapshot.selectedEntityId
+                          : null,
+                    })
+                  }
+                  style={{
+                    padding: '7px 11px',
+                    borderRadius: 8,
+                    border: '1px solid #a855f7',
+                    background: 'rgba(88, 28, 135, 0.72)',
+                    color: '#f3e8ff',
+                    fontSize: 13.5,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  🧑 Character
+                </button>
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    background: 'rgba(15, 23, 42, 0.9)',
+                    border: '1px solid #334155',
+                    borderRadius: 8,
+                    padding: 2,
+                    gap: 2,
+                  }}
+                >
+                  {UI_EXPERIENCE_MODES.map((m) => (
+                    <button
+                      key={m.key}
+                      type="button"
+                      data-help-title={`UIモード: ${m.label}`}
+                      data-help={m.help}
+                      onClick={() => handleChangeUIMode(m.key)}
+                      style={{
+                        padding: '4px 8px',
+                        borderRadius: 6,
+                        border: 'none',
+                        background: uiMode === m.key ? '#0284c7' : 'transparent',
+                        color: uiMode === m.key ? '#ffffff' : '#94a3b8',
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {m.emoji} {m.label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  data-help-title="エディタパネル開閉"
+                  data-help="右側のエディタパネルを表示／非表示にして画面を広く使えます。"
+                  onClick={() => setShowEditorPanel((v) => !v)}
+                  style={{
+                    padding: '7px 13px',
+                    borderRadius: 8,
+                    border: '1px solid #334155',
+                    background: 'rgba(15, 23, 42, 0.85)',
+                    color: '#e2e8f0',
+                    fontSize: 14,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {showEditorPanel ? 'Editor ▶' : '◀ Editor'}
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* ゲーム内 UI ウィジェット（ボタン・ラベル・ゲージ・Crosshair・Hotbar・Minimap） */}
+        <UIWidgetOverlay
+          widgets={snapshot.uiWidgets}
+          mode={snapshot.mode}
+          activeVoxelBlock={snapshot.activeVoxelBlock}
+          voxelIcons={voxelIcons}
+          variables={variables}
+          getScene={getScene}
+          onTriggerWidget={(id) => engineRef.current?.triggerUIWidget(id)}
+          onSelectVoxelBlock={(preset) => engineRef.current?.setActiveVoxelBlock(preset)}
+        />
+
+        {(snapshot.xrayEnabled || (uiMode === 'engineer' && snapshot.mode === 'play')) && (
+          <FrameProfilerCard
+            engineRef={engineRef}
+            isPlaying={snapshot.mode === 'play'}
+            timeScale={snapshot.timeScale}
+            isPaused={snapshot.isPaused}
+          />
+        )}
+
+        {/* チュートリアル手順ガイドカード（ステップチェック＆前後チュートリアル切替付き） */}
+        {activeTutorial && (
+          <div
+            style={{
+              position: 'absolute',
+              top: 64,
+              right: 12,
+              width: showTutorialGuide ? 'min(420px, calc(100% - 24px))' : 'auto',
+              maxHeight: 'calc(100% - 120px)',
+              overflowY: 'auto',
+              background: 'rgba(15, 23, 42, 0.9)',
+              border: '1px solid rgba(56, 189, 248, 0.45)',
+              backdropFilter: 'blur(6px)',
+              borderRadius: 10,
+              padding: showTutorialGuide ? '14px 16px' : '8px 12px',
+              zIndex: 6,
+              fontSize: 14,
+              color: '#e2e8f0',
+              boxShadow: '0 6px 20px rgba(0,0,0,0.35)',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <strong style={{ color: '#38bdf8', fontSize: 15 }}>
+                📘 {activeTutorial.title}
+              </strong>
+              <button
+                type="button"
+                data-help-title="チュートリアルガイド表示切替"
+                data-help="手順ガイドカードを折りたたんだり再表示したりします。"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setShowTutorialGuide((v) => !v);
+                }}
+                style={{
+                  background: '#1e293b',
+                  border: '1px solid #334155',
+                  color: '#cbd5e1',
+                  borderRadius: 5,
+                  padding: '4px 10px',
+                  fontSize: 13,
+                  cursor: 'pointer',
+                  flexShrink: 0,
+                }}
+              >
+                {showTutorialGuide ? '隠す' : 'ガイド表示'}
+              </button>
+            </div>
+            {showTutorialGuide && (
+              <>
+                <div style={{ fontSize: 13, color: '#cbd5e1', lineHeight: 1.5, marginTop: 6 }}>
+                  {activeTutorial.controls}
+                </div>
+                <div style={{ margin: '10px 0', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {activeTutorial.steps.map((step, idx) => {
+                    const done = Boolean(completedSteps[idx]);
+                    return (
+                      <div
+                        key={idx}
+                        onClick={() =>
+                          setCompletedSteps((prev) => ({ ...prev, [idx]: !prev[idx] }))
+                        }
+                        style={{
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          gap: 8,
+                          padding: '7px 9px',
+                          borderRadius: 6,
+                          background: done ? 'rgba(16, 185, 129, 0.14)' : 'rgba(30, 41, 59, 0.55)',
+                          border: `1px solid ${done ? 'rgba(16, 185, 129, 0.4)' : 'transparent'}`,
+                          cursor: 'pointer',
+                          fontSize: 14,
+                          lineHeight: 1.55,
+                          opacity: done ? 0.78 : 1,
+                        }}
+                        title="クリックで完了チェック"
+                      >
+                        <span style={{ color: done ? '#34d399' : '#38bdf8', fontWeight: 700 }}>
+                          {done ? '✓' : `${idx + 1}.`}
+                        </span>
+                        <span style={{ textDecoration: done ? 'line-through' : 'none' }}>
+                          {step}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+                {(() => {
+                  const curIdx = TUTORIAL_SCENES.findIndex((t) => t.id === activeTutorial.id);
+                  const prevTut = curIdx > 0 ? TUTORIAL_SCENES[curIdx - 1] : null;
+                  const nextTut =
+                    curIdx >= 0 && curIdx < TUTORIAL_SCENES.length - 1
+                      ? TUTORIAL_SCENES[curIdx + 1]
+                      : null;
+                  return (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                      <button
+                        type="button"
+                        aria-disabled={!prevTut}
+                        data-help-title="前のチュートリアル"
+                        data-help={prevTut ? `「${prevTut.title}」へ切り替えます。` : '最初のチュートリアルです。'}
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          if (prevTut) handleLoadTutorial(prevTut);
+                        }}
+                        style={{
+                          background: '#1e293b',
+                          border: '1px solid #334155',
+                          color: prevTut ? '#e2e8f0' : '#475569',
+                          borderRadius: 5,
+                          padding: '5px 12px',
+                          fontSize: 13,
+                          cursor: prevTut ? 'pointer' : 'not-allowed',
+                        }}
+                      >
+                        ◀ Prev
+                      </button>
+                      <span style={{ fontSize: 13, color: '#cbd5e1' }}>
+                        {curIdx + 1} / {TUTORIAL_SCENES.length}
+                      </span>
+                      <button
+                        type="button"
+                        aria-disabled={!nextTut}
+                        data-help-title="次のチュートリアル"
+                        data-help={nextTut ? `「${nextTut.title}」へ切り替えます。` : '最後のチュートリアルです。'}
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          if (nextTut) handleLoadTutorial(nextTut);
+                        }}
+                        style={{
+                          background: '#0c4a6e',
+                          border: '1px solid #38bdf8',
+                          color: nextTut ? '#f8fafc' : '#475569',
+                          borderRadius: 5,
+                          padding: '5px 12px',
+                          fontSize: 13,
+                          cursor: nextTut ? 'pointer' : 'not-allowed',
+                        }}
+                      >
+                        Next ▶
+                      </button>
+                    </div>
+                  );
+                })()}
+              </>
+            )}
+          </div>
+        )}
+
+        {/* Edit モード時はキャンバス操作を邪魔しない下部バナーを表示 */}
+        {snapshot.mode === 'edit' && hud.message && (
+          <div
+            style={{
+              position: 'absolute',
+              bottom: 14,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              background: 'rgba(15, 23, 42, 0.82)',
+              border: '1px solid rgba(56, 189, 248, 0.35)',
+              borderRadius: 8,
+              padding: '10px 18px',
+              maxWidth: 'calc(100% - 24px)',
+              textAlign: 'center',
+              fontSize: 14,
+              color: '#e2e8f0',
+              pointerEvents: 'none',
+            }}
+          >
+            EDIT MODE — {hud.message}（クリック選択・ギズモ移動後に ▶ PLAY でテスト、■ STOP で復元）
+          </div>
+        )}
+
+        {/* Clear / GameOver Overlay */}
+        {snapshot.mode === 'play' && hud.phase !== 'playing' && (
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              background: 'rgba(10, 15, 28, 0.55)',
+              backdropFilter: 'blur(3px)',
+              gap: 14,
+              pointerEvents: 'auto',
+            }}
+          >
+            <h1 style={{ margin: 0, fontSize: 32, color: '#f8fafc' }}>
+              {hud.phase === 'clear' ? 'STAGE CLEAR!' : 'GAME OVER'}
+            </h1>
+            {hud.message && (
+              <p style={{ margin: 0, fontSize: 16, color: '#cbd5e1' }}>{hud.message}</p>
+            )}
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.restartGame()}
+                style={{
+                  padding: '10px 24px',
+                  borderRadius: 8,
+                  border: '1px solid #38bdf8',
+                  background: '#0284c7',
+                  color: '#ffffff',
+                  fontSize: 16,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                RETRY
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.stopPlay()}
+                style={{
+                  padding: '10px 24px',
+                  borderRadius: 8,
+                  border: '1px solid #64748b',
+                  background: '#1e293b',
+                  color: '#f1f5f9',
+                  fontSize: 16,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                BACK TO EDIT
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Autosave Restore Banner */}
+        {pendingAutosave && snapshot.mode === 'edit' && !playOnlyMode && (
+          <div
+            style={{
+              position: 'absolute',
+              top: 56,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              padding: '8px 14px',
+              borderRadius: 10,
+              background: 'rgba(15, 23, 42, 0.94)',
+              border: '1px solid #38bdf8',
+              color: '#f1f5f9',
+              fontSize: 13,
+              fontWeight: 600,
+              boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+              zIndex: 12,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <span>
+              💾 前回の自動保存データ（{formatAutosaveTime(pendingAutosave.savedAt)}）を復元しますか？
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                const engine = engineRef.current;
+                if (engine) {
+                  engine.importProjectJSON(pendingAutosave.projectJson);
+                  const matchedTut = pendingAutosave.activeTutorialId
+                    ? TUTORIAL_SCENES.find((t) => t.id === pendingAutosave.activeTutorialId) ?? null
+                    : null;
+                  setActiveTutorial(matchedTut);
+                  setLastAutosaveAt(pendingAutosave.savedAt);
+                }
+                autosaveArmedRef.current = true;
+                setPendingAutosave(null);
+              }}
+              style={{
+                padding: '4px 11px',
+                borderRadius: 6,
+                border: '1px solid #38bdf8',
+                background: '#0284c7',
+                color: '#ffffff',
+                fontSize: 12.5,
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              復元する
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                clearAutosave();
+                autosaveArmedRef.current = true;
+                setPendingAutosave(null);
+              }}
+              style={{
+                padding: '4px 10px',
+                borderRadius: 6,
+                border: '1px solid #475569',
+                background: '#1e293b',
+                color: '#cbd5e1',
+                fontSize: 12.5,
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              破棄
+            </button>
+          </div>
+        )}
+
+        {/* Stamp Placement Indicator */}
+        {stampTarget && snapshot.mode === 'edit' && (
+          <div
+            style={{
+              position: 'absolute',
+              bottom: 14,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              padding: '7px 14px',
+              borderRadius: 999,
+              background: 'rgba(124, 45, 18, 0.92)',
+              border: '1px solid #fb923c',
+              color: '#ffedd5',
+              fontSize: 13,
+              fontWeight: 700,
+              boxShadow: '0 6px 18px rgba(0,0,0,0.4)',
+              zIndex: 8,
+            }}
+          >
+            <span>
+              🖌 スタンプ配置中:{' '}
+              {stampTarget.kind === 'asset'
+                ? getAssetById(stampTarget.id)?.name ?? stampTarget.id
+                : stampTarget.name}{' '}
+              — 地面をクリックして連続配置
+            </span>
+            <button
+              type="button"
+              onClick={() => setStampTarget(null)}
+              style={{
+                padding: '2px 9px',
+                borderRadius: 999,
+                border: '1px solid #fdba74',
+                background: '#431407',
+                color: '#ffedd5',
+                fontSize: 12,
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              終了 (Esc)
+            </button>
+          </div>
+        )}
+        </div>
+
+        {/* Bottom Unity-style Project / Asset & Prefab Browser + Console */}
+        {showAssetBrowser && !playOnlyMode && (
+          <AssetBrowserDrawer
+            prefabs={snapshot.prefabs}
+            stampTarget={stampTarget}
+            consoleLogs={consoleLogs}
+            onClearConsole={() => engineRef.current?.clearConsoleLogs()}
+            onSelectEntity={(id) => engineRef.current?.selectEntity(id)}
+            onSetStampTarget={setStampTarget}
+            onSpawnAsset={(assetId) => {
+              const engine = engineRef.current;
+              const asset = getAssetById(assetId);
+              if (!engine || !asset) return;
+              const jitterX = Number(((Math.random() - 0.5) * 6).toFixed(2));
+              const jitterZ = Number(((Math.random() - 0.5) * 6).toFixed(2));
+              engine.spawnEntitiesBatch(asset.buildEntities(jitterX, 0, jitterZ));
+            }}
+            onSpawnPrefab={(name) => engineRef.current?.spawnPrefab(name)}
+            onOpenCharacterStudio={() =>
+              setCharacterStudioState({ open: true, targetEntityId: null })
+            }
+            onClose={() => {
+              setStampTarget(null);
+              setShowAssetBrowser(false);
+            }}
+          />
+        )}
+      </div>
+
+      {/* Right Editor Debug Panel */}
+      {showEditorPanel && (
+        <DebugPanel
+          snapshot={snapshot}
+          uiMode={uiMode}
+          activeGame={activeGame}
+          activePhysics={activePhysics}
+          activeTutorialId={activeTutorial?.id ?? null}
+          onSelectGame={handleSelectGame}
+          onSelectPhysics={handleSelectPhysics}
+          onLoadWorldPreset={handleLoadWorldPreset}
+          onLoadTutorial={handleLoadTutorial}
+          onPlay={() => engineRef.current?.play()}
+          onStopPlay={() => engineRef.current?.stopPlay()}
+          onTogglePause={() => engineRef.current?.setPaused(!snapshot.isPaused)}
+          onUndo={() => {
+            engineRef.current?.undo();
+          }}
+          onRedo={() => {
+            engineRef.current?.redo();
+          }}
+          onChangeCameraMode={(mode: CameraMode) => engineRef.current?.setCameraMode(mode)}
+          onChangeGizmoMode={(mode: GizmoMode) => engineRef.current?.setGizmoMode(mode)}
+          onChangeGridSnap={(snap) => engineRef.current?.setGridSnap(snap)}
+          onToggleBloom={() => engineRef.current?.setBloomEnabled(!snapshot.bloomEnabled)}
+          onToggleRealisticWater={() => {
+            const next = !snapshot.realisticWater;
+            engineRef.current?.setRealisticWater(next);
+            try {
+              if (typeof window !== 'undefined') {
+                window.localStorage.setItem('blocka_realistic_water_v1', next ? '1' : '0');
+              }
+            } catch {
+              // ignore storage errors
+            }
+          }}
+          onToggleRealisticEnvironment={() => {
+            const next = !snapshot.realisticEnvironment;
+            engineRef.current?.setRealisticEnvironment(next);
+            try {
+              if (typeof window !== 'undefined') {
+                window.localStorage.setItem('blocka_realistic_env_v1', next ? '1' : '0');
+              }
+            } catch {
+              // ignore storage errors
+            }
+          }}
+          onSetGraphicsQuality={(quality) => {
+            const isRealistic = quality === 'realistic';
+            engineRef.current?.setRealisticWater(isRealistic);
+            engineRef.current?.setRealisticEnvironment(isRealistic);
+            engineRef.current?.setBloomEnabled(isRealistic);
+            try {
+              if (typeof window !== 'undefined') {
+                window.localStorage.setItem('blocka_realistic_water_v1', isRealistic ? '1' : '0');
+                window.localStorage.setItem('blocka_realistic_env_v1', isRealistic ? '1' : '0');
+              }
+            } catch {
+              // ignore storage errors
+            }
+          }}
+          onSetWaterShaderLab={(params) => engineRef.current?.setWaterShaderLab(params)}
+          onSetSkyShaderLab={(params) => engineRef.current?.setSkyShaderLab(params)}
+          aiBridgeState={aiBridgeState}
+          onConnectAIBridge={(url, token, requireConfirm) => {
+            aiBridgeRef.current?.setRequireConfirm(requireConfirm);
+            aiBridgeRef.current?.connect(url, token);
+          }}
+          onDisconnectAIBridge={() => aiBridgeRef.current?.disconnect()}
+          onSetAIBridgeConfirm={(requireConfirm) =>
+            aiBridgeRef.current?.setRequireConfirm(requireConfirm)
+          }
+          onGetHistoryTimeline={() => engineRef.current?.getHistoryTimeline() ?? []}
+          onPreviewHistorySnapshot={(snap) => engineRef.current?.previewHistorySnapshot(snap)}
+          onToggleDebugColliders={() =>
+            engineRef.current?.setDebugCollidersVisible(!snapshot.debugColliders)
+          }
+          onFocusSelected={() => engineRef.current?.focusSelectedEntity()}
+          onSelectEntity={(id, additive) => engineRef.current?.selectEntity(id, additive)}
+          onDuplicateSelected={() => {
+            engineRef.current?.duplicateSelectedEntities();
+          }}
+          onRemoveSelected={() => {
+            engineRef.current?.removeSelectedEntities();
+          }}
+          onSpawnPreset={handleSpawnPreset}
+          onClearScene={() => engineRef.current?.clearScene()}
+          onUpdateEntity={(id, patch) => {
+            engineRef.current?.updateEntity(id, patch);
+          }}
+          onSetEntityParent={(childId, parentId) => {
+            engineRef.current?.setEntityParent(childId, parentId);
+          }}
+          onSetEntityComponent={(id, key, data) => {
+            engineRef.current?.setEntityComponent(id, key, data);
+          }}
+          onRemoveEntityComponent={(id, key) => {
+            engineRef.current?.removeEntityComponent(id, key);
+          }}
+          onDuplicateEntity={(id) => {
+            engineRef.current?.duplicateEntity(id);
+          }}
+          onRemoveEntity={(id) => {
+            engineRef.current?.removeEntity(id);
+          }}
+          onSavePrefab={(id, name) => {
+            engineRef.current?.saveEntityAsPrefab(id, name);
+          }}
+          onSpawnPrefab={(name) => {
+            engineRef.current?.spawnPrefab(name);
+          }}
+          onRemovePrefab={(name) => {
+            engineRef.current?.removePrefab(name);
+          }}
+          onUpdateEnvironment={(partial) => {
+            engineRef.current?.updateEnvironment(partial);
+          }}
+          onSetMuted={(muted) => {
+            engineRef.current?.setMuted(muted);
+          }}
+          onSetMasterVolume={(vol) => {
+            engineRef.current?.setMasterVolume(vol);
+          }}
+          onSetVariable={(name, value) => {
+            engineRef.current?.setVariable(name, value);
+          }}
+          onDeleteVariable={(name) => {
+            engineRef.current?.deleteVariable(name);
+          }}
+          onAddLevel={(name) => {
+            engineRef.current?.addLevel(name);
+          }}
+          onSwitchLevel={(id) => {
+            engineRef.current?.switchLevel(id, false);
+          }}
+          onDeleteLevel={(id) => {
+            engineRef.current?.deleteLevel(id);
+          }}
+          onAddUIWidget={(options) => {
+            engineRef.current?.addUIWidget(options);
+          }}
+          onUpdateUIWidget={(id, patch) => {
+            engineRef.current?.updateUIWidget(id, patch);
+          }}
+          onRemoveUIWidget={(id) => {
+            engineRef.current?.removeUIWidget(id);
+          }}
+          onExportJSON={() => engineRef.current?.exportProjectJSON() ?? ''}
+          onImportJSON={(json) => engineRef.current?.importProjectJSON(json)}
+          showObjectBrowser={showObjectBrowser}
+          onToggleObjectBrowser={() => setShowObjectBrowser((v) => !v)}
+          onOpenCharacterStudio={(entityId) =>
+            setCharacterStudioState({ open: true, targetEntityId: entityId ?? null })
+          }
+          onSelectEntities={(ids) => engineRef.current?.selectEntities(ids)}
+          onFocusEntity={(id) => engineRef.current?.focusEntity(id)}
+          onGroupSelected={() => engineRef.current?.groupSelectedEntities()}
+          onBulkUpdateEntities={(ids, patch) => engineRef.current?.updateEntitiesBulk(ids, patch)}
+        />
+      )}
+
+      {characterStudioState.open && (
+        <CharacterStudioModal
+          initialName={studioTargetEntity?.name ?? 'Hero Character'}
+          initialAppearance={
+            studioTargetEntity?.renderable.character
+              ? normalizeCharacterAppearance(studioTargetEntity.renderable.character)
+              : DEFAULT_CHARACTER_APPEARANCE
+          }
+          targetEntityId={studioTargetEntity?.id ?? null}
+          onApplyToEntity={handleApplyCharacter}
+          onSpawnCharacter={handleSpawnCharacter}
+          onSavePrefab={handleSaveCharacterPrefab}
+          onClose={() => setCharacterStudioState({ open: false, targetEntityId: null })}
+        />
+      )}
+
+      <HelpTooltipLayer />
+    </div>
+  );
+};
+
+export default App;

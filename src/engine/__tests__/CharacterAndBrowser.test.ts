@@ -1,0 +1,170 @@
+import * as THREE from 'three';
+import { describe, expect, it } from 'vitest';
+import {
+  animateCharacterRig,
+  buildCharacterRig,
+  CHARACTER_PRESETS,
+  createRandomCharacterAppearance,
+  DEFAULT_CHARACTER_APPEARANCE,
+  disposeCharacterRig,
+  getCharacterSignature,
+  normalizeCharacterAppearance,
+} from '../core/CharacterModel';
+import { cloneEntity, createEntity } from '../core/Entity';
+import { Scene } from '../core/Scene';
+import { buildHierarchyTree, groupEntitiesByTag } from '../../components/ObjectBrowser';
+
+describe('CharacterModel & ObjectBrowser helpers', () => {
+  it('normalizes character appearance, generates presets/signatures, and animates procedural rig', () => {
+    expect(CHARACTER_PRESETS.length).toBeGreaterThanOrEqual(6);
+    const norm = normalizeCharacterAppearance({ headScale: 99, bodyWidth: -5 });
+    expect(norm.headScale).toBe(1.5);
+    expect(norm.bodyWidth).toBe(0.7);
+
+    const rand = createRandomCharacterAppearance();
+    expect(rand.shirtColor).toMatch(/^#/);
+
+    const sig1 = getCharacterSignature(DEFAULT_CHARACTER_APPEARANCE);
+    const sig2 = getCharacterSignature({ ...DEFAULT_CHARACTER_APPEARANCE, hatStyle: 'crown' });
+    expect(sig1).not.toBe(sig2);
+
+    const rig = buildCharacterRig(
+      { ...DEFAULT_CHARACTER_APPEARANCE, hatStyle: 'crown', accessory: 'wings' },
+      1.8,
+      { entityId: 'hero_1' }
+    );
+    expect(rig.root).toBeInstanceOf(THREE.Group);
+    expect(rig.root.userData.entityId).toBe('hero_1');
+
+    let meshCount = 0;
+    rig.root.traverse((child) => {
+      if (child instanceof THREE.Mesh) {
+        meshCount++;
+        expect(child.userData.entityId).toBe('hero_1');
+      }
+    });
+    expect(meshCount).toBeGreaterThan(8);
+
+    animateCharacterRig(rig, 0.5, 0, 0, true, 'idle');
+    animateCharacterRig(rig, 0.4, 5, 0, true, 'walk');
+    const walkArm = rig.leftArmPivot.rotation.x;
+    expect(Math.abs(walkArm)).toBeGreaterThan(0.05);
+
+    animateCharacterRig(rig, 0.6, 12, 0, true, 'run');
+    expect(rig.bodyGroup.rotation.x).toBeGreaterThan(0.08);
+
+    animateCharacterRig(rig, 0.7, 2, 6, false, 'jump');
+    expect(rig.leftArmPivot.rotation.x).toBeLessThan(-1);
+
+    expect(() => disposeCharacterRig(rig)).not.toThrow();
+  });
+
+  it('builds smooth rigs for all presets, hats, and accessories without errors', () => {
+    for (const preset of CHARACTER_PRESETS) {
+      const rig = buildCharacterRig(preset.appearance, 1.8, { entityId: `p_${preset.id}` });
+      expect(rig.root).toBeInstanceOf(THREE.Group);
+      let count = 0;
+      rig.root.traverse((child) => {
+        if (child instanceof THREE.Mesh) count++;
+      });
+      expect(count).toBeGreaterThan(8);
+      disposeCharacterRig(rig);
+    }
+
+    const hats = ['none', 'cap', 'helmet', 'crown', 'ears', 'antenna', 'wizard'] as const;
+    const accs = ['none', 'cape', 'backpack', 'sword', 'wings'] as const;
+    for (const hatStyle of hats) {
+      for (const accessory of accs) {
+        const rig = buildCharacterRig(
+          { ...DEFAULT_CHARACTER_APPEARANCE, hatStyle, accessory },
+          1.8
+        );
+        expect(rig.root.children.length).toBeGreaterThan(0);
+        disposeCharacterRig(rig);
+      }
+    }
+  });
+
+  it('preserves smooth primitive types and roundness across Scene JSON round-trip', () => {
+    const scene = new Scene();
+    const shapes = ['cylinder3d', 'cone3d', 'capsule3d', 'torus3d'] as const;
+    for (const type of shapes) {
+      scene.add(
+        createEntity({
+          name: `Shape_${type}`,
+          tag: 'prop',
+          renderable: { type, color: '#38bdf8' },
+        })
+      );
+    }
+    scene.add(
+      createEntity({
+        name: 'CustomRoundedBox',
+        tag: 'prop',
+        renderable: { type: 'box3d', color: '#f97316', roundness: 0.3 },
+      })
+    );
+
+    const restored = new Scene();
+    restored.fromJSON(scene.toJSON());
+    for (const type of shapes) {
+      const found = restored.getAll().find((e) => e.name === `Shape_${type}`);
+      expect(found?.renderable.type).toBe(type);
+    }
+    const rounded = restored.getAll().find((e) => e.name === 'CustomRoundedBox');
+    expect(rounded?.renderable.roundness).toBe(0.3);
+  });
+
+  it('preserves character3d renderable data across cloneEntity and Scene JSON round-trip', () => {
+    const scene = new Scene();
+    const hero = scene.add(
+      createEntity({
+        name: 'MyHero',
+        tag: 'player',
+        renderable: {
+          type: 'character3d',
+          color: '#dc2626',
+          character: {
+            ...DEFAULT_CHARACTER_APPEARANCE,
+            shirtColor: '#dc2626',
+            hatStyle: 'wizard',
+            accessory: 'sword',
+          },
+        },
+      })
+    );
+
+    const cloned = cloneEntity(hero);
+    expect(cloned.renderable.character?.hatStyle).toBe('wizard');
+    cloned.renderable.character!.hatStyle = 'crown';
+    expect(hero.renderable.character?.hatStyle).toBe('wizard');
+
+    const json = scene.toJSON();
+    const restored = new Scene();
+    restored.fromJSON(json);
+    const restoredHero = restored.findOneByTag('player');
+    expect(restoredHero?.renderable.type).toBe('character3d');
+    expect(restoredHero?.renderable.character?.accessory).toBe('sword');
+  });
+
+  it('builds nested hierarchy trees safely and groups entities by tag priority', () => {
+    const parent = createEntity({ id: 'p1', name: 'Platform', tag: 'ground' });
+    const child = createEntity({ id: 'c1', name: 'CoinOnPlatform', tag: 'coin', parentId: 'p1' });
+    const orphan = createEntity({ id: 'o1', name: 'Orphan', tag: 'enemy', parentId: 'missing_id' });
+    const cycA = createEntity({ id: 'a', name: 'CycleA', tag: 'voxel', parentId: 'b' });
+    const cycB = createEntity({ id: 'b', name: 'CycleB', tag: 'voxel', parentId: 'a' });
+    const player = createEntity({ id: 'pl', name: 'Player', tag: 'player' });
+
+    const tree = buildHierarchyTree([parent, child, orphan, cycA, cycB, player]);
+    const pNode = tree.find((n) => n.entity.id === 'p1');
+    expect(pNode?.children.map((c) => c.entity.id)).toEqual(['c1']);
+    expect(tree.some((n) => n.entity.id === 'o1')).toBe(true);
+    expect(tree.some((n) => n.entity.id === 'a')).toBe(true);
+
+    const groups = groupEntitiesByTag([cycA, cycB, parent, player, child, orphan]);
+    expect(groups[0].tag).toBe('player');
+    expect(groups[1].tag).toBe('enemy');
+    expect(groups[groups.length - 1].tag).toBe('voxel');
+    expect(groups[groups.length - 1].entities).toHaveLength(2);
+  });
+});

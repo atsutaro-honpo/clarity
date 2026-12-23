@@ -1,0 +1,427 @@
+import React, { useEffect, useState } from 'react';
+import {
+  VOXEL_BLOCK_META,
+  VOXEL_HOTBAR_PRESETS,
+  type EngineMode,
+  type Scene,
+  type UIWidget,
+  type VariableValue,
+  type VoxelBlockPreset,
+} from '../engine';
+import { MinimapWidget } from './MinimapWidget';
+
+export interface UIWidgetOverlayProps {
+  widgets: readonly UIWidget[];
+  mode: EngineMode;
+  activeVoxelBlock: VoxelBlockPreset;
+  voxelIcons: Record<VoxelBlockPreset, string>;
+  variables: Record<string, VariableValue>;
+  getScene: () => Scene | null;
+  onTriggerWidget: (widgetId: string) => void;
+  onSelectVoxelBlock: (preset: VoxelBlockPreset) => void;
+}
+
+export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
+  ({
+    widgets,
+    mode,
+    activeVoxelBlock,
+    voxelIcons,
+    variables,
+    getScene,
+    onTriggerWidget,
+    onSelectVoxelBlock,
+  }) => {
+    const hitmarkerAt = Number(variables.hitmarker_at ?? 0);
+    const [hitActive, setHitActive] = useState(false);
+
+    useEffect(() => {
+      if (!Number.isFinite(hitmarkerAt) || hitmarkerAt <= 0) {
+        setHitActive(false);
+        return;
+      }
+      const remaining = 150 - (Date.now() - hitmarkerAt);
+      if (remaining <= 0) {
+        setHitActive(false);
+        return;
+      }
+      setHitActive(true);
+      const timer = window.setTimeout(() => setHitActive(false), remaining);
+      return () => window.clearTimeout(timer);
+    }, [hitmarkerAt]);
+
+    const buildModeRaw = String(variables.build_mode ?? 'combat');
+    const isBuilding =
+      buildModeRaw === 'wall' || buildModeRaw === 'floor' || buildModeRaw === 'ramp';
+
+    return (
+      <>
+        {widgets.map((w) => {
+          if (w.type === 'crosshair') {
+            if (mode !== 'play') return null;
+            return (
+              <div
+                key={w.id}
+                style={{
+                  position: 'absolute',
+                  left: '50%',
+                  top: '50%',
+                  transform: 'translate(-50%, -50%)',
+                  pointerEvents: 'none',
+                  mixBlendMode: hitActive ? 'normal' : 'difference',
+                  color: hitActive ? '#ef4444' : isBuilding ? '#38bdf8' : '#ffffff',
+                  fontSize: hitActive ? 26 : isBuilding ? 14 : 24,
+                  fontWeight: hitActive ? 900 : 300,
+                  lineHeight: 1,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: 4,
+                  zIndex: 6,
+                }}
+              >
+                <span>{hitActive ? '×' : isBuilding ? '●' : '+'}</span>
+                {isBuilding && !hitActive && (
+                  <span
+                    style={{
+                      fontSize: 10,
+                      fontWeight: 800,
+                      padding: '1px 5px',
+                      borderRadius: 4,
+                      background: 'rgba(14, 165, 233, 0.25)',
+                      border: '1px solid #38bdf8',
+                      color: '#bae6fd',
+                      mixBlendMode: 'normal',
+                      letterSpacing: 0.6,
+                    }}
+                  >
+                    BUILD: {buildModeRaw.toUpperCase()}
+                  </span>
+                )}
+              </div>
+            );
+          }
+
+          if (w.type === 'hotbar' && w.hotbarMode === 'build') {
+            const slots: ReadonlyArray<{ key: string; mode: 'wall' | 'floor' | 'ramp'; label: string }> = [
+              { key: 'Z', mode: 'wall', label: '壁' },
+              { key: 'X', mode: 'floor', label: '床' },
+              { key: 'C', mode: 'ramp', label: '階段' },
+            ];
+            return (
+              <div
+                key={w.id}
+                style={{
+                  position: 'absolute',
+                  right: 16,
+                  bottom: 14,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'flex-end',
+                  gap: 4,
+                  opacity: isBuilding ? 1 : 0.56,
+                  transition: 'opacity 140ms ease',
+                  pointerEvents: 'none',
+                  zIndex: 6,
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    color: isBuilding ? '#7dd3fc' : '#cbd5e1',
+                    textShadow: '0 1px 2px #000',
+                  }}
+                >
+                  {isBuilding ? 'Q: 戦闘へ / R: 回転 / 右クリック: 建築' : 'Q: 建築モード'}
+                </div>
+                <div
+                  style={{
+                    display: 'flex',
+                    gap: 4,
+                    padding: 4,
+                    borderRadius: 8,
+                    background: 'rgba(15, 23, 42, 0.84)',
+                    border: `1px solid ${isBuilding ? '#38bdf8' : 'rgba(148,163,184,0.35)'}`,
+                    boxShadow: isBuilding ? '0 0 12px rgba(56, 189, 248, 0.35)' : 'none',
+                  }}
+                >
+                  {slots.map((slot) => {
+                    const active = isBuilding && buildModeRaw === slot.mode;
+                    return (
+                      <div
+                        key={slot.key}
+                        style={{
+                          width: 48,
+                          height: 44,
+                          borderRadius: 6,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          background: active ? 'rgba(56, 189, 248, 0.28)' : 'rgba(30, 41, 59, 0.85)',
+                          border: `2px solid ${active ? '#38bdf8' : '#475569'}`,
+                          color: active ? '#e0f2fe' : '#cbd5e1',
+                          fontSize: 11,
+                          fontWeight: 700,
+                        }}
+                      >
+                        <span style={{ fontSize: 10, color: '#94a3b8' }}>{slot.key}</span>
+                        <span>{slot.label}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          }
+
+          if (w.type === 'hotbar') {
+            return (
+              <div
+                key={w.id}
+                style={{
+                  position: 'absolute',
+                  bottom: 14,
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: 4,
+                  zIndex: 6,
+                  maxWidth: 'calc(100% - 16px)',
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: 13,
+                    fontWeight: 700,
+                    color: '#ffffff',
+                    textShadow: '1px 1px 0 #000',
+                    pointerEvents: 'none',
+                  }}
+                >
+                  {VOXEL_BLOCK_META[activeVoxelBlock].name}
+                </div>
+                <div
+                  style={{
+                    width: '100%',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    fontSize: 13,
+                    textShadow: '1px 1px 0 #000',
+                    pointerEvents: 'none',
+                  }}
+                >
+                  <span style={{ color: '#ef4444' }}>♥♥♥♥♥♥♥♥♥♥</span>
+                  <span style={{ color: '#d97706' }}>🍗🍗🍗🍗🍗</span>
+                </div>
+                <div
+                  style={{
+                    width: '100%',
+                    height: 6,
+                    background: '#1e293b',
+                    border: '1px solid #000',
+                    pointerEvents: 'none',
+                  }}
+                >
+                  <div style={{ width: '65%', height: '100%', background: '#84cc16' }} />
+                </div>
+                <div
+                  style={{
+                    display: 'flex',
+                    background: 'rgba(20, 20, 24, 0.82)',
+                    border: '2px solid #52525b',
+                    padding: 3,
+                    gap: 2,
+                  }}
+                >
+                  {VOXEL_HOTBAR_PRESETS.map((preset, idx) => {
+                    const active = activeVoxelBlock === preset;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => onSelectVoxelBlock(preset)}
+                        style={{
+                          position: 'relative',
+                          width: 42,
+                          height: 42,
+                          padding: 3,
+                          background: active ? 'rgba(255,255,255,0.22)' : 'rgba(15,15,20,0.65)',
+                          border: active ? '3px solid #ffffff' : '2px solid #3f3f46',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                        title={VOXEL_BLOCK_META[preset].name}
+                      >
+                        <img
+                          src={voxelIcons[preset]}
+                          alt={preset}
+                          style={{ width: 24, height: 24, imageRendering: 'pixelated' }}
+                        />
+                        <span
+                          style={{
+                            position: 'absolute',
+                            top: 1,
+                            left: 2,
+                            fontSize: 11,
+                            fontWeight: 700,
+                            color: '#e4e4e7',
+                            textShadow: '1px 1px 0 #000',
+                          }}
+                        >
+                          {idx + 1}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          }
+
+          const basePos: React.CSSProperties = {
+            position: 'absolute',
+            left: `${w.x}%`,
+            top: `${w.y}%`,
+            zIndex: 5,
+          };
+
+          if (w.type === 'button') {
+            const isEdit = mode === 'edit';
+            return (
+              <button
+                key={w.id}
+                type="button"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  if (!isEdit) {
+                    onTriggerWidget(w.id);
+                  }
+                }}
+                title={
+                  isEdit
+                    ? 'UI Preview (▶ PLAY 中にクリックで動作・右パネル UI タブで編集)'
+                    : w.label
+                }
+                style={{
+                  ...basePos,
+                  padding: '9px 18px',
+                  borderRadius: 8,
+                  border: isEdit
+                    ? '1px dashed rgba(56, 189, 248, 0.75)'
+                    : '1px solid rgba(255,255,255,0.28)',
+                  background: w.color,
+                  color: w.textColor,
+                  fontSize: 15,
+                  fontWeight: 700,
+                  cursor: isEdit ? 'default' : 'pointer',
+                  opacity: isEdit ? 0.85 : 1,
+                  boxShadow: '0 4px 12px rgba(0,0,0,0.35)',
+                }}
+              >
+                {w.label}
+              </button>
+            );
+          }
+
+          if (w.type === 'bar') {
+            const max = Math.max(1, w.maxValue ?? 100);
+            const boundVal =
+              w.bindVariable && variables[w.bindVariable] !== undefined
+                ? Number(variables[w.bindVariable])
+                : undefined;
+            const rawVal =
+              boundVal !== undefined && Number.isFinite(boundVal)
+                ? boundVal
+                : (w.currentValue ?? 100);
+            const cur = Math.max(0, Math.min(max, rawVal));
+            const pct = (cur / max) * 100;
+            const fillColor =
+              w.bindVariable === 'player_hp' && cur <= 30 ? '#ef4444' : w.color;
+            return (
+              <div
+                key={w.id}
+                style={{
+                  ...basePos,
+                  minWidth: 150,
+                  background: 'rgba(15, 23, 42, 0.85)',
+                  border: '1px solid rgba(148,163,184,0.35)',
+                  borderRadius: 8,
+                  padding: '6px 10px',
+                  pointerEvents: 'none',
+                }}
+              >
+                <div style={{ fontSize: 13, fontWeight: 700, color: w.textColor, marginBottom: 4 }}>
+                  {w.label}: {cur}/{max}
+                </div>
+                <div
+                  style={{
+                    width: '100%',
+                    height: 8,
+                    borderRadius: 4,
+                    background: '#1e293b',
+                    overflow: 'hidden',
+                  }}
+                >
+                  <div
+                    style={{
+                      width: `${pct}%`,
+                      height: '100%',
+                      background: fillColor,
+                      transition: 'width 120ms ease',
+                    }}
+                  />
+                </div>
+              </div>
+            );
+          }
+
+          if (w.type === 'minimap') {
+            return <MinimapWidget key={w.id} widget={w} getScene={getScene} />;
+          }
+
+          const boundLabelVal =
+            w.bindVariable && variables[w.bindVariable] !== undefined
+              ? String(variables[w.bindVariable])
+              : null;
+
+          if (w.bindVariable && w.label === '' && (boundLabelVal === null || boundLabelVal === '')) {
+            return null;
+          }
+
+          const labelText =
+            boundLabelVal !== null
+              ? w.label
+                ? `${w.label}: ${boundLabelVal}`
+                : boundLabelVal
+              : w.label;
+
+          return (
+            <div
+              key={w.id}
+              style={{
+                ...basePos,
+                padding: '6px 12px',
+                borderRadius: 6,
+                background: w.color,
+                color: w.textColor,
+                fontSize: w.fontSize ?? 15,
+                fontWeight: 700,
+                pointerEvents: 'none',
+              }}
+            >
+              {labelText}
+            </div>
+          );
+        })}
+      </>
+    );
+  }
+);
+
+UIWidgetOverlay.displayName = 'UIWidgetOverlay';

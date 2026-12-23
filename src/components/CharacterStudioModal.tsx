@@ -1,0 +1,600 @@
+import React, { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import {
+  animateCharacterRig,
+  buildCharacterRig,
+  CHARACTER_PRESETS,
+  createRandomCharacterAppearance,
+  DEFAULT_CHARACTER_APPEARANCE,
+  disposeCharacterRig,
+  normalizeCharacterAppearance,
+  type CharacterAccessoryStyle,
+  type CharacterAnimPreviewMode,
+  type CharacterAppearance,
+  type CharacterFaceStyle,
+  type CharacterHatStyle,
+  type CharacterRig,
+} from '../engine';
+
+export interface CharacterStudioModalProps {
+  initialName?: string;
+  initialAppearance?: CharacterAppearance;
+  targetEntityId?: string | null;
+  onApplyToEntity?: (entityId: string, name: string, appearance: CharacterAppearance) => void;
+  onSpawnCharacter: (role: 'player' | 'npc', name: string, appearance: CharacterAppearance) => void;
+  onSavePrefab: (name: string, appearance: CharacterAppearance) => void;
+  onClose: () => void;
+}
+
+const FACE_OPTIONS: ReadonlyArray<readonly [CharacterFaceStyle, string]> = [
+  ['smile', 'にっこり (Smile)'],
+  ['determined', 'きりっと (Hero)'],
+  ['cute', 'かわいい (Cute)'],
+  ['visor', 'サイバー (Visor)'],
+  ['cyclops', 'ひとつ目 (Cyclops)'],
+  ['cat', 'ネコ顔 (Cat)'],
+];
+
+const HAT_OPTIONS: ReadonlyArray<readonly [CharacterHatStyle, string]> = [
+  ['none', 'なし (髪のみ)'],
+  ['cap', 'キャップ'],
+  ['helmet', 'ヘルメット'],
+  ['crown', '王冠'],
+  ['ears', 'ケモミミ'],
+  ['antenna', 'ロボアンテナ'],
+  ['wizard', '魔法使い帽子'],
+];
+
+const ACCESSORY_OPTIONS: ReadonlyArray<readonly [CharacterAccessoryStyle, string]> = [
+  ['none', 'なし'],
+  ['cape', 'マント'],
+  ['backpack', 'ジェットパック'],
+  ['sword', 'エネルギー剣'],
+  ['wings', 'つばさ'],
+];
+
+const btnStyle = (active = false): React.CSSProperties => ({
+  padding: '6px 11px',
+  borderRadius: 6,
+  border: `1px solid ${active ? '#38bdf8' : '#334155'}`,
+  background: active ? '#0c4a6e' : '#0f172a',
+  color: '#f1f5f9',
+  fontSize: 13,
+  fontWeight: 600,
+  cursor: 'pointer',
+});
+
+const inputStyle: React.CSSProperties = {
+  width: '100%',
+  padding: '6px 9px',
+  borderRadius: 6,
+  border: '1px solid #334155',
+  background: '#0b101b',
+  color: '#f1f5f9',
+  fontSize: 13.5,
+  boxSizing: 'border-box',
+};
+
+function disposePreviewRig(rig: CharacterRig): void {
+  disposeCharacterRig(rig);
+  rig.root.traverse((child) => {
+    if (child instanceof THREE.Mesh) {
+      child.geometry.dispose();
+      if (Array.isArray(child.material)) {
+        child.material.forEach((m) => m.dispose());
+      } else {
+        child.material.dispose();
+      }
+    }
+  });
+}
+
+export const CharacterStudioModal: React.FC<CharacterStudioModalProps> = ({
+  initialName = 'Hero Character',
+  initialAppearance,
+  targetEntityId,
+  onApplyToEntity,
+  onSpawnCharacter,
+  onSavePrefab,
+  onClose,
+}) => {
+  const [name, setName] = useState(initialName);
+  const [appearance, setAppearance] = useState<CharacterAppearance>(() =>
+    normalizeCharacterAppearance(initialAppearance ?? DEFAULT_CHARACTER_APPEARANCE)
+  );
+  const [animMode, setAnimMode] = useState<Exclude<CharacterAnimPreviewMode, 'auto'>>('idle');
+  const [statusMsg, setStatusMsg] = useState('');
+
+  const previewMountRef = useRef<HTMLDivElement | null>(null);
+  const sceneRef = useRef<THREE.Scene | null>(null);
+  const rigRef = useRef<CharacterRig | null>(null);
+  const animModeRef = useRef(animMode);
+  animModeRef.current = animMode;
+  const orbitRef = useRef({ yaw: 0.45, pitch: 0.22, dist: 3.9, dragging: false, lastX: 0, lastY: 0 });
+
+  useEffect(() => {
+    const handleKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [onClose]);
+
+  // 3D プレビュー WebGLRenderer セットアップ
+  useEffect(() => {
+    const mount = previewMountRef.current;
+    if (!mount) return;
+
+    const width = Math.max(260, mount.clientWidth || 340);
+    const height = Math.max(280, mount.clientHeight || 380);
+
+    const scene = new THREE.Scene();
+    sceneRef.current = scene;
+
+    const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 50);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(width, height);
+    mount.innerHTML = '';
+    mount.appendChild(renderer.domElement);
+
+    const amb = new THREE.AmbientLight('#cbd5e1', 0.9);
+    const keyLight = new THREE.DirectionalLight('#ffffff', 1.45);
+    keyLight.position.set(3.5, 5, 4);
+    const rimLight = new THREE.DirectionalLight('#38bdf8', 0.7);
+    rimLight.position.set(-4, 2, -3);
+    scene.add(amb, keyLight, rimLight);
+
+    const pedestal = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.15, 1.25, 0.14, 28),
+      new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.5, metalness: 0.3 })
+    );
+    pedestal.position.y = -1.07;
+    scene.add(pedestal);
+
+    const initialRig = buildCharacterRig(appearance, 2.0);
+    rigRef.current = initialRig;
+    scene.add(initialRig.root);
+
+    let rafId = 0;
+    let t = 0;
+    let lastTs = performance.now();
+
+    const tick = (now: number): void => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      t += dt;
+
+      if (rigRef.current) {
+        animateCharacterRig(rigRef.current, t, 0, 0, true, animModeRef.current);
+      }
+
+      const o = orbitRef.current;
+      const cosP = Math.cos(o.pitch);
+      camera.position.set(
+        Math.sin(o.yaw) * cosP * o.dist,
+        0.15 + Math.sin(o.pitch) * o.dist,
+        Math.cos(o.yaw) * cosP * o.dist
+      );
+      camera.lookAt(0, 0.05, 0);
+      renderer.render(scene, camera);
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+
+    const onResize = (): void => {
+      const w = Math.max(200, mount.clientWidth);
+      const h = Math.max(200, mount.clientHeight);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    };
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onResize) : null;
+    ro?.observe(mount);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      if (rigRef.current) {
+        scene.remove(rigRef.current.root);
+        disposePreviewRig(rigRef.current);
+        rigRef.current = null;
+      }
+      pedestal.geometry.dispose();
+      (pedestal.material as THREE.Material).dispose();
+      renderer.dispose();
+      sceneRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 外観変更時にリグを再構築
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    if (rigRef.current) {
+      scene.remove(rigRef.current.root);
+      disposePreviewRig(rigRef.current);
+    }
+    const nextRig = buildCharacterRig(appearance, 2.0);
+    rigRef.current = nextRig;
+    scene.add(nextRig.root);
+  }, [appearance]);
+
+  const updateField = <K extends keyof CharacterAppearance>(
+    key: K,
+    value: CharacterAppearance[K]
+  ): void => {
+    setAppearance((prev) => ({ ...prev, [key]: value }));
+  };
+
+  return (
+    <div
+      onClick={onClose}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 9100,
+        background: 'rgba(2, 6, 23, 0.8)',
+        backdropFilter: 'blur(4px)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 16,
+      }}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          width: 'min(1040px, 95vw)',
+          maxHeight: '92vh',
+          background: '#111827',
+          border: '1px solid #38bdf8',
+          borderRadius: 12,
+          boxShadow: '0 24px 60px rgba(0,0,0,0.65)',
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+          color: '#f1f5f9',
+        }}
+      >
+        {/* ヘッダー */}
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            padding: '11px 16px',
+            background: '#0b1120',
+            borderBottom: '1px solid #1e293b',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <strong style={{ fontSize: 17, color: '#38bdf8' }}>🧑 Character Studio</strong>
+            <span style={{ fontSize: 13, color: '#94a3b8' }}>
+              ブロック人形キャラクターをカスタマイズして配置・Prefab保存
+            </span>
+          </div>
+          <button type="button" style={btnStyle()} onClick={onClose}>
+            ✕ 閉じる (Esc)
+          </button>
+        </div>
+
+        {/* 本体（左: 3D プレビュー / 右: カスタマイズ） */}
+        <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden', flexWrap: 'wrap' }}>
+          {/* 左: 3D プレビュー */}
+          <div
+            style={{
+              flex: '1 1 340px',
+              minHeight: 360,
+              background: 'radial-gradient(circle at 50% 35%, #1e293b 0%, #090d16 100%)',
+              borderRight: '1px solid #1e293b',
+              display: 'flex',
+              flexDirection: 'column',
+              padding: 12,
+              gap: 10,
+            }}
+          >
+            <div
+              ref={previewMountRef}
+              onPointerDown={(e) => {
+                orbitRef.current.dragging = true;
+                orbitRef.current.lastX = e.clientX;
+                orbitRef.current.lastY = e.clientY;
+                e.currentTarget.setPointerCapture(e.pointerId);
+              }}
+              onPointerMove={(e) => {
+                if (!orbitRef.current.dragging) return;
+                const dx = e.clientX - orbitRef.current.lastX;
+                const dy = e.clientY - orbitRef.current.lastY;
+                orbitRef.current.lastX = e.clientX;
+                orbitRef.current.lastY = e.clientY;
+                orbitRef.current.yaw -= dx * 0.012;
+                orbitRef.current.pitch = Math.max(
+                  -0.35,
+                  Math.min(0.85, orbitRef.current.pitch + dy * 0.01)
+                );
+              }}
+              onPointerUp={(e) => {
+                orbitRef.current.dragging = false;
+                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                }
+              }}
+              onWheel={(e) => {
+                orbitRef.current.dist = Math.max(
+                  2.4,
+                  Math.min(6.0, orbitRef.current.dist + e.deltaY * 0.0025)
+                );
+              }}
+              style={{
+                flex: 1,
+                minHeight: 280,
+                cursor: 'grab',
+                borderRadius: 8,
+                overflow: 'hidden',
+              }}
+              title="ドラッグで回転 / ホイールでズーム"
+            />
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: 4 }}>
+                {(
+                  [
+                    ['idle', '待機'],
+                    ['walk', '歩行'],
+                    ['run', 'ダッシュ'],
+                    ['jump', 'ジャンプ'],
+                  ] as const
+                ).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    style={btnStyle(animMode === mode)}
+                    onClick={() => setAnimMode(mode)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                style={btnStyle()}
+                onClick={() => setAppearance(createRandomCharacterAppearance())}
+              >
+                🎲 ランダム
+              </button>
+            </div>
+          </div>
+
+          {/* 右: パラメータ編集 */}
+          <div
+            style={{
+              flex: '1.25 1 420px',
+              overflowY: 'auto',
+              padding: 14,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
+          >
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, color: '#cbd5e1' }}>
+              キャラクター名
+              <input
+                type="text"
+                style={inputStyle}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </label>
+
+            <div>
+              <div style={{ fontSize: 12.5, fontWeight: 700, color: '#94a3b8', marginBottom: 6 }}>
+                プリセットベース
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6 }}>
+                {CHARACTER_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    style={{
+                      ...btnStyle(appearance.presetId === preset.id),
+                      textAlign: 'left',
+                      padding: '7px 9px',
+                    }}
+                    title={preset.description}
+                    onClick={() => {
+                      setAppearance(normalizeCharacterAppearance(preset.appearance));
+                      if (!targetEntityId) setName(preset.label);
+                    }}
+                  >
+                    {preset.emoji} {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, color: '#cbd5e1' }}>
+                表情 (Face)
+                <select
+                  style={inputStyle}
+                  value={appearance.faceStyle}
+                  onChange={(e) => updateField('faceStyle', e.target.value as CharacterFaceStyle)}
+                >
+                  {FACE_OPTIONS.map(([val, label]) => (
+                    <option key={val} value={val}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, color: '#cbd5e1' }}>
+                帽子 / 頭 (Hat)
+                <select
+                  style={inputStyle}
+                  value={appearance.hatStyle}
+                  onChange={(e) => updateField('hatStyle', e.target.value as CharacterHatStyle)}
+                >
+                  {HAT_OPTIONS.map(([val, label]) => (
+                    <option key={val} value={val}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, color: '#cbd5e1' }}>
+                装備 (Accessory)
+                <select
+                  style={inputStyle}
+                  value={appearance.accessory}
+                  onChange={(e) => updateField('accessory', e.target.value as CharacterAccessoryStyle)}
+                >
+                  {ACCESSORY_OPTIONS.map(([val, label]) => (
+                    <option key={val} value={val}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div>
+              <div style={{ fontSize: 12.5, fontWeight: 700, color: '#94a3b8', marginBottom: 6 }}>
+                カラーカスタマイズ
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8 }}>
+                {(
+                  [
+                    ['skinColor', '肌'],
+                    ['shirtColor', '服 / メイン'],
+                    ['pantsColor', 'ズボン'],
+                    ['shoeColor', 'くつ'],
+                    ['hairColor', 'かみ'],
+                    ['accentColor', '装備/アクセント'],
+                    ['eyeColor', 'ひとみ'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label
+                    key={key}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 3,
+                      fontSize: 12,
+                      color: '#cbd5e1',
+                    }}
+                  >
+                    {label}
+                    <input
+                      type="color"
+                      value={appearance[key]}
+                      onChange={(e) => updateField(key, e.target.value)}
+                      style={{ ...inputStyle, padding: 2, height: 30, cursor: 'pointer' }}
+                    />
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: '#cbd5e1' }}>
+                頭の大きさ ({appearance.headScale.toFixed(2)})
+                <input
+                  type="range"
+                  min={0.75}
+                  max={1.45}
+                  step={0.05}
+                  value={appearance.headScale}
+                  onChange={(e) => updateField('headScale', Number(e.target.value))}
+                />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: '#cbd5e1' }}>
+                体の太さ ({appearance.bodyWidth.toFixed(2)})
+                <input
+                  type="range"
+                  min={0.75}
+                  max={1.35}
+                  step={0.05}
+                  value={appearance.bodyWidth}
+                  onChange={(e) => updateField('bodyWidth', Number(e.target.value))}
+                />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: '#cbd5e1' }}>
+                手足の長さ ({appearance.limbLength.toFixed(2)})
+                <input
+                  type="range"
+                  min={0.8}
+                  max={1.35}
+                  step={0.05}
+                  value={appearance.limbLength}
+                  onChange={(e) => updateField('limbLength', Number(e.target.value))}
+                />
+              </label>
+            </div>
+
+            {statusMsg && (
+              <div style={{ fontSize: 13, color: '#34d399', fontWeight: 600 }}>{statusMsg}</div>
+            )}
+          </div>
+        </div>
+
+        {/* フッターアクション */}
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 8,
+            flexWrap: 'wrap',
+            padding: '10px 16px',
+            background: '#0b1120',
+            borderTop: '1px solid #1e293b',
+          }}
+        >
+          <button
+            type="button"
+            style={btnStyle()}
+            onClick={() => {
+              const finalName = name.trim() || 'Character';
+              onSavePrefab(finalName, appearance);
+              setStatusMsg(`Prefab「${finalName}」として保存しました！（World タブから何度でも配置できます）`);
+            }}
+          >
+            ★ Prefab に保存
+          </button>
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {targetEntityId && onApplyToEntity && (
+              <button
+                type="button"
+                style={{ ...btnStyle(true), background: '#0369a1', borderColor: '#38bdf8' }}
+                onClick={() => onApplyToEntity(targetEntityId, name.trim() || 'Character', appearance)}
+              >
+                ✅ 選択中オブジェクトに適用
+              </button>
+            )}
+            <button
+              type="button"
+              style={{ ...btnStyle(true), background: '#047857', borderColor: '#10b981' }}
+              onClick={() => onSpawnCharacter('player', name.trim() || 'Player', appearance)}
+            >
+              🧑 プレイヤーとして配置
+            </button>
+            <button
+              type="button"
+              style={{ ...btnStyle(true), background: '#6d28d9', borderColor: '#a855f7' }}
+              onClick={() => onSpawnCharacter('npc', name.trim() || 'NPC', appearance)}
+            >
+              🤖 NPC / 敵として配置
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
