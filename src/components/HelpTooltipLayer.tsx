@@ -25,7 +25,11 @@ export const HelpTooltipLayer: React.FC = () => {
   const tooltipRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    const isCoarsePointer = (): boolean =>
+      typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
+
     const handleMouseOver = (e: MouseEvent): void => {
+      if (isCoarsePointer()) return;
       const target = (e.target as Element | null)?.closest?.('[data-help]') as HTMLElement | null;
       if (!target) return;
       const next = readTooltipFromElement(target);

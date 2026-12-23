@@ -31,6 +31,7 @@ import {
   PRIMITIVE_PRESETS,
   type PartPresetKey,
   type PhysicsKey,
+  UI_EXPERIENCE_MODES,
   type UIExperienceMode,
   buttonStyle,
   inputStyle,
@@ -47,6 +48,10 @@ import { WorldTab } from './editor/WorldTab';
 export type { GameKey, PhysicsKey, PartPresetKey } from './editor/editorStyles';
 
 export interface DebugPanelProps {
+  isMobile?: boolean;
+  onCloseMobile?: () => void;
+  onChangeUIMode?: (mode: UIExperienceMode) => void;
+  onToggleXRay?: () => void;
   snapshot: EngineSnapshot;
   uiMode?: UIExperienceMode;
   activeGame: GameKey;
@@ -115,6 +120,10 @@ export interface DebugPanelProps {
 }
 
 export const DebugPanel: React.FC<DebugPanelProps> = React.memo(({
+  isMobile = false,
+  onCloseMobile,
+  onChangeUIMode,
+  onToggleXRay,
   snapshot,
   uiMode = 'standard',
   activeGame,
@@ -197,7 +206,21 @@ export const DebugPanel: React.FC<DebugPanelProps> = React.memo(({
     : undefined;
 
   return (
-    <aside style={panelStyle}>
+    <aside
+      style={
+        isMobile
+          ? {
+              ...panelStyle,
+              width: '100%',
+              flex: 1,
+              minHeight: 0,
+              height: 'auto',
+              borderLeft: 'none',
+              padding: '10px 12px 16px',
+            }
+          : panelStyle
+      }
+    >
       {/* Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
@@ -253,8 +276,77 @@ export const DebugPanel: React.FC<DebugPanelProps> = React.memo(({
           >
             ?
           </button>
+          {isMobile && onCloseMobile && (
+            <button
+              type="button"
+              onClick={onCloseMobile}
+              style={{
+                ...buttonStyle(false),
+                flex: 'none',
+                minWidth: 36,
+                padding: '4px 10px',
+                fontSize: 14,
+              }}
+              aria-label="編集パネルを閉じる"
+            >
+              ✕
+            </button>
+          )}
         </div>
       </div>
+
+      {isMobile && (onChangeUIMode || (onToggleXRay && uiMode !== 'beginner')) && (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+          {onChangeUIMode && (
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                background: '#0f172a',
+                border: '1px solid #334155',
+                borderRadius: 8,
+                padding: 2,
+                gap: 2,
+              }}
+            >
+              {UI_EXPERIENCE_MODES.map((m) => (
+                <button
+                  key={m.key}
+                  type="button"
+                  onClick={() => onChangeUIMode(m.key)}
+                  style={{
+                    padding: '5px 9px',
+                    borderRadius: 6,
+                    border: 'none',
+                    background: uiMode === m.key ? '#0284c7' : 'transparent',
+                    color: uiMode === m.key ? '#ffffff' : '#94a3b8',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {m.emoji} {m.label}
+                </button>
+              ))}
+            </div>
+          )}
+          {onToggleXRay && uiMode !== 'beginner' && (
+            <button
+              type="button"
+              onClick={onToggleXRay}
+              style={{
+                ...buttonStyle(snapshot.xrayEnabled),
+                flex: 'none',
+                padding: '5px 10px',
+                fontSize: 12.5,
+              }}
+            >
+              🦴 X-Ray
+            </button>
+          )}
+        </div>
+      )}
 
       {showQuickGuide && (
         <div

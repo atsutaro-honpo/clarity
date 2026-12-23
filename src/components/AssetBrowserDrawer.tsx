@@ -8,6 +8,7 @@ export type StampTarget =
   | null;
 
 export interface AssetBrowserDrawerProps {
+  isMobile?: boolean;
   prefabs: readonly PrefabDefinition[];
   stampTarget: StampTarget;
   consoleLogs: readonly ConsoleLogEntry[];
@@ -36,6 +37,7 @@ const tabBtnStyle = (active: boolean): React.CSSProperties => ({
 
 export const AssetBrowserDrawer: React.FC<AssetBrowserDrawerProps> = React.memo(
   ({
+    isMobile = false,
     prefabs,
     stampTarget,
     consoleLogs,
@@ -91,10 +93,12 @@ export const AssetBrowserDrawer: React.FC<AssetBrowserDrawerProps> = React.memo(
     return (
       <div
         style={{
-          height: 178,
-          flexShrink: 0,
+          height: isMobile ? 'auto' : 178,
+          flex: isMobile ? 1 : undefined,
+          minHeight: isMobile ? 0 : undefined,
+          flexShrink: isMobile ? 1 : 0,
           background: '#0d1322',
-          borderTop: '1px solid #1e293b',
+          borderTop: isMobile ? 'none' : '1px solid #1e293b',
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
@@ -106,17 +110,27 @@ export const AssetBrowserDrawer: React.FC<AssetBrowserDrawerProps> = React.memo(
         <div
           style={{
             display: 'flex',
-            alignItems: 'center',
+            alignItems: isMobile ? 'stretch' : 'center',
+            flexDirection: isMobile ? 'column' : 'row',
             justifyContent: 'space-between',
-            gap: 8,
-            padding: '6px 10px',
+            gap: isMobile ? 6 : 8,
+            padding: isMobile ? '6px 10px' : '6px 10px',
             background: '#0b101d',
             borderBottom: '1px solid #1e293b',
-            flexWrap: 'wrap',
+            flexWrap: isMobile ? 'nowrap' : 'wrap',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-            <strong style={{ fontSize: 12.5, color: '#38bdf8', marginRight: 4 }}>
+          <div
+            className={isMobile ? 'clarity-scroll-x' : undefined}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 5,
+              flexWrap: isMobile ? 'nowrap' : 'wrap',
+              paddingBottom: isMobile ? 2 : 0,
+            }}
+          >
+            <strong style={{ fontSize: 12.5, color: '#38bdf8', marginRight: 4, whiteSpace: 'nowrap', flexShrink: 0 }}>
               📦 Project / Assets
             </strong>
             <button type="button" style={tabBtnStyle(tab === 'all')} onClick={() => setTab('all')}>
@@ -154,14 +168,16 @@ export const AssetBrowserDrawer: React.FC<AssetBrowserDrawerProps> = React.memo(
             </button>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, width: isMobile ? '100%' : 'auto' }}>
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="アセット検索..."
               style={{
-                width: 130,
+                width: isMobile ? undefined : 130,
+                flex: isMobile ? 1 : undefined,
+                minWidth: 0,
                 padding: '3px 7px',
                 borderRadius: 5,
                 border: '1px solid #334155',

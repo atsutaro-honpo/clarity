@@ -243,14 +243,14 @@ export const CharacterStudioModal: React.FC<CharacterStudioModalProps> = ({
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: 16,
+        padding: 'max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left))',
       }}
     >
       <div
         onClick={(e) => e.stopPropagation()}
         style={{
-          width: 'min(1040px, 95vw)',
-          maxHeight: '92vh',
+          width: 'min(1040px, 100%)',
+          maxHeight: '100%',
           background: '#111827',
           border: '1px solid #38bdf8',
           borderRadius: 12,
@@ -267,35 +267,35 @@ export const CharacterStudioModal: React.FC<CharacterStudioModalProps> = ({
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
-            padding: '11px 16px',
+            gap: 8,
+            flexWrap: 'wrap',
+            padding: '10px 12px',
             background: '#0b1120',
             borderBottom: '1px solid #1e293b',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <strong style={{ fontSize: 17, color: '#38bdf8' }}>🧑 Character Studio</strong>
-            <span style={{ fontSize: 13, color: '#94a3b8' }}>
-              ブロック人形キャラクターをカスタマイズして配置・Prefab保存
-            </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', minWidth: 0 }}>
+            <strong style={{ fontSize: 16, color: '#38bdf8', whiteSpace: 'nowrap' }}>🧑 Character Studio</strong>
           </div>
           <button type="button" style={btnStyle()} onClick={onClose}>
-            ✕ 閉じる (Esc)
+            ✕ 閉じる
           </button>
         </div>
 
         {/* 本体（左: 3D プレビュー / 右: カスタマイズ） */}
-        <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden', flexWrap: 'wrap' }}>
+        <div style={{ flex: 1, minHeight: 0, display: 'flex', overflowY: 'auto', overflowX: 'hidden', flexWrap: 'wrap' }}>
           {/* 左: 3D プレビュー */}
           <div
             style={{
-              flex: '1 1 340px',
-              minHeight: 360,
+              flex: '1 1 320px',
+              minHeight: 240,
               background: 'radial-gradient(circle at 50% 35%, #1e293b 0%, #090d16 100%)',
               borderRight: '1px solid #1e293b',
+              borderBottom: '1px solid #1e293b',
               display: 'flex',
               flexDirection: 'column',
-              padding: 12,
-              gap: 10,
+              padding: 10,
+              gap: 8,
             }}
           >
             <div

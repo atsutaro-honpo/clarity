@@ -17,6 +17,7 @@ export interface UIWidgetOverlayProps {
   voxelIcons: Record<VoxelBlockPreset, string>;
   variables: Record<string, VariableValue>;
   getScene: () => Scene | null;
+  isMobile?: boolean;
   onTriggerWidget: (widgetId: string) => void;
   onSelectVoxelBlock: (preset: VoxelBlockPreset) => void;
 }
@@ -29,6 +30,7 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
     voxelIcons,
     variables,
     getScene,
+    isMobile = false,
     onTriggerWidget,
     onSelectVoxelBlock,
   }) => {
@@ -113,13 +115,13 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
                 key={w.id}
                 style={{
                   position: 'absolute',
-                  right: 16,
-                  bottom: 14,
+                  right: isMobile ? 10 : 16,
+                  bottom: isMobile ? (mode === 'play' ? 'calc(146px + env(safe-area-inset-bottom))' : 'calc(66px + env(safe-area-inset-bottom))') : 14,
                   display: 'flex',
                   flexDirection: 'column',
                   alignItems: 'flex-end',
                   gap: 4,
-                  opacity: isBuilding ? 1 : 0.56,
+                  opacity: isBuilding ? 1 : 0.65,
                   transition: 'opacity 140ms ease',
                   pointerEvents: 'none',
                   zIndex: 6,
@@ -127,13 +129,13 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
               >
                 <div
                   style={{
-                    fontSize: 10.5,
+                    fontSize: isMobile ? 9.5 : 10.5,
                     fontWeight: 700,
                     color: isBuilding ? '#7dd3fc' : '#cbd5e1',
                     textShadow: '0 1px 2px #000',
                   }}
                 >
-                  {isBuilding ? 'Q: 戦闘へ / R: 回転 / 右クリック: 建築' : 'Q: 建築モード'}
+                  {isBuilding ? 'Q: 戦闘 / R: 回転' : 'Q: 建築モード'}
                 </div>
                 <div
                   style={{
@@ -182,20 +184,24 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
                 key={w.id}
                 style={{
                   position: 'absolute',
-                  bottom: 14,
+                  bottom: isMobile
+                    ? mode === 'edit'
+                      ? 'calc(60px + env(safe-area-inset-bottom))'
+                      : 'calc(10px + env(safe-area-inset-bottom))'
+                    : 14,
                   left: '50%',
                   transform: 'translateX(-50%)',
                   display: 'flex',
                   flexDirection: 'column',
                   alignItems: 'center',
-                  gap: 4,
+                  gap: isMobile ? 2 : 4,
                   zIndex: 6,
-                  maxWidth: 'calc(100% - 16px)',
+                  maxWidth: 'calc(100% - 12px)',
                 }}
               >
                 <div
                   style={{
-                    fontSize: 13,
+                    fontSize: isMobile ? 11.5 : 13,
                     fontWeight: 700,
                     color: '#ffffff',
                     textShadow: '1px 1px 0 #000',
@@ -209,7 +215,7 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
                     width: '100%',
                     display: 'flex',
                     justifyContent: 'space-between',
-                    fontSize: 13,
+                    fontSize: isMobile ? 10 : 13,
                     textShadow: '1px 1px 0 #000',
                     pointerEvents: 'none',
                   }}
@@ -220,7 +226,7 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
                 <div
                   style={{
                     width: '100%',
-                    height: 6,
+                    height: isMobile ? 5 : 6,
                     background: '#1e293b',
                     border: '1px solid #000',
                     pointerEvents: 'none',
@@ -229,11 +235,13 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
                   <div style={{ width: '65%', height: '100%', background: '#84cc16' }} />
                 </div>
                 <div
+                  className={isMobile ? 'clarity-scroll-x' : undefined}
                   style={{
                     display: 'flex',
+                    maxWidth: '100%',
                     background: 'rgba(20, 20, 24, 0.82)',
                     border: '2px solid #52525b',
-                    padding: 3,
+                    padding: isMobile ? 2 : 3,
                     gap: 2,
                   }}
                 >
@@ -246,9 +254,10 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
                         onClick={() => onSelectVoxelBlock(preset)}
                         style={{
                           position: 'relative',
-                          width: 42,
-                          height: 42,
-                          padding: 3,
+                          flexShrink: 0,
+                          width: isMobile ? 34 : 42,
+                          height: isMobile ? 34 : 42,
+                          padding: isMobile ? 2 : 3,
                           background: active ? 'rgba(255,255,255,0.22)' : 'rgba(15,15,20,0.65)',
                           border: active ? '3px solid #ffffff' : '2px solid #3f3f46',
                           cursor: 'pointer',
@@ -261,7 +270,7 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
                         <img
                           src={voxelIcons[preset]}
                           alt={preset}
-                          style={{ width: 24, height: 24, imageRendering: 'pixelated' }}
+                          style={{ width: isMobile ? 20 : 24, height: isMobile ? 20 : 24, imageRendering: 'pixelated' }}
                         />
                         <span
                           style={{
@@ -348,11 +357,12 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
                 key={w.id}
                 style={{
                   ...basePos,
-                  minWidth: 150,
+                  minWidth: isMobile ? 112 : 150,
+                  maxWidth: 'calc(100% - 16px)',
                   background: 'rgba(15, 23, 42, 0.85)',
                   border: '1px solid rgba(148,163,184,0.35)',
                   borderRadius: 8,
-                  padding: '6px 10px',
+                  padding: isMobile ? '4px 8px' : '6px 10px',
                   pointerEvents: 'none',
                 }}
               >
@@ -382,7 +392,7 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
           }
 
           if (w.type === 'minimap') {
-            return <MinimapWidget key={w.id} widget={w} getScene={getScene} />;
+            return <MinimapWidget key={w.id} widget={w} getScene={getScene} isMobile={isMobile} />;
           }
 
           const boundLabelVal =

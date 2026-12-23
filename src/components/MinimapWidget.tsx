@@ -10,6 +10,7 @@ import {
 export interface MinimapWidgetProps {
   widget: UIWidget;
   getScene: () => Scene | null;
+  isMobile?: boolean;
 }
 
 interface MinimapCircle {
@@ -26,7 +27,7 @@ interface MinimapPlot {
   finalZone?: MinimapCircle;
 }
 
-export const MinimapWidget: React.FC<MinimapWidgetProps> = ({ widget, getScene }) => {
+export const MinimapWidget: React.FC<MinimapWidgetProps> = ({ widget, getScene, isMobile = false }) => {
   const [plot, setPlot] = useState<MinimapPlot>({ trackPts: [], markers: [] });
   const getSceneRef = useRef(getScene);
   getSceneRef.current = getScene;
@@ -154,18 +155,21 @@ export const MinimapWidget: React.FC<MinimapWidgetProps> = ({ widget, getScene }
 
   const poly = plot.trackPts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
 
+  const size = isMobile ? 96 : 146;
+  const maxOffset = size + 8;
+
   return (
     <div
       style={{
         position: 'absolute',
-        left: `clamp(8px, ${widget.x}%, calc(100% - 154px))`,
-        top: `clamp(8px, ${widget.y}%, calc(100% - 154px))`,
-        width: 146,
-        height: 146,
-        borderRadius: 12,
+        left: `clamp(8px, ${widget.x}%, calc(100% - ${maxOffset}px))`,
+        top: `clamp(${isMobile ? 54 : 8}px, ${widget.y}%, calc(100% - ${maxOffset}px))`,
+        width: size,
+        height: size,
+        borderRadius: isMobile ? 10 : 12,
         background: widget.color || 'rgba(15, 23, 42, 0.8)',
         border: '1px solid rgba(56, 189, 248, 0.45)',
-        padding: 6,
+        padding: isMobile ? 4 : 6,
         pointerEvents: 'none',
         zIndex: 5,
       }}

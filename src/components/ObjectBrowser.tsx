@@ -89,6 +89,7 @@ type FilterKind = 'all' | 'script' | 'character' | 'hidden';
 
 export interface ObjectBrowserProps {
   mode: 'inline' | 'dock';
+  isMobile?: boolean;
   entities: readonly Entity[];
   selectedEntityId: string | null;
   selectedEntityIds: readonly string[];
@@ -125,6 +126,7 @@ function getEntityBadge(entity: Entity): string {
 
 export const ObjectBrowser: React.FC<ObjectBrowserProps> = React.memo(({
   mode,
+  isMobile = false,
   entities,
   selectedEntityId,
   selectedEntityIds,
@@ -416,15 +418,17 @@ export const ObjectBrowser: React.FC<ObjectBrowserProps> = React.memo(({
   const containerStyle: React.CSSProperties =
     mode === 'dock'
       ? {
-          width: 300,
-          flexShrink: 0,
-          height: '100%',
+          width: isMobile ? '100%' : 300,
+          flexShrink: isMobile ? 1 : 0,
+          flex: isMobile ? 1 : undefined,
+          minHeight: isMobile ? 0 : undefined,
+          height: isMobile ? 'auto' : '100%',
           background: '#0d1322',
-          borderRight: '1px solid #1e293b',
+          borderRight: isMobile ? 'none' : '1px solid #1e293b',
           display: 'flex',
           flexDirection: 'column',
           gap: 8,
-          padding: 10,
+          padding: isMobile ? '8px 12px 12px' : 10,
           boxSizing: 'border-box',
           color: '#e2e8f0',
           overflow: 'hidden',

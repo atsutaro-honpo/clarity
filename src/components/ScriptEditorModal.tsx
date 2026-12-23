@@ -172,13 +172,16 @@ export const ScriptEditorModal: React.FC<ScriptEditorModalProps> = ({
   const debugSessionRef = useRef<ScriptDebugSession | null>(null);
   const popoutWinRef = useRef<Window | null>(null);
 
-  const [layoutMode, setLayoutMode] = useState<ScriptEditorLayoutMode>(() => loadInitialLayout());
+  const isNarrowViewport = typeof window !== 'undefined' && window.innerWidth < 900;
+  const [layoutMode, setLayoutMode] = useState<ScriptEditorLayoutMode>(() =>
+    isNarrowViewport ? 'fullscreen' : loadInitialLayout()
+  );
   const [lastInlineMode, setLastInlineMode] = useState<ScriptEditorLayoutMode>(() =>
-    loadInitialLayout()
+    isNarrowViewport ? 'fullscreen' : loadInitialLayout()
   );
   const [minimized, setMinimized] = useState(false);
   const [popoutContainer, setPopoutContainer] = useState<HTMLElement | null>(null);
-  const [showSidebar, setShowSidebar] = useState(true);
+  const [showSidebar, setShowSidebar] = useState(!isNarrowViewport);
   const [sidebarTab, setSidebarTab] = useState<'api' | 'coach' | 'challenge'>('api');
   const [activeChallengeId, setActiveChallengeId] = useState<string>(ONE_LINE_CHALLENGES[0].id);
   const [challengeStatus, setChallengeStatus] = useState<{ ok: boolean; message: string } | null>(
@@ -883,8 +886,16 @@ export const ScriptEditorModal: React.FC<ScriptEditorModalProps> = ({
       </div>
 
       {/* メイン編集領域 */}
-      <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
-        <div style={{ flex: 1, minWidth: 0, display: 'flex', padding: 8 }}>
+      <div
+        style={{
+          flex: 1,
+          minHeight: 0,
+          display: 'flex',
+          flexDirection: isNarrowViewport ? 'column' : 'row',
+          overflow: 'hidden',
+        }}
+      >
+        <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', padding: isNarrowViewport ? 4 : 8 }}>
           <CodeEditor
             ref={editorRef}
             value={code}
@@ -894,7 +905,7 @@ export const ScriptEditorModal: React.FC<ScriptEditorModalProps> = ({
             breakpoints={breakpoints}
             onToggleBreakpoint={toggleBreakpoint}
             height="100%"
-            fontSize={13.5}
+            fontSize={isNarrowViewport ? 14 : 13.5}
             onCursorChange={setCursor}
           />
         </div>
@@ -902,10 +913,12 @@ export const ScriptEditorModal: React.FC<ScriptEditorModalProps> = ({
         {showSidebar && (
           <div
             style={{
-              width: 270,
+              width: isNarrowViewport ? '100%' : 270,
+              maxHeight: isNarrowViewport ? '42%' : undefined,
               flexShrink: 0,
               background: '#0f172a',
-              borderLeft: '1px solid #1e293b',
+              borderLeft: isNarrowViewport ? 'none' : '1px solid #1e293b',
+              borderTop: isNarrowViewport ? '1px solid #334155' : 'none',
               overflowY: 'auto',
               padding: 10,
               display: 'flex',
@@ -1347,10 +1360,13 @@ export const ScriptEditorModal: React.FC<ScriptEditorModalProps> = ({
               flex: 1,
               minHeight: 0,
               display: 'grid',
-              gridTemplateColumns: '0.95fr 1.25fr 1.1fr 1.05fr',
+              gridTemplateColumns: isNarrowViewport
+                ? 'repeat(auto-fit, minmax(150px, 1fr))'
+                : '0.95fr 1.25fr 1.1fr 1.05fr',
               gap: 8,
               padding: '6px 10px',
-              overflow: 'hidden',
+              overflowY: isNarrowViewport ? 'auto' : 'hidden',
+              overflowX: 'hidden',
               fontFamily: 'ui-monospace, Menlo, Consolas, monospace',
               fontSize: 11.5,
             }}

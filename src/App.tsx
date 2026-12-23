@@ -46,6 +46,8 @@ import { ObjectBrowser } from './components/ObjectBrowser';
 import { CharacterStudioModal } from './components/CharacterStudioModal';
 import { AssetBrowserDrawer, type StampTarget } from './components/AssetBrowserDrawer';
 import { UIWidgetOverlay } from './components/UIWidgetOverlay';
+import { MobileTouchControls } from './components/MobileTouchControls';
+import { useIsMobile } from './hooks/useIsMobile';
 import {
   INITIAL_HUD,
   INITIAL_SNAPSHOT,
@@ -206,9 +208,14 @@ export const App: React.FC = () => {
   const [activeTutorial, setActiveTutorial] = useState<TutorialDefinition | null>(
     TUTORIAL_SCENES[0]
   );
+  const { isMobile, isTouch } = useIsMobile();
   const [completedSteps, setCompletedSteps] = useState<Record<number, boolean>>({});
-  const [showTutorialGuide, setShowTutorialGuide] = useState(true);
-  const [showEditorPanel, setShowEditorPanel] = useState(true);
+  const [showTutorialGuide, setShowTutorialGuide] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 900 : true
+  );
+  const [showEditorPanel, setShowEditorPanel] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 900 : true
+  );
   const [uiMode, setUIMode] = useState<UIExperienceMode>(() => {
     try {
       if (typeof window !== 'undefined') {
@@ -256,9 +263,56 @@ export const App: React.FC = () => {
     if (prevModeRef.current !== 'play' && snapshot.mode === 'play') {
       setShowTutorialGuide(false);
       setStampTarget(null);
+      if (isMobile) {
+        setShowEditorPanel(false);
+        setShowObjectBrowser(false);
+        setShowAssetBrowser(false);
+      }
     }
     prevModeRef.current = snapshot.mode;
-  }, [snapshot.mode]);
+  }, [snapshot.mode, isMobile]);
+
+  const handleToggleMobileSheet = useCallback(
+    (sheet: 'hierarchy' | 'assets' | 'editor'): void => {
+      if (sheet === 'hierarchy') {
+        setShowObjectBrowser((v) => {
+          const next = !v;
+          if (next) {
+            setShowAssetBrowser(false);
+            setShowEditorPanel(false);
+          }
+          return next;
+        });
+      } else if (sheet === 'assets') {
+        setShowAssetBrowser((v) => {
+          const next = !v;
+          if (next) {
+            setShowObjectBrowser(false);
+            setShowEditorPanel(false);
+          }
+          return next;
+        });
+      } else {
+        setShowEditorPanel((v) => {
+          const next = !v;
+          if (next) {
+            setShowObjectBrowser(false);
+            setShowAssetBrowser(false);
+          }
+          return next;
+        });
+      }
+    },
+    []
+  );
+
+  const handleVirtualKey = useCallback((code: string, down: boolean): void => {
+    engineRef.current?.input.setVirtualKey(code, down);
+  }, []);
+
+  const handleClearVirtualKeys = useCallback((): void => {
+    engineRef.current?.input.clearVirtualKeys();
+  }, []);
 
   useEffect(() => {
     const engine = engineRef.current;
@@ -602,9 +656,12 @@ export const App: React.FC = () => {
     ? snapshot.entities.find((e) => e.id === characterStudioState.targetEntityId) ?? null
     : null;
 
+  const hasMobileOverlay =
+    isMobile && !playOnlyMode && (showObjectBrowser || showAssetBrowser || showEditorPanel);
+
   return (
-    <div style={{ display: 'flex', width: '100%', height: '100%', overflow: 'hidden' }}>
-      {showObjectBrowser && !playOnlyMode && (
+    <div style={{ display: 'flex', width: '100%', height: '100%', overflow: 'hidden', position: 'relative' }}>
+      {showObjectBrowser && !playOnlyMode && !isMobile && (
         <ObjectBrowser
           mode="dock"
           entities={snapshot.entities}
@@ -663,6 +720,148 @@ export const App: React.FC = () => {
         />
 
         {/* Top HUD Bar */}
+        {isMobile ? (
+          <div
+            style={{
+              position: 'absolute',
+              top: 'max(8px, env(safe-area-inset-top))',
+              left: 'max(8px, env(safe-area-inset-left))',
+              right: 'max(8px, env(safe-area-inset-right))',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 6,
+              pointerEvents: 'none',
+              zIndex: 7,
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                minWidth: 0,
+                background: 'rgba(15, 23, 42, 0.82)',
+                border: '1px solid rgba(148, 163, 184, 0.28)',
+                backdropFilter: 'blur(6px)',
+                borderRadius: 10,
+                padding: '6px 10px',
+                fontSize: 12.5,
+                fontWeight: 600,
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            >
+              <img
+                src="./atsutaro-logo.png"
+                alt="atsutaro"
+                style={{ height: 15, width: 'auto', display: 'block', objectFit: 'contain', flexShrink: 0 }}
+              />
+              <span style={{ whiteSpace: 'nowrap' }}>{hud.score} pt</span>
+              <span style={{ color: '#94a3b8' }}>·</span>
+              <span style={{ whiteSpace: 'nowrap' }}>{hud.timeLeft.toFixed(1)}s</span>
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 5,
+                pointerEvents: 'auto',
+                flexShrink: 0,
+              }}
+            >
+              {playOnlyMode ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlayOnlyMode(false);
+                    setShowEditorPanel(false);
+                    engineRef.current?.stopPlay();
+                  }}
+                  style={{
+                    minHeight: 38,
+                    padding: '0 12px',
+                    borderRadius: 9,
+                    border: '1px solid #38bdf8',
+                    background: 'rgba(15, 23, 42, 0.88)',
+                    color: '#38bdf8',
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  Edit
+                </button>
+              ) : snapshot.mode === 'edit' ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    engineRef.current?.play();
+                  }}
+                  style={{
+                    minHeight: 38,
+                    padding: '0 14px',
+                    borderRadius: 9,
+                    border: '1px solid #10b981',
+                    background: '#047857',
+                    color: '#ffffff',
+                    fontSize: 13,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  ▶ PLAY
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.stopPlay()}
+                    style={{
+                      minHeight: 38,
+                      padding: '0 12px',
+                      borderRadius: 9,
+                      border: '1px solid #f87171',
+                      background: '#991b1b',
+                      color: '#ffffff',
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    ■ STOP
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      engineRef.current?.setPaused(!snapshot.isPaused);
+                    }}
+                    style={{
+                      minHeight: 38,
+                      minWidth: 38,
+                      padding: '0 9px',
+                      borderRadius: 9,
+                      border: `1px solid ${snapshot.isPaused ? '#facc15' : '#334155'}`,
+                      background: snapshot.isPaused ? 'rgba(161, 98, 7, 0.88)' : 'rgba(15, 23, 42, 0.88)',
+                      color: '#f8fafc',
+                      fontSize: 13,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                    aria-label={snapshot.isPaused ? '再開' : '一時停止'}
+                  >
+                    {snapshot.isPaused ? '▶' : '⏸'}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        ) : (
         <div
           style={{
             position: 'absolute',
@@ -1027,6 +1226,7 @@ export const App: React.FC = () => {
             )}
           </div>
         </div>
+        )}
 
         {/* ゲーム内 UI ウィジェット（ボタン・ラベル・ゲージ・Crosshair・Hotbar・Minimap） */}
         <UIWidgetOverlay
@@ -1036,11 +1236,20 @@ export const App: React.FC = () => {
           voxelIcons={voxelIcons}
           variables={variables}
           getScene={getScene}
+          isMobile={isMobile}
           onTriggerWidget={(id) => engineRef.current?.triggerUIWidget(id)}
           onSelectVoxelBlock={(preset) => engineRef.current?.setActiveVoxelBlock(preset)}
         />
 
-        {(snapshot.xrayEnabled || (uiMode === 'engineer' && snapshot.mode === 'play')) && (
+        {(isMobile || isTouch) && snapshot.mode === 'play' && hud.phase === 'playing' && (
+          <MobileTouchControls
+            onVirtualKey={handleVirtualKey}
+            onClearAll={handleClearVirtualKeys}
+            bottomOffset={snapshot.uiWidgets.some((w) => w.type === 'hotbar' && w.hotbarMode !== 'build') ? 96 : 16}
+          />
+        )}
+
+        {!isMobile && (snapshot.xrayEnabled || (uiMode === 'engineer' && snapshot.mode === 'play')) && (
           <FrameProfilerCard
             engineRef={engineRef}
             isPlaying={snapshot.mode === 'play'}
@@ -1054,18 +1263,26 @@ export const App: React.FC = () => {
           <div
             style={{
               position: 'absolute',
-              top: 64,
-              right: 12,
-              width: showTutorialGuide ? 'min(420px, calc(100% - 24px))' : 'auto',
-              maxHeight: 'calc(100% - 120px)',
+              top: isMobile ? 'calc(max(8px, env(safe-area-inset-top)) + 48px)' : 64,
+              right: isMobile ? 'max(8px, env(safe-area-inset-right))' : 12,
+              left: isMobile && showTutorialGuide ? 'max(8px, env(safe-area-inset-left))' : undefined,
+              width: isMobile
+                ? showTutorialGuide
+                  ? 'auto'
+                  : 'auto'
+                : showTutorialGuide
+                  ? 'min(420px, calc(100% - 24px))'
+                  : 'auto',
+              maxWidth: isMobile && !showTutorialGuide ? 'calc(100% - 20px)' : undefined,
+              maxHeight: isMobile ? 'calc(100% - 140px)' : 'calc(100% - 120px)',
               overflowY: 'auto',
-              background: 'rgba(15, 23, 42, 0.9)',
+              background: 'rgba(15, 23, 42, 0.92)',
               border: '1px solid rgba(56, 189, 248, 0.45)',
               backdropFilter: 'blur(6px)',
               borderRadius: 10,
-              padding: showTutorialGuide ? '14px 16px' : '8px 12px',
-              zIndex: 6,
-              fontSize: 14,
+              padding: showTutorialGuide ? (isMobile ? '12px 13px' : '14px 16px') : (isMobile ? '6px 10px' : '8px 12px'),
+              zIndex: showTutorialGuide && isMobile ? 11 : 6,
+              fontSize: isMobile ? 13 : 14,
               color: '#e2e8f0',
               boxShadow: '0 6px 20px rgba(0,0,0,0.35)',
             }}
@@ -1198,7 +1415,7 @@ export const App: React.FC = () => {
         )}
 
         {/* Edit モード時はキャンバス操作を邪魔しない下部バナーを表示 */}
-        {snapshot.mode === 'edit' && hud.message && (
+        {!isMobile && snapshot.mode === 'edit' && hud.message && (
           <div
             style={{
               position: 'absolute',
@@ -1284,26 +1501,31 @@ export const App: React.FC = () => {
           <div
             style={{
               position: 'absolute',
-              top: 56,
+              top: isMobile ? 'calc(max(8px, env(safe-area-inset-top)) + 90px)' : 56,
               left: '50%',
               transform: 'translateX(-50%)',
               display: 'flex',
               alignItems: 'center',
-              gap: 10,
-              padding: '8px 14px',
+              justifyContent: 'center',
+              flexWrap: isMobile ? 'wrap' : 'nowrap',
+              gap: isMobile ? 6 : 10,
+              width: isMobile ? 'calc(100% - 20px)' : 'auto',
+              maxWidth: 'calc(100% - 20px)',
+              padding: isMobile ? '8px 12px' : '8px 14px',
               borderRadius: 10,
               background: 'rgba(15, 23, 42, 0.94)',
               border: '1px solid #38bdf8',
               color: '#f1f5f9',
-              fontSize: 13,
+              fontSize: isMobile ? 12.5 : 13,
               fontWeight: 600,
               boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
               zIndex: 12,
-              whiteSpace: 'nowrap',
+              whiteSpace: isMobile ? 'normal' : 'nowrap',
+              textAlign: isMobile ? 'center' : 'left',
             }}
           >
             <span>
-              💾 前回の自動保存データ（{formatAutosaveTime(pendingAutosave.savedAt)}）を復元しますか？
+              💾 前回の自動保存（{formatAutosaveTime(pendingAutosave.savedAt)}）を復元しますか？
             </span>
             <button
               type="button"
@@ -1361,29 +1583,32 @@ export const App: React.FC = () => {
           <div
             style={{
               position: 'absolute',
-              bottom: 14,
+              bottom: isMobile ? 'calc(66px + env(safe-area-inset-bottom))' : 14,
               left: '50%',
               transform: 'translateX(-50%)',
               display: 'flex',
               alignItems: 'center',
-              gap: 10,
+              flexWrap: isMobile ? 'wrap' : 'nowrap',
+              justifyContent: 'center',
+              gap: 8,
+              maxWidth: 'calc(100% - 20px)',
               padding: '7px 14px',
-              borderRadius: 999,
+              borderRadius: isMobile ? 12 : 999,
               background: 'rgba(124, 45, 18, 0.92)',
               border: '1px solid #fb923c',
               color: '#ffedd5',
-              fontSize: 13,
+              fontSize: isMobile ? 12 : 13,
               fontWeight: 700,
               boxShadow: '0 6px 18px rgba(0,0,0,0.4)',
               zIndex: 8,
             }}
           >
             <span>
-              🖌 スタンプ配置中:{' '}
+              🖌 スタンプ:{' '}
               {stampTarget.kind === 'asset'
                 ? getAssetById(stampTarget.id)?.name ?? stampTarget.id
                 : stampTarget.name}{' '}
-              — 地面をクリックして連続配置
+              — 地面をタップで配置
             </span>
             <button
               type="button"
@@ -1405,8 +1630,8 @@ export const App: React.FC = () => {
         )}
         </div>
 
-        {/* Bottom Unity-style Project / Asset & Prefab Browser + Console */}
-        {showAssetBrowser && !playOnlyMode && (
+        {/* Bottom Unity-style Project / Asset & Prefab Browser + Console (Desktop) */}
+        {showAssetBrowser && !playOnlyMode && !isMobile && (
           <AssetBrowserDrawer
             prefabs={snapshot.prefabs}
             stampTarget={stampTarget}
@@ -1434,14 +1659,249 @@ export const App: React.FC = () => {
         )}
       </div>
 
-      {/* Right Editor Debug Panel */}
-      {showEditorPanel && (
-        <DebugPanel
-          snapshot={snapshot}
-          uiMode={uiMode}
-          activeGame={activeGame}
-          activePhysics={activePhysics}
-          activeTutorialId={activeTutorial?.id ?? null}
+      {/* Mobile Bottom Navigation Bar (Thumb Zone) */}
+      {isMobile && !playOnlyMode && snapshot.mode === 'edit' && (
+        <nav
+          aria-label="モバイル編集メニュー"
+          style={{
+            position: 'fixed',
+            left: 0,
+            right: 0,
+            bottom: 0,
+            zIndex: 20,
+            display: 'grid',
+            gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+            background: 'rgba(13, 19, 34, 0.94)',
+            borderTop: '1px solid #1e293b',
+            backdropFilter: 'blur(10px)',
+            paddingBottom: 'env(safe-area-inset-bottom)',
+          }}
+        >
+          {(
+            [
+              ['hierarchy', '🌳', '一覧', showObjectBrowser],
+              ['assets', '📦', '素材', showAssetBrowser],
+              ['character', '🧑', 'キャラ', characterStudioState.open],
+              ['editor', '🛠️', '編集', showEditorPanel],
+            ] as const
+          ).map(([key, icon, label, active]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => {
+                if (key === 'character') {
+                  setShowObjectBrowser(false);
+                  setShowAssetBrowser(false);
+                  setShowEditorPanel(false);
+                  setCharacterStudioState({
+                    open: true,
+                    targetEntityId:
+                      snapshot.entities.find((e) => e.id === snapshot.selectedEntityId)
+                        ?.renderable.type === 'character3d'
+                        ? snapshot.selectedEntityId
+                        : null,
+                  });
+                } else {
+                  handleToggleMobileSheet(key);
+                }
+              }}
+              style={{
+                minHeight: 52,
+                border: 'none',
+                background: 'transparent',
+                color: active ? '#38bdf8' : '#cbd5e1',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 2,
+                fontSize: 11,
+                fontWeight: active ? 700 : 600,
+                cursor: 'pointer',
+              }}
+            >
+              <span style={{ fontSize: 17, lineHeight: 1 }}>{icon}</span>
+              <span>{label}</span>
+            </button>
+          ))}
+        </nav>
+      )}
+
+      {/* Mobile Overlay Sheet Backdrop */}
+      {hasMobileOverlay && (
+        <div
+          onClick={() => {
+            setShowObjectBrowser(false);
+            setShowAssetBrowser(false);
+            setShowEditorPanel(false);
+          }}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 25,
+            background: 'rgba(2, 6, 23, 0.55)',
+            backdropFilter: 'blur(2px)',
+          }}
+        />
+      )}
+
+      {/* Mobile Hierarchy Bottom Sheet */}
+      {isMobile && showObjectBrowser && !playOnlyMode && (
+        <div
+          style={{
+            position: 'fixed',
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: '76dvh',
+            zIndex: 30,
+            display: 'flex',
+            flexDirection: 'column',
+            borderRadius: '16px 16px 0 0',
+            overflow: 'hidden',
+            background: '#0d1322',
+            borderTop: '1px solid #334155',
+            paddingBottom: 'env(safe-area-inset-bottom)',
+            boxShadow: '0 -12px 32px rgba(0,0,0,0.55)',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 8, paddingBottom: 2 }}>
+            <div style={{ width: 40, height: 4, borderRadius: 99, background: '#334155' }} />
+          </div>
+          <ObjectBrowser
+            mode="dock"
+            isMobile
+            entities={snapshot.entities}
+            selectedEntityId={snapshot.selectedEntityId}
+            selectedEntityIds={snapshot.selectedEntityIds}
+            onSelectEntity={(id, additive) => engineRef.current?.selectEntity(id, additive)}
+            onSelectEntities={(ids) => engineRef.current?.selectEntities(ids)}
+            onFocusEntity={(id) => {
+              engineRef.current?.focusEntity(id);
+              setShowObjectBrowser(false);
+            }}
+            onToggleVisible={(id, visible) =>
+              engineRef.current?.updateEntity(id, { renderable: { visible } })
+            }
+            onDuplicateSelected={() => {
+              engineRef.current?.duplicateSelectedEntities();
+            }}
+            onRemoveSelected={() => {
+              engineRef.current?.removeSelectedEntities();
+            }}
+            onGroupSelected={() => {
+              engineRef.current?.groupSelectedEntities();
+            }}
+            onRemoveEntity={(id) => {
+              engineRef.current?.removeEntity(id);
+            }}
+            onOpenCharacterStudio={(entityId) => {
+              setShowObjectBrowser(false);
+              setCharacterStudioState({ open: true, targetEntityId: entityId ?? null });
+            }}
+            onCloseDock={() => setShowObjectBrowser(false)}
+          />
+        </div>
+      )}
+
+      {/* Mobile Assets Bottom Sheet */}
+      {isMobile && showAssetBrowser && !playOnlyMode && (
+        <div
+          style={{
+            position: 'fixed',
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: '52dvh',
+            zIndex: 30,
+            display: 'flex',
+            flexDirection: 'column',
+            borderRadius: '16px 16px 0 0',
+            overflow: 'hidden',
+            background: '#0d1322',
+            borderTop: '1px solid #334155',
+            paddingBottom: 'env(safe-area-inset-bottom)',
+            boxShadow: '0 -12px 32px rgba(0,0,0,0.55)',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 8, paddingBottom: 2 }}>
+            <div style={{ width: 40, height: 4, borderRadius: 99, background: '#334155' }} />
+          </div>
+          <AssetBrowserDrawer
+            isMobile
+            prefabs={snapshot.prefabs}
+            stampTarget={stampTarget}
+            consoleLogs={consoleLogs}
+            onClearConsole={() => engineRef.current?.clearConsoleLogs()}
+            onSelectEntity={(id) => engineRef.current?.selectEntity(id)}
+            onSetStampTarget={(target) => {
+              setStampTarget(target);
+              if (target) setShowAssetBrowser(false);
+            }}
+            onSpawnAsset={(assetId) => {
+              const engine = engineRef.current;
+              const asset = getAssetById(assetId);
+              if (!engine || !asset) return;
+              const jitterX = Number(((Math.random() - 0.5) * 6).toFixed(2));
+              const jitterZ = Number(((Math.random() - 0.5) * 6).toFixed(2));
+              engine.spawnEntitiesBatch(asset.buildEntities(jitterX, 0, jitterZ));
+              setShowAssetBrowser(false);
+            }}
+            onSpawnPrefab={(name) => {
+              engineRef.current?.spawnPrefab(name);
+              setShowAssetBrowser(false);
+            }}
+            onOpenCharacterStudio={() => {
+              setShowAssetBrowser(false);
+              setCharacterStudioState({ open: true, targetEntityId: null });
+            }}
+            onClose={() => {
+              setStampTarget(null);
+              setShowAssetBrowser(false);
+            }}
+          />
+        </div>
+      )}
+
+      {/* Right Editor Debug Panel (Desktop Side / Mobile Bottom Sheet) */}
+      {showEditorPanel && (!isMobile || !playOnlyMode) && (
+        <div
+          style={
+            isMobile
+              ? {
+                  position: 'fixed',
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: '82dvh',
+                  zIndex: 30,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  borderRadius: '16px 16px 0 0',
+                  overflow: 'hidden',
+                  background: '#161b26',
+                  borderTop: '1px solid #334155',
+                  paddingBottom: 'env(safe-area-inset-bottom)',
+                  boxShadow: '0 -12px 32px rgba(0,0,0,0.55)',
+                }
+              : { display: 'flex', height: '100%', flexShrink: 0 }
+          }
+        >
+          {isMobile && (
+            <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 8, paddingBottom: 2, background: '#161b26' }}>
+              <div style={{ width: 40, height: 4, borderRadius: 99, background: '#334155' }} />
+            </div>
+          )}
+          <DebugPanel
+            isMobile={isMobile}
+            onCloseMobile={() => setShowEditorPanel(false)}
+            onChangeUIMode={handleChangeUIMode}
+            onToggleXRay={() => engineRef.current?.setXRayEnabled(!snapshot.xrayEnabled)}
+            snapshot={snapshot}
+            uiMode={uiMode}
+            activeGame={activeGame}
+            activePhysics={activePhysics}
+            activeTutorialId={activeTutorial?.id ?? null}
           onSelectGame={handleSelectGame}
           onSelectPhysics={handleSelectPhysics}
           onLoadWorldPreset={handleLoadWorldPreset}
@@ -1593,6 +2053,7 @@ export const App: React.FC = () => {
           onGroupSelected={() => engineRef.current?.groupSelectedEntities()}
           onBulkUpdateEntities={(ids, patch) => engineRef.current?.updateEntitiesBulk(ids, patch)}
         />
+        </div>
       )}
 
       {characterStudioState.open && (

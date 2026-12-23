@@ -144,6 +144,32 @@ export class InputManager {
     return this.keysReleased.has(code);
   }
 
+  private readonly virtualKeysDown = new Set<string>();
+
+  setVirtualKey(code: string, down: boolean): void {
+    if (down) {
+      if (!this.virtualKeysDown.has(code)) {
+        this.virtualKeysDown.add(code);
+        if (!this.keysDown.has(code)) {
+          this.keysPressed.add(code);
+        }
+        this.keysDown.add(code);
+      }
+    } else if (this.virtualKeysDown.has(code)) {
+      this.virtualKeysDown.delete(code);
+      if (this.keysDown.has(code)) {
+        this.keysDown.delete(code);
+        this.keysReleased.add(code);
+      }
+    }
+  }
+
+  clearVirtualKeys(): void {
+    for (const code of Array.from(this.virtualKeysDown)) {
+      this.setVirtualKey(code, false);
+    }
+  }
+
   endFrame(): void {
     this.keysPressed.clear();
     this.keysReleased.clear();
@@ -151,6 +177,7 @@ export class InputManager {
 
   reset(): void {
     this.keysDown.clear();
+    this.virtualKeysDown.clear();
     this.keysPressed.clear();
     this.keysReleased.clear();
   }
