@@ -1,0 +1,16 @@
+[package]
+name = "clarity-engine"
+version = "0.1.0"
+description = "Clarity Engine / Clarity Studio desktop runtime"
+authors = ["Clarity Engine Contributors"]
+edition = "2021"
+
+[lib]
+name = "clarity_engine_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }

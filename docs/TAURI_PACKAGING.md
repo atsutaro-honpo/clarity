@@ -31,10 +31,22 @@ Clarity Engine は WebView2 を利用する **Tauri v2** によって、Windows 
 
 ---
 
-## 3. エディタ EXE のビルド手順
+## 3. GitHub Actions でクラウド EXE ビルド（おすすめ・ローカル軽量）
+
+ローカル PC に Rust / VS C++ Build Tools を入れずに、GitHub の `windows-latest` ランナーで `.exe` / `.msi` を自動ビルドするワークフローを [`.github/workflows/build-tauri.yml`](../.github/workflows/build-tauri.yml) に用意済みです。
+
+1. リポジトリを GitHub へ push する（`main` ブランチ push / `v*` タグで自動実行）。
+2. または GitHub の **Actions → Build Tauri Windows EXE → Run workflow** から手動実行:
+   - `mode = studio`: エディタ EXE（Clarity Studio）をビルド
+   - `mode = player`: `project_json_path` にリポジトリ内の JSON パス、`title` にウィンドウタイトルを指定し、[scripts/build-player-app.mjs](../scripts/build-player-app.mjs) で Play 専用 EXE をビルド
+3. 完了後、Actions 実行画面の **Artifacts** から `clarity-windows-studio`（または `clarity-windows-player`）をダウンロードすると、`NSIS (.exe)` / `MSI (.msi)` / 単体 `.exe` が取得できます。
+
+---
+
+## 4. ローカル PC でエディタ EXE をビルドする場合
 
 ```powershell
-# 1. Tauri CLI を dev 依存またはグローバルに導入（必要な場合のみ）
+# 1. Rust / VS C++ Build Tools を導入後、Tauri CLI を導入（任意）
 npm install -D @tauri-apps/cli
 
 # 2. アプリ（UI 含む）を Vite でビルド（vite.config.app.ts 使用）
@@ -42,34 +54,30 @@ npm run build:app
 
 # 3. Pyodide オフラインアセットを確認（public/pyodide は自動で dist-app/pyodide にコピーされます）
 
-# 4. Windows EXE をビルド（src-tauri 初期化後）
+# 4. Windows EXE をビルド（src-tauri/ 一式は配置済み）
 npx tauri build
 ```
 
 > [!TIP]
-> 既存の `npm run build` は npm パッケージ用のライブラリビルド（`src/engine/index.ts` → `dist/index.mjs` / `dist/index.cjs`）です。Tauri へ渡すアプリビルドは上記の通り `--outDir dist-app` で分離してください。
+> 既存の `npm run build` は npm パッケージ用のライブラリビルド（`src/engine/index.ts` → `dist/index.mjs` / `dist/index.cjs`）です。Tauri へ渡すアプリビルドは上記の通り `npm run build:app`（`dist-app/`）で分離しています。
 
 ---
 
-## 4. プレイ専用ゲーム EXE テンプレート（ProjectJSON 注入）
+## 5. プレイ専用ゲーム EXE テンプレート（ProjectJSON 注入）
 
 `src/App.tsx` は起動時に DOM 内の **`<script id="blocka-project" type="application/json">`** を自動検出し、存在する場合は即座に **Play 専用フルスクリーンモード**（エディタ UI 非表示・`engine.importProjectJSON` → `engine.play()`）で起動します。
 
 ### 手順
 
-1. エディタの **World タブ** から `Download .json` または `📦 Export .html` でプロジェクトデータを取得します。
-2. `buildStandaloneGameHtml(projectJson, title, options)` を利用して、アプリビルド済みの JS バンドルを指定した `dist-app/index.html` を生成します。
+1. エディタの **World タブ** から `Download .json` または `📦 Export .html`（中の JSON 保存ボタン）でプロジェクトデータを取得します。
+2. `npm run build:app` 実行後、`scripts/build-player-app.mjs` で `dist-app/index.html` に安全に注入します。
 
-```ts
-import { buildStandaloneGameHtml } from './src/utils/exportHtml';
-
-const html = buildStandaloneGameHtml(projectJsonText, 'My Clarity Game', {
-  playerBundleUrl: './assets/index.js', // dist-app/assets/ のエントリ JS
-  pyodideIndexURL: './pyodide/',
-});
+```powershell
+npm run build:app
+npm run build:player -- --project path\to\my-game.json --title "My Clarity Game"
 ```
 
-3. `dist-app/pyodide/` に `public/pyodide/` をコピーした状態で `npx tauri build` を実行します。
+3. `dist-app/pyodide/` が同梱された状態で、GitHub Actions（`mode=player`）またはローカルの `npx tauri build` を実行します。
 
 これにより、**Web エディタ / `#play=gz...` 共有 URL / 単体 HTML / Tauri EXE** のすべてが同一の `GameEngine` + `BehaviorSystem` + `SimpleAABBPhysics` / `RapierPhysics` + `ThreeRenderer` + `Pyodide` スタックで動作します。
 

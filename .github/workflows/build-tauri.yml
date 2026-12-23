@@ -1,0 +1,114 @@
+name: Build Tauri Windows EXE
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Build mode (studio = Editor EXE, player = Play-only game EXE)'
+        required: true
+        default: 'studio'
+        type: choice
+        options:
+          - studio
+          - player
+      title:
+        description: 'Window / game title (used in player mode)'
+        required: false
+        default: 'Clarity Game'
+        type: string
+      project_json_path:
+        description: 'Path to ProjectJSON in repository (required when mode=player)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Run typecheck and unit tests
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Build frontend (dist-app)
+        run: npm run build:app
+
+      - name: Inject ProjectJSON (player mode only)
+        if: ${{ github.event.inputs.mode == 'player' }}
+        shell: pwsh
+        env:
+          PROJECT_JSON_PATH: ${{ github.event.inputs.project_json_path }}
+          GAME_TITLE: ${{ github.event.inputs.title }}
+        run: |
+          if (-not $env:PROJECT_JSON_PATH) {
+            Write-Error "project_json_path is required when mode=player"
+            exit 1
+          }
+          node scripts/build-player-app.mjs --project "$env:PROJECT_JSON_PATH" --title "$env:GAME_TITLE"
+
+      - name: Build Tauri Windows installers (NSIS / MSI)
+        shell: pwsh
+        env:
+          TAURI_MODE: ${{ github.event.inputs.mode }}
+          GAME_TITLE: ${{ github.event.inputs.title }}
+        run: |
+          $overrideObj = @{
+            build = @{ beforeBuildCommand = "" }
+          }
+          if ($env:TAURI_MODE -eq 'player' -and $env:GAME_TITLE) {
+            $overrideObj.app = @{
+              windows = @(
+                @{
+                  label = "main"
+                  title = $env:GAME_TITLE
+                  width = 1280
+                  height = 800
+                  minWidth = 960
+                  minHeight = 600
+                  resizable = $true
+                }
+              )
+            }
+          }
+          $overridePath = Join-Path $env:RUNNER_TEMP "tauri-override.json"
+          $overrideObj | ConvertTo-Json -Depth 6 | Set-Content -Path $overridePath -Encoding UTF8
+          npx --yes @tauri-apps/cli@^2 build --config $overridePath
+
+      - name: Upload Windows EXE / installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: clarity-windows-${{ github.event.inputs.mode || 'studio' }}
+          if-no-files-found: error
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/msi/*.msi
+            src-tauri/target/release/*.exe

@@ -159,9 +159,17 @@ src/
     └── shareUrl.ts                       # CompressionStream('gzip') + Base64URL による #play=gz.... 共有プレイ URL のエンコード/デコード
 
 docs/
-└── TAURI_PACKAGING.md                    # Tauri v2 EXE 化ガイド（エディタ EXE / ProjectJSON 注入プレイ専用 EXE / Pyodide 同梱）
+└── TAURI_PACKAGING.md                    # Tauri v2 EXE 化ガイド（GitHub Actions クラウドビルド / ローカル / Play 専用 EXE）
+scripts/
+├── clarity-mcp-server.mjs                # 外部 AI 連携 Step 2: ゼロ依存ローカル MCP + WebSocket ブリッジ（127.0.0.1 限定）
+└── build-player-app.mjs                  # ProjectJSON を dist-app/index.html の #blocka-project へ安全に注入するスクリプト
+.github/workflows/
+└── build-tauri.yml                       # GitHub Actions (windows-latest) による Studio / Player EXE・インストーラ自動ビルド
 src-tauri/
-└── tauri.conf.json                       # Tauri v2 最小設定テンプレート（Wasm CSP・dist-app）
+├── Cargo.toml / build.rs / src/          # Tauri v2 Rust エントリーポイント一式
+├── capabilities/default.json             # 最小権限設定（core:default のみ）
+├── icons/                                # Clarity PNG / ICO アイコン（32x32 / 128x128 / 256x256 / icon.ico）
+└── tauri.conf.json                       # Tauri v2 設定（Wasm CSP・dist-app・アイコン登録）
 ```
 
 - `public/pyodide/`（ビルド時は `dist/pyodide/` に同梱）に `pyodide-lock.json`・`pyodide.asm.mjs`・`pyodide.asm.wasm`・`pyodide.mjs`・`python_stdlib.zip` を配置し、ブラウザからオフライン配信で遅延ロードします。

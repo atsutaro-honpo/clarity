@@ -19,6 +19,7 @@
     "dev": "vite",
     "build": "vite build && tsc -p tsconfig.lib.json",
     "build:app": "vite build --config vite.config.app.ts",
+    "build:player": "node scripts/build-player-app.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
