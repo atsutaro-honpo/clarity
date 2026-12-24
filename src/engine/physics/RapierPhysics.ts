@@ -1,8 +1,10 @@
-import RAPIER from '@dimforge/rapier3d-compat';
+import type RAPIER from '@dimforge/rapier3d-compat';
 import type { ColliderShape, Entity } from '../core/Entity';
 import type { Scene } from '../core/Scene';
 import { type CollisionEvent, computeEntityMTV } from './Collision';
 import type { IPhysicsEngine } from './IPhysicsEngine';
+
+type RapierModule = typeof import('@dimforge/rapier3d-compat')['default'];
 
 interface BodyRecord {
   body: RAPIER.RigidBody;
@@ -81,6 +83,7 @@ export class RapierPhysics implements IPhysicsEngine {
   private readonly gravity: number;
   private readonly lockRotations: boolean;
   private initialized = false;
+  private rapier: RapierModule | null = null;
   private world: RAPIER.World | null = null;
   private eventQueue: RAPIER.EventQueue | null = null;
   private readonly records = new Map<string, BodyRecord>();
@@ -92,13 +95,18 @@ export class RapierPhysics implements IPhysicsEngine {
   }
 
   async init(): Promise<void> {
+    if (!this.rapier) {
+      const mod = await import('@dimforge/rapier3d-compat');
+      this.rapier = (mod.default ?? mod) as RapierModule;
+    }
+    const rapier = this.rapier;
     if (!this.initialized) {
-      await RAPIER.init();
+      await rapier.init();
       this.initialized = true;
     }
     if (!this.world) {
-      this.world = new RAPIER.World({ x: 0, y: this.gravity, z: 0 });
-      this.eventQueue = new RAPIER.EventQueue(true);
+      this.world = new rapier.World({ x: 0, y: this.gravity, z: 0 });
+      this.eventQueue = new rapier.EventQueue(true);
     }
   }
 
@@ -112,7 +120,8 @@ export class RapierPhysics implements IPhysicsEngine {
   }
 
   private createBodyForEntity(entity: Entity): BodyRecord {
-    if (!this.world) {
+    const rapier = this.rapier;
+    if (!this.world || !rapier) {
       throw new Error('RapierPhysics is not initialized. Call init() first.');
     }
 
@@ -121,8 +130,8 @@ export class RapierPhysics implements IPhysicsEngine {
     const quat = eulerXYZToQuat(t.rotationX, t.rotationY, t.rotationZ);
 
     const bodyDesc = entity.isStatic
-      ? RAPIER.RigidBodyDesc.fixed()
-      : RAPIER.RigidBodyDesc.dynamic();
+      ? rapier.RigidBodyDesc.fixed()
+      : rapier.RigidBodyDesc.dynamic();
 
     const effectiveLockRotations = entity.lockRotations ?? this.lockRotations;
     const effectiveFriction = Math.max(0, entity.friction ?? 0.0);
@@ -142,17 +151,17 @@ export class RapierPhysics implements IPhysicsEngine {
     const body = this.world.createRigidBody(bodyDesc);
     const baseCollider =
       entity.colliderShape === 'sphere'
-        ? RAPIER.ColliderDesc.ball(Math.max(hx, hy, hz))
+        ? rapier.ColliderDesc.ball(Math.max(hx, hy, hz))
         : entity.colliderShape === 'capsule'
-          ? RAPIER.ColliderDesc.capsule(
+          ? rapier.ColliderDesc.capsule(
               Math.max(0.01, hy - Math.max(0.05, Math.max(hx, hz))),
               Math.max(0.05, Math.max(hx, hz))
             )
-          : RAPIER.ColliderDesc.cuboid(hx, hy, hz);
+          : rapier.ColliderDesc.cuboid(hx, hy, hz);
 
     const colliderDesc = baseCollider
       .setSensor(entity.isTrigger)
-      .setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS)
+      .setActiveEvents(rapier.ActiveEvents.COLLISION_EVENTS)
       .setFriction(effectiveFriction)
       .setRestitution(effectiveRestitution);
 
@@ -328,8 +337,10 @@ export class RapierPhysics implements IPhysicsEngine {
     const offsetsX =
       record.colliderShape === 'sphere' ? [0] : [-record.hx * 0.75, 0, record.hx * 0.75];
 
+    const rapier = this.rapier;
+    if (!rapier) return false;
     for (const ox of offsetsX) {
-      const ray = new RAPIER.Ray(
+      const ray = new rapier.Ray(
         { x: entity.transform.x + ox, y: rayOriginY, z: entity.transform.z },
         { x: 0, y: -1, z: 0 }
       );
@@ -337,7 +348,7 @@ export class RapierPhysics implements IPhysicsEngine {
         ray,
         maxToi,
         true,
-        RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+        rapier.QueryFilterFlags.EXCLUDE_SENSORS,
         undefined,
         record.collider,
         record.body

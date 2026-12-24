@@ -13,7 +13,6 @@ import {
   GameEngine,
   type GizmoMode,
   type HudState,
-  RapierPhysics,
   type RenderStats,
   SimpleAABBPhysics,
   type VariableValue,
@@ -618,6 +617,23 @@ export const App: React.FC = () => {
     engineRef.current?.setGame(createGameByKey(key));
   };
 
+  const applyPhysicsByKey = (key: PhysicsKey): void => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    setActivePhysics(key);
+    if (key === 'rapier') {
+      void import('./engine/physics/RapierPhysics')
+        .then(({ RapierPhysics }) => engine.setPhysicsEngine(new RapierPhysics()))
+        .catch((err) => {
+          console.error('Failed to load RapierPhysics:', err);
+          setActivePhysics('aabb');
+          void engine.setPhysicsEngine(new SimpleAABBPhysics());
+        });
+    } else {
+      void engine.setPhysicsEngine(new SimpleAABBPhysics());
+    }
+  };
+
   const handleLoadTutorial = (tutorial: TutorialDefinition): void => {
     const engine = engineRef.current;
     if (!engine) return;
@@ -626,12 +642,7 @@ export const App: React.FC = () => {
     setShowTutorialGuide(true);
 
     if (tutorial.recommendedPhysics) {
-      setActivePhysics(tutorial.recommendedPhysics);
-      const nextPhys =
-        tutorial.recommendedPhysics === 'rapier'
-          ? new RapierPhysics()
-          : new SimpleAABBPhysics();
-      void engine.setPhysicsEngine(nextPhys);
+      applyPhysicsByKey(tutorial.recommendedPhysics);
     }
 
     if (tutorial.createCustomGame) {
@@ -651,11 +662,7 @@ export const App: React.FC = () => {
   };
 
   const handleSelectPhysics = (key: PhysicsKey): void => {
-    const engine = engineRef.current;
-    if (!engine) return;
-    setActivePhysics(key);
-    const nextPhysics = key === 'rapier' ? new RapierPhysics() : new SimpleAABBPhysics();
-    void engine.setPhysicsEngine(nextPhysics);
+    applyPhysicsByKey(key);
   };
 
   const handleSpawnPreset = (preset: PartPresetKey, voxelType?: VoxelBlockPreset): void => {
