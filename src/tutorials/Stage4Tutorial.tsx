@@ -18,6 +18,7 @@ export interface Stage4TutorialProps {
   onToggleRealisticEnv: () => void;
   onStartPlay: () => void;
   onAdvance: (next: Stage4StepId) => void;
+  onStartStage5?: () => void;
   onFinish: () => void;
   onSkip: () => void;
 }
@@ -40,6 +41,7 @@ export const Stage4Tutorial: React.FC<Stage4TutorialProps> = React.memo(
     onToggleRealisticEnv,
     onStartPlay,
     onAdvance,
+    onStartStage5,
     onFinish,
     onSkip,
   }) => {
@@ -126,13 +128,46 @@ export const Stage4Tutorial: React.FC<Stage4TutorialProps> = React.memo(
             時間帯・霧・Bloom・質感を変えるだけで、同じ広場でもまったく違う世界にできます。
             次は「ギミック・演出（VFX）」や「Python スクリプト」へ進んでみましょう！
           </div>
-          <button
-            type="button"
-            onClick={onFinish}
-            style={primaryBtn('#d97706')}
-          >
-            このまま自由に編集する
-          </button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {onStartStage5 && (
+              <button
+                type="button"
+                onClick={onStartStage5}
+                style={{
+                  flex: 1,
+                  padding: '9px 13px',
+                  borderRadius: 9,
+                  border: 'none',
+                  background: 'linear-gradient(135deg, #ec4899, #f97316)',
+                  color: '#fff',
+                  fontSize: 13,
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                Stage 5（ギミック＆VFX）へ進む →
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onFinish}
+              style={{
+                flex: onStartStage5 ? 0 : 1,
+                padding: '9px 13px',
+                borderRadius: 9,
+                border: onStartStage5 ? '1px solid rgba(148,163,184,0.35)' : 'none',
+                background: onStartStage5 ? 'rgba(30, 41, 59, 0.7)' : '#d97706',
+                color: '#fff',
+                fontSize: 13,
+                fontWeight: 800,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {onStartStage5 ? '自由に作る' : 'このまま自由に編集する'}
+            </button>
+          </div>
         </div>
       );
     }

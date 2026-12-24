@@ -51,15 +51,18 @@ import {
   createBaseplateSceneJSON,
   createStarterBoxOptions,
   createStarterCoinOptions,
+  createStarterEnemyOptions,
   createStarterGoalOptions,
   createStarterJumpPadOptions,
   createStarterPlayerOptions,
   createStarterTreeOptions,
+  createStarterVfxEmitterOptions,
 } from './tutorials/baseplateScene';
 import { Stage1Tutorial, type Stage1StepId } from './tutorials/Stage1Tutorial';
 import { Stage2Tutorial, type Stage2StepId } from './tutorials/Stage2Tutorial';
 import { Stage3Tutorial, type Stage3StepId } from './tutorials/Stage3Tutorial';
 import { Stage4Tutorial, type Stage4StepId } from './tutorials/Stage4Tutorial';
+import { Stage5Tutorial, type Stage5StepId } from './tutorials/Stage5Tutorial';
 import { useIsMobile } from './hooks/useIsMobile';
 
 const CharacterStudioModal = lazy(() =>
@@ -278,6 +281,7 @@ export const App: React.FC = () => {
   const [stage2Step, setStage2Step] = useState<Stage2StepId | null>(null);
   const [stage3Step, setStage3Step] = useState<Stage3StepId | null>(null);
   const [stage4Step, setStage4Step] = useState<Stage4StepId | null>(null);
+  const [stage5Step, setStage5Step] = useState<Stage5StepId | null>(null);
   const handleChangeUIMode = useCallback((next: UIExperienceMode): void => {
     setUIMode(next);
     try {
@@ -2366,8 +2370,83 @@ export const App: React.FC = () => {
             engineRef.current?.play();
           }}
           onAdvance={(next) => setStage4Step(next)}
+          onStartStage5={() => {
+            if (snapshot.mode === 'play') {
+              engineRef.current?.stopPlay();
+            }
+            setStage4Step(null);
+            setStage5Step('place_enemy');
+          }}
           onFinish={() => setStage4Step(null)}
           onSkip={() => setStage4Step(null)}
+        />
+      )}
+
+      {!playOnlyMode && stage5Step !== null && (
+        <Stage5Tutorial
+          step={stage5Step}
+          snapshot={snapshot}
+          isMobile={isMobile}
+          onPlaceEnemy={() => {
+            engineRef.current?.addEntity(createStarterEnemyOptions());
+          }}
+          onPlaceEmitter={() => {
+            engineRef.current?.addEntity(createStarterVfxEmitterOptions());
+          }}
+          onOpenVfxStudio={() => {
+            setShowVfxStudio(true);
+          }}
+          onQuickFireExplosion={() => {
+            const engine = engineRef.current;
+            if (!engine) return;
+            const player = snapshot.entities.find(
+              (e) => e.tag === 'player' || Boolean(e.components?.playerControl)
+            );
+            const origin = player
+              ? { x: player.transform.x, y: player.transform.y + 0.8, z: player.transform.z }
+              : { x: 0, y: 1.5, z: 0 };
+            engine.particles.emit({
+              x: origin.x,
+              y: origin.y,
+              z: origin.z,
+              count: 28,
+              color: '#ff7a18',
+              speedMin: 3,
+              speedMax: 11,
+              size: 0.42,
+              life: 0.72,
+              drag: 2.8,
+              spreadZ: 6,
+            });
+            engine.particles.emit({
+              x: origin.x,
+              y: origin.y,
+              z: origin.z,
+              count: 16,
+              color: '#fde047',
+              speedMin: 1.8,
+              speedMax: 6,
+              size: 0.56,
+              life: 0.55,
+              drag: 3.1,
+              spreadZ: 5,
+            });
+            engine.sound.playHit();
+          }}
+          onAddUiWidget={() => {
+            engineRef.current?.addUIWidget({
+              type: 'label',
+              label: 'Stage 5 プレイ中！',
+              x: 50,
+              y: 18,
+            });
+          }}
+          onStartPlay={() => {
+            engineRef.current?.play();
+          }}
+          onAdvance={(next) => setStage5Step(next)}
+          onFinish={() => setStage5Step(null)}
+          onSkip={() => setStage5Step(null)}
         />
       )}
 

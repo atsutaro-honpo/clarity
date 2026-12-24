@@ -166,3 +166,58 @@ export function createStarterTreeOptions(x = -4, z = -4): CreateEntityOptions {
     isTrigger: false,
   };
 }
+
+export function createStarterEnemyOptions(x = 5, z = -3): CreateEntityOptions {
+  return {
+    name: 'Patrol Enemy',
+    tag: 'enemy',
+    transform: { x, y: 0.75, z, width: 1.2, height: 1.2, depth: 1.2 },
+    renderable: {
+      type: 'box3d',
+      color: '#ef4444',
+      emissive: '#991b1b',
+      emissiveIntensity: 0.3,
+    },
+    isStatic: false,
+    isTrigger: false,
+    components: {
+      patrol: {
+        axis: 'x',
+        range: 3.5,
+        speed: 3.2,
+      },
+      hazard: {
+        stompToDefeat: true,
+        stompBounce: 12,
+        score: 50,
+      },
+    },
+  };
+}
+
+export function createStarterVfxEmitterOptions(x = 0, z = -4): CreateEntityOptions {
+  return {
+    name: 'Magic Torch VFX',
+    tag: 'vfx',
+    transform: { x, y: 1.0, z, width: 0.7, height: 0.7, depth: 0.7 },
+    renderable: {
+      type: 'sphere3d',
+      color: '#f97316',
+      emissive: '#fb923c',
+      emissiveIntensity: 0.85,
+    },
+    isStatic: true,
+    isTrigger: true,
+    components: {
+      particleEmitter: {
+        color: '#fb923c',
+        rate: 12,
+        speed: 4.5,
+        size: 0.25,
+        life: 0.7,
+        spreadZ: 3.5,
+        active: true,
+      },
+    },
+  };
+}
