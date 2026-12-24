@@ -57,7 +57,7 @@ export const FrameProfilerCard: React.FC<{
       style={{
         position: 'absolute',
         left: 12,
-        bottom: 46,
+        top: 64,
         zIndex: 7,
         width: 286,
         padding: '8px 10px',

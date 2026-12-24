@@ -303,9 +303,13 @@ export const SampleGalleryModal: React.FC<SampleGalleryModalProps> = ({
                             color: '#e2e8f0',
                             lineHeight: 1.48,
                             flex: 1,
+                            display: '-webkit-box',
+                            WebkitLineClamp: 5,
+                            WebkitBoxOrient: 'vertical',
+                            overflow: 'hidden',
                           }}
                         >
-                          {feat.fallbackDesc}
+                          {tut.summary || feat.fallbackDesc}
                         </p>
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 2 }}>
                           <button
