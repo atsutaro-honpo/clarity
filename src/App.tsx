@@ -66,6 +66,7 @@ import { Stage3Tutorial, type Stage3StepId } from './tutorials/Stage3Tutorial';
 import { Stage4Tutorial, type Stage4StepId } from './tutorials/Stage4Tutorial';
 import { Stage5Tutorial, type Stage5StepId } from './tutorials/Stage5Tutorial';
 import { Stage6Tutorial, type Stage6StepId } from './tutorials/Stage6Tutorial';
+import { Stage7Tutorial, type Stage7StepId } from './tutorials/Stage7Tutorial';
 import { useIsMobile } from './hooks/useIsMobile';
 
 const CharacterStudioModal = lazy(() =>
@@ -76,6 +77,11 @@ const CharacterStudioModal = lazy(() =>
 const VfxStudioModal = lazy(() =>
   import('./studios/VfxStudioModal').then((m) => ({
     default: m.VfxStudioModal,
+  }))
+);
+const ObjectStudioModal = lazy(() =>
+  import('./studios/ObjectStudioModal').then((m) => ({
+    default: m.ObjectStudioModal,
   }))
 );
 import {
@@ -286,6 +292,7 @@ export const App: React.FC = () => {
   const [stage4Step, setStage4Step] = useState<Stage4StepId | null>(null);
   const [stage5Step, setStage5Step] = useState<Stage5StepId | null>(null);
   const [stage6Step, setStage6Step] = useState<Stage6StepId | null>(null);
+  const [stage7Step, setStage7Step] = useState<Stage7StepId | null>(null);
   const handleChangeUIMode = useCallback((next: UIExperienceMode): void => {
     setUIMode(next);
     try {
@@ -308,6 +315,7 @@ export const App: React.FC = () => {
     targetEntityId: string | null;
   }>({ open: false, targetEntityId: null });
   const [showVfxStudio, setShowVfxStudio] = useState(false);
+  const [showObjectStudio, setShowObjectStudio] = useState(false);
   const [playOnlyMode, setPlayOnlyMode] = useState(false);
   const [voxelIcons] = useState<Record<VoxelBlockPreset, string>>(() => getVoxelBlockIcons());
   const [pendingAutosave, setPendingAutosave] = useState<AutosaveRecord | null>(null);
@@ -1255,6 +1263,24 @@ export const App: React.FC = () => {
                 >
                   ✨ VFX
                 </button>
+                <button
+                  type="button"
+                  data-help-title="Object Studio"
+                  data-help="形・サイズ・色・質感（金属 / 発光）をデザインして自分だけのオブジェクトを配置できます。"
+                  onClick={() => setShowObjectStudio(true)}
+                  style={{
+                    padding: '7px 11px',
+                    borderRadius: 8,
+                    border: '1px solid #10b981',
+                    background: 'rgba(6, 78, 59, 0.72)',
+                    color: '#d1fae5',
+                    fontSize: 13.5,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  🧊 Object
+                </button>
                 <div
                   style={{
                     display: 'inline-flex',
@@ -1761,7 +1787,7 @@ export const App: React.FC = () => {
             bottom: 0,
             zIndex: 20,
             display: 'grid',
-            gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
+            gridTemplateColumns: 'repeat(6, minmax(0, 1fr))',
             background: 'rgba(13, 19, 34, 0.94)',
             borderTop: '1px solid #1e293b',
             backdropFilter: 'blur(10px)',
@@ -1773,6 +1799,7 @@ export const App: React.FC = () => {
               ['hierarchy', '🌳', '一覧', showObjectBrowser],
               ['assets', '📦', '素材', showAssetBrowser],
               ['character', '🧑', 'キャラ', characterStudioState.open],
+              ['object', '🧊', '物', showObjectStudio],
               ['vfx', '✨', 'VFX', showVfxStudio],
               ['editor', '🛠️', '編集', showEditorPanel],
             ] as const
@@ -1793,6 +1820,11 @@ export const App: React.FC = () => {
                         ? snapshot.selectedEntityId
                         : null,
                   });
+                } else if (key === 'object') {
+                  setShowObjectBrowser(false);
+                  setShowAssetBrowser(false);
+                  setShowEditorPanel(false);
+                  setShowObjectStudio(true);
                 } else if (key === 'vfx') {
                   setShowObjectBrowser(false);
                   setShowAssetBrowser(false);
@@ -2199,6 +2231,33 @@ export const App: React.FC = () => {
         </Suspense>
       )}
 
+      {showObjectStudio && (
+        <Suspense fallback={null}>
+          <ObjectStudioModal
+            onSpawnObject={(options) => {
+              const engine = engineRef.current;
+              if (!engine) return;
+              const player = snapshot.entities.find(
+                (e) => e.tag === 'player' || Boolean(e.components?.playerControl)
+              );
+              const originX = player ? player.transform.x + 2.5 : 0;
+              const originZ = player ? player.transform.z : 0;
+              const added = engine.addEntity({
+                ...options,
+                transform: {
+                  ...options.transform,
+                  x: originX,
+                  z: originZ,
+                },
+              });
+              engine.focusEntity(added.id);
+              setShowObjectStudio(false);
+            }}
+            onClose={() => setShowObjectStudio(false)}
+          />
+        </Suspense>
+      )}
+
       {!playOnlyMode && stage1Step !== null && (
         <Stage1Tutorial
           step={stage1Step}
@@ -2500,8 +2559,54 @@ export const App: React.FC = () => {
             engineRef.current?.stopPlay();
           }}
           onAdvance={(next) => setStage6Step(next)}
+          onStartStage7={() => {
+            if (snapshot.mode === 'play') {
+              engineRef.current?.stopPlay();
+            }
+            setStage6Step(null);
+            setStage7Step('overview_mcp');
+          }}
           onFinish={() => setStage6Step(null)}
           onSkip={() => setStage6Step(null)}
+        />
+      )}
+
+      {!playOnlyMode && stage7Step !== null && (
+        <Stage7Tutorial
+          step={stage7Step}
+          snapshot={snapshot}
+          isMobile={isMobile}
+          onCopySceneJson={() => {
+            const json = engineRef.current?.exportSceneJSON();
+            if (json && typeof navigator !== 'undefined' && navigator.clipboard) {
+              void navigator.clipboard.writeText(json).catch(() => {});
+            }
+          }}
+          onSpawnAiDemoObject={() => {
+            const engine = engineRef.current;
+            if (!engine) return;
+            const added = engine.addEntity({
+              name: 'AI Demo Beacon',
+              tag: 'ai_demo',
+              transform: { x: -3, y: 1.5, z: 3, width: 1.1, height: 2.2, depth: 1.1 },
+              renderable: {
+                type: 'cone3d',
+                color: '#818cf8',
+                emissive: '#6366f1',
+                emissiveIntensity: 0.7,
+              },
+              isStatic: true,
+              isTrigger: true,
+            });
+            engine.focusEntity(added.id);
+          }}
+          onAdvance={(next) => setStage7Step(next)}
+          onOpenObjectStudio={() => {
+            setStage7Step(null);
+            setShowObjectStudio(true);
+          }}
+          onFinish={() => setStage7Step(null)}
+          onSkip={() => setStage7Step(null)}
         />
       )}
 
