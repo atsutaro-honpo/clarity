@@ -49,11 +49,15 @@ import { MobileTouchControls } from './components/MobileTouchControls';
 import { SHOW_LEGACY_TUTORIALS, STAGE1_STORAGE_KEY } from './tutorials/tutorialConfig';
 import {
   createBaseplateSceneJSON,
+  createStarterBoxOptions,
   createStarterCoinOptions,
   createStarterGoalOptions,
+  createStarterJumpPadOptions,
   createStarterPlayerOptions,
+  createStarterTreeOptions,
 } from './tutorials/baseplateScene';
 import { Stage1Tutorial, type Stage1StepId } from './tutorials/Stage1Tutorial';
+import { Stage2Tutorial, type Stage2StepId } from './tutorials/Stage2Tutorial';
 import { useIsMobile } from './hooks/useIsMobile';
 
 const CharacterStudioModal = lazy(() =>
@@ -264,6 +268,7 @@ export const App: React.FC = () => {
       // ignore storage errors
     }
   }, []);
+  const [stage2Step, setStage2Step] = useState<Stage2StepId | null>(null);
   const handleChangeUIMode = useCallback((next: UIExperienceMode): void => {
     setUIMode(next);
     try {
@@ -2179,8 +2184,64 @@ export const App: React.FC = () => {
             });
           }}
           onAdvance={(next) => setStage1Step(next)}
+          onStartStage2={() => {
+            if (snapshot.mode === 'play') {
+              engineRef.current?.stopPlay();
+            }
+            markStage1Done();
+            setStage2Step('place_box');
+          }}
           onFinish={() => markStage1Done()}
           onSkip={() => markStage1Done()}
+        />
+      )}
+
+      {!playOnlyMode && stage2Step !== null && (
+        <Stage2Tutorial
+          step={stage2Step}
+          snapshot={snapshot}
+          isMobile={isMobile}
+          onPlaceBox={() => {
+            engineRef.current?.addEntity(createStarterBoxOptions());
+          }}
+          onPlaceJumpPad={() => {
+            engineRef.current?.addEntity(createStarterJumpPadOptions());
+          }}
+          onPlaceTree={() => {
+            engineRef.current?.addEntity(createStarterTreeOptions());
+          }}
+          onQuickMoveBox={() => {
+            const engine = engineRef.current;
+            if (!engine) return;
+            const target = snapshot.entities.find(
+              (e) => e.tag === 'prop' || e.tag === 'nature' || e.tag === 'jumppad'
+            );
+            if (!target) return;
+            engine.updateEntity(target.id, {
+              transform: {
+                x: target.transform.x + 2,
+                y: target.transform.y + 0.25,
+                width: target.transform.width + 0.5,
+                height: target.transform.height + 0.5,
+                depth: target.transform.depth + 0.5,
+              },
+            });
+          }}
+          onQuickDuplicate={() => {
+            const engine = engineRef.current;
+            if (!engine) return;
+            const target = snapshot.entities.find(
+              (e) => e.tag === 'prop' || e.tag === 'nature' || e.tag === 'jumppad'
+            );
+            if (!target) return;
+            engine.duplicateEntity(target.id);
+          }}
+          onStartPlay={() => {
+            engineRef.current?.play();
+          }}
+          onAdvance={(next) => setStage2Step(next)}
+          onFinish={() => setStage2Step(null)}
+          onSkip={() => setStage2Step(null)}
         />
       )}
 

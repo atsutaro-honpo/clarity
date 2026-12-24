@@ -30,6 +30,7 @@ export interface Stage1TutorialProps {
   onQuickTweakSpeed: () => void;
   onQuickTweakSunset: () => void;
   onAdvance: (next: Stage1StepId) => void;
+  onStartStage2?: () => void;
   onFinish: () => void;
   onSkip: () => void;
 }
@@ -105,6 +106,7 @@ export const Stage1Tutorial: React.FC<Stage1TutorialProps> = React.memo(
     onQuickTweakSpeed,
     onQuickTweakSunset,
     onAdvance,
+    onStartStage2,
     onFinish,
     onSkip,
   }) => {
@@ -302,22 +304,48 @@ export const Stage1Tutorial: React.FC<Stage1TutorialProps> = React.memo(
             広場にキャラを置き、動かして、目標を足し、ルールまで変えられました。
             次はこの広場に自由にパーツを増やして遊んでみてください！
           </div>
-          <button
-            type="button"
-            onClick={onFinish}
-            style={{
-              padding: '10px 14px',
-              borderRadius: 9,
-              border: 'none',
-              background: 'linear-gradient(135deg, #10b981, #059669)',
-              color: '#fff',
-              fontSize: 13.5,
-              fontWeight: 800,
-              cursor: 'pointer',
-            }}
-          >
-            このまま自由に編集する
-          </button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {onStartStage2 && (
+              <button
+                type="button"
+                onClick={onStartStage2}
+                style={{
+                  flex: 1,
+                  padding: '10px 14px',
+                  borderRadius: 9,
+                  border: 'none',
+                  background: 'linear-gradient(135deg, #f97316, #ea580c)',
+                  color: '#fff',
+                  fontSize: 13.5,
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                Stage 2（配置）へ進む →
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onFinish}
+              style={{
+                flex: onStartStage2 ? 0 : 1,
+                padding: '10px 14px',
+                borderRadius: 9,
+                border: onStartStage2 ? '1px solid rgba(148,163,184,0.35)' : 'none',
+                background: onStartStage2
+                  ? 'rgba(30, 41, 59, 0.7)'
+                  : 'linear-gradient(135deg, #10b981, #059669)',
+                color: '#fff',
+                fontSize: 13.5,
+                fontWeight: 800,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {onStartStage2 ? '自由に作る' : 'このまま自由に編集する'}
+            </button>
+          </div>
         </div>
       );
     }

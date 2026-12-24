@@ -113,3 +113,56 @@ export function createStarterGoalOptions(): CreateEntityOptions {
     },
   };
 }
+
+export function createStarterBoxOptions(x = 2, z = -2): CreateEntityOptions {
+  return {
+    name: 'Box Block',
+    tag: 'prop',
+    transform: { x, y: 0.75, z, width: 1.5, height: 1.5, depth: 1.5 },
+    renderable: {
+      type: 'box3d',
+      color: '#f97316',
+      roughness: 0.72,
+      metalness: 0.08,
+    },
+    isStatic: true,
+    isTrigger: false,
+  };
+}
+
+export function createStarterJumpPadOptions(x = 6, z = 2): CreateEntityOptions {
+  return {
+    name: 'Jump Pad',
+    tag: 'jumppad',
+    transform: { x, y: 0.2, z, width: 2.0, height: 0.4, depth: 2.0 },
+    renderable: {
+      type: 'cylinder3d',
+      color: '#38bdf8',
+      emissive: '#0284c7',
+      emissiveIntensity: 0.45,
+    },
+    isStatic: true,
+    isTrigger: true,
+    components: {
+      bouncePad: {
+        force: 15,
+      },
+    },
+  };
+}
+
+export function createStarterTreeOptions(x = -4, z = -4): CreateEntityOptions {
+  return {
+    name: 'Park Tree',
+    tag: 'nature',
+    transform: { x, y: 1.5, z, width: 1.6, height: 3.0, depth: 1.6 },
+    renderable: {
+      type: 'cone3d',
+      color: '#16a34a',
+      roughness: 0.9,
+      metalness: 0.0,
+    },
+    isStatic: true,
+    isTrigger: false,
+  };
+}
