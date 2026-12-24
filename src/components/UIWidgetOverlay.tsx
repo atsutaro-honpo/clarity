@@ -296,19 +296,27 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
           }
 
           const isBanner = w.bindVariable === 'kart_banner';
-          const isBottomTouchShift = hasTouchControls && mode === 'play' && w.y >= 70;
-          const isRightMobileAnchor = isMobile && mode === 'play' && !isBanner && w.x >= 75;
+          const isRankTouch = hasTouchControls && mode === 'play' && w.bindVariable === 'kart_rank';
+          const isBottomTouchShift = hasTouchControls && mode === 'play' && w.y >= 70 && !isRankTouch;
+          const isRightMobileAnchor = isMobile && mode === 'play' && !isBanner && !isRankTouch && w.x >= 75;
 
           const basePos: React.CSSProperties = {
             position: 'absolute',
-            ...(isRightMobileAnchor
-              ? { right: 'max(10px, env(safe-area-inset-right))' }
-              : isBanner
-                ? { left: '50%', transform: 'translateX(-50%)' }
-                : { left: `${w.x}%` }),
-            top: isBottomTouchShift
-              ? `calc(${w.y}% - ${isMobile ? 102 : 114}px)`
-              : `${w.y}%`,
+            ...(isRankTouch
+              ? {
+                  right: 'max(14px, env(safe-area-inset-right))',
+                  bottom: `calc(${isMobile ? 186 : 196}px + env(safe-area-inset-bottom))`,
+                }
+              : {
+                  ...(isRightMobileAnchor
+                    ? { right: 'max(10px, env(safe-area-inset-right))' }
+                    : isBanner
+                      ? { left: '50%', transform: 'translateX(-50%)' }
+                      : { left: `${w.x}%` }),
+                  top: isBottomTouchShift
+                    ? `calc(${w.y}% - ${isMobile ? 102 : 114}px)`
+                    : `${w.y}%`,
+                }),
             zIndex: 5,
           };
 

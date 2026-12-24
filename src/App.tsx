@@ -1186,6 +1186,8 @@ export const App: React.FC = () => {
                     🦴 X-Ray
                   </button>
                 )}
+                {!(isTouch && snapshot.mode === 'play') && (
+                  <>
                 <button
                   type="button"
                   data-help-title="Hierarchy（オブジェクトブラウザ）"
@@ -1285,6 +1287,8 @@ export const App: React.FC = () => {
                 >
                   🧊 Object
                 </button>
+                  </>
+                )}
                 <div
                   style={{
                     display: 'inline-flex',
@@ -2041,7 +2045,14 @@ export const App: React.FC = () => {
           onSelectPhysics={handleSelectPhysics}
           onLoadWorldPreset={handleLoadWorldPreset}
           onLoadTutorial={handleLoadTutorial}
-          onPlay={() => engineRef.current?.play()}
+          onPlay={() => {
+            if (isTouch) {
+              setShowEditorPanel(false);
+              setShowAssetBrowser(false);
+              setShowObjectBrowser(false);
+            }
+            engineRef.current?.play();
+          }}
           onStopPlay={() => engineRef.current?.stopPlay()}
           onTogglePause={() => engineRef.current?.setPaused(!snapshot.isPaused)}
           onUndo={() => {

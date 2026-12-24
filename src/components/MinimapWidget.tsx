@@ -79,17 +79,40 @@ export const MinimapWidget: React.FC<MinimapWidgetProps> = ({ widget, getScene, 
       let minZ = Infinity;
       let maxZ = -Infinity;
 
+      let trackMinX = Infinity;
+      let trackMaxX = -Infinity;
+      let trackMinZ = Infinity;
+      let trackMaxZ = -Infinity;
       for (const p of rawTrackPts) {
+        if (!Number.isFinite(p.x) || !Number.isFinite(p.z)) continue;
         if (p.x < minX) minX = p.x;
         if (p.x > maxX) maxX = p.x;
         if (p.z < minZ) minZ = p.z;
         if (p.z > maxZ) maxZ = p.z;
+        if (p.x < trackMinX) trackMinX = p.x;
+        if (p.x > trackMaxX) trackMaxX = p.x;
+        if (p.z < trackMinZ) trackMinZ = p.z;
+        if (p.z > trackMaxZ) trackMaxZ = p.z;
       }
+      const hasTrackBounds = Number.isFinite(trackMinX) && Number.isFinite(trackMaxX);
+      const markerMargin = 80;
       for (const e of [...markers, ...players]) {
-        if (e.transform.x < minX) minX = e.transform.x;
-        if (e.transform.x > maxX) maxX = e.transform.x;
-        if (e.transform.z < minZ) minZ = e.transform.z;
-        if (e.transform.z > maxZ) maxZ = e.transform.z;
+        const mx = e.transform.x;
+        const mz = e.transform.z;
+        if (!Number.isFinite(mx) || !Number.isFinite(mz)) continue;
+        if (
+          hasTrackBounds &&
+          (mx < trackMinX - markerMargin ||
+            mx > trackMaxX + markerMargin ||
+            mz < trackMinZ - markerMargin ||
+            mz > trackMaxZ + markerMargin)
+        ) {
+          continue;
+        }
+        if (mx < minX) minX = mx;
+        if (mx > maxX) maxX = mx;
+        if (mz < minZ) minZ = mz;
+        if (mz > maxZ) maxZ = mz;
       }
       if (safeZone) {
         const zr = Math.max(1, safeZone.startRadius ?? 40);

@@ -570,6 +570,24 @@ def on_update(self, ctx, dt, collisions, state):
                 k.trick_ready = False
 
             proj = track.projectPosition(k.x, k.y, k.z, k.s)
+            if (
+                not math.isfinite(k.x)
+                or not math.isfinite(k.y)
+                or not math.isfinite(k.z)
+                or not math.isfinite(proj.lateral)
+                or abs(proj.lateral) > 40.0
+            ):
+                safe_s = k.s if math.isfinite(k.s) else 0.0
+                sp = track.samplePointOffset(safe_s, 0.0, 0.55)
+                k.x, k.y, k.z = sp.x, sp.y, sp.z
+                k.s = sp.sample.s
+                k.lat = 0.0
+                k.up_x, k.up_y, k.up_z = sp.sample.ux, sp.sample.uy, sp.sample.uz
+                k.yaw = math.atan2(-sp.sample.tx, -sp.sample.tz)
+                k.speed = min(12.0, max(0.0, k.speed)) if math.isfinite(k.speed) else 0.0
+                k.vert_off = 0.0
+                k.vert_vel = 0.0
+                proj = track.projectPosition(k.x, k.y, k.z, k.s)
             k.s = proj.s
             k.lat = proj.lateral
             meta = getattr(proj.sample, "meta", None)
@@ -1134,6 +1152,18 @@ def on_update(self, ctx, dt, collisions, state):
         + (7.5 if player.boost_timer > 0 or player.star_timer > 0 else 0.0),
     )
     cam.fov += (t_fov - cam.fov) * min(1.0, dt * 8.0)
+    if not (
+        math.isfinite(cam.px) and math.isfinite(cam.py) and math.isfinite(cam.pz)
+        and math.isfinite(cam.lx) and math.isfinite(cam.ly) and math.isfinite(cam.lz)
+        and math.isfinite(cam.ux) and math.isfinite(cam.uy) and math.isfinite(cam.uz)
+    ):
+        cam.px = player.x - pfx * dist_b * d_sign + player.up_x * 4.2
+        cam.py = player.y - pfy * dist_b * d_sign + player.up_y * 4.2
+        cam.pz = player.z - pfz * dist_b * d_sign + player.up_z * 4.2
+        cam.lx = player.x + pfx * 9.5 * d_sign + player.up_x * 1.1
+        cam.ly = player.y + pfy * 9.5 * d_sign + player.up_y * 1.1
+        cam.lz = player.z + pfz * 9.5 * d_sign + player.up_z * 1.1
+        cam.ux, cam.uy, cam.uz = 0.0, 1.0, 0.0
     ctx.set_camera_pose({
         "x": cam.px, "y": cam.py, "z": cam.pz,
         "lookAtX": cam.lx, "lookAtY": cam.ly, "lookAtZ": cam.lz,
