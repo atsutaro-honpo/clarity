@@ -47,6 +47,7 @@ import { CharacterStudioModal } from './components/CharacterStudioModal';
 import { AssetBrowserDrawer, type StampTarget } from './components/AssetBrowserDrawer';
 import { UIWidgetOverlay } from './components/UIWidgetOverlay';
 import { MobileTouchControls } from './components/MobileTouchControls';
+import { OnboardingOverlay, type OnboardingStep } from './components/OnboardingOverlay';
 import { useIsMobile } from './hooks/useIsMobile';
 import {
   INITIAL_HUD,
@@ -229,6 +230,28 @@ export const App: React.FC = () => {
     }
     return 'standard';
   });
+  const [onboardingStep, setOnboardingStep] = useState<OnboardingStep | null>(() => {
+    try {
+      if (typeof window !== 'undefined') {
+        if (window.localStorage.getItem('clarity_onboarding_done_v1') === '1') {
+          return null;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'welcome';
+  });
+  const markOnboardingDone = useCallback((): void => {
+    setOnboardingStep(null);
+    try {
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem('clarity_onboarding_done_v1', '1');
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
   const handleChangeUIMode = useCallback((next: UIExperienceMode): void => {
     setUIMode(next);
     try {
@@ -268,9 +291,15 @@ export const App: React.FC = () => {
         setShowObjectBrowser(false);
         setShowAssetBrowser(false);
       }
+    } else if (
+      prevModeRef.current === 'play' &&
+      snapshot.mode === 'edit' &&
+      onboardingStep === 'try_play'
+    ) {
+      setOnboardingStep('try_edit');
     }
     prevModeRef.current = snapshot.mode;
-  }, [snapshot.mode, isMobile]);
+  }, [snapshot.mode, isMobile, onboardingStep]);
 
   const handleToggleMobileSheet = useCallback(
     (sheet: 'hierarchy' | 'assets' | 'editor'): void => {
@@ -1269,7 +1298,7 @@ export const App: React.FC = () => {
         )}
 
         {/* チュートリアル手順ガイドカード（ステップチェック＆前後チュートリアル切替付き） */}
-        {activeTutorial && (
+        {activeTutorial && onboardingStep === null && (
           <div
             style={{
               position: 'absolute',
@@ -2079,6 +2108,41 @@ export const App: React.FC = () => {
           onSpawnCharacter={handleSpawnCharacter}
           onSavePrefab={handleSaveCharacterPrefab}
           onClose={() => setCharacterStudioState({ open: false, targetEntityId: null })}
+        />
+      )}
+
+      {!playOnlyMode && onboardingStep !== null && (
+        <OnboardingOverlay
+          step={onboardingStep}
+          isMobile={isMobile}
+          mode={snapshot.mode}
+          onStartPlayStep={() => {
+            setOnboardingStep('try_play');
+            engineRef.current?.play();
+          }}
+          onStopToEditStep={() => {
+            if (snapshot.mode === 'play') {
+              engineRef.current?.stopPlay();
+            }
+            setOnboardingStep('try_edit');
+          }}
+          onOpenEditorStep={() => {
+            setShowEditorPanel(true);
+            setOnboardingStep('done');
+          }}
+          onFinish={() => {
+            markOnboardingDone();
+          }}
+          onSkip={() => {
+            markOnboardingDone();
+          }}
+          onLoadSample={(tutorialId) => {
+            const tut = TUTORIAL_SCENES.find((t) => t.id === tutorialId);
+            if (tut) {
+              handleLoadTutorial(tut);
+            }
+            markOnboardingDone();
+          }}
         />
       )}
 
