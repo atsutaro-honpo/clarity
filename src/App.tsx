@@ -58,6 +58,7 @@ import {
 } from './tutorials/baseplateScene';
 import { Stage1Tutorial, type Stage1StepId } from './tutorials/Stage1Tutorial';
 import { Stage2Tutorial, type Stage2StepId } from './tutorials/Stage2Tutorial';
+import { Stage3Tutorial, type Stage3StepId } from './tutorials/Stage3Tutorial';
 import { useIsMobile } from './hooks/useIsMobile';
 
 const CharacterStudioModal = lazy(() =>
@@ -269,6 +270,7 @@ export const App: React.FC = () => {
     }
   }, []);
   const [stage2Step, setStage2Step] = useState<Stage2StepId | null>(null);
+  const [stage3Step, setStage3Step] = useState<Stage3StepId | null>(null);
   const handleChangeUIMode = useCallback((next: UIExperienceMode): void => {
     setUIMode(next);
     try {
@@ -2240,8 +2242,40 @@ export const App: React.FC = () => {
             engineRef.current?.play();
           }}
           onAdvance={(next) => setStage2Step(next)}
+          onStartStage3={() => {
+            if (snapshot.mode === 'play') {
+              engineRef.current?.stopPlay();
+            }
+            setStage2Step(null);
+            setStage3Step('switch_2d');
+          }}
           onFinish={() => setStage2Step(null)}
           onSkip={() => setStage2Step(null)}
+        />
+      )}
+
+      {!playOnlyMode && stage3Step !== null && (
+        <Stage3Tutorial
+          step={stage3Step}
+          snapshot={snapshot}
+          isMobile={isMobile}
+          onSetCameraMode={(mode) => {
+            engineRef.current?.setCameraMode(mode);
+          }}
+          onFocusPlayer={() => {
+            const player =
+              snapshot.entities.find((e) => e.tag === 'player' || Boolean(e.components?.playerControl)) ??
+              snapshot.entities.find((e) => e.tag !== 'ground');
+            if (player) {
+              engineRef.current?.focusEntity(player.id);
+            }
+          }}
+          onStartPlay={() => {
+            engineRef.current?.play();
+          }}
+          onAdvance={(next) => setStage3Step(next)}
+          onFinish={() => setStage3Step(null)}
+          onSkip={() => setStage3Step(null)}
         />
       )}
 

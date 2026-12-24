@@ -30,6 +30,7 @@ export interface Stage2TutorialProps {
   onQuickDuplicate: () => void;
   onStartPlay: () => void;
   onAdvance: (next: Stage2StepId) => void;
+  onStartStage3?: () => void;
   onFinish: () => void;
   onSkip: () => void;
 }
@@ -87,6 +88,7 @@ export const Stage2Tutorial: React.FC<Stage2TutorialProps> = React.memo(
     onQuickDuplicate,
     onStartPlay,
     onAdvance,
+    onStartStage3,
     onFinish,
     onSkip,
   }) => {
@@ -170,13 +172,46 @@ export const Stage2Tutorial: React.FC<Stage2TutorialProps> = React.memo(
             配置・装飾・移動・複製を組み合わせて自分だけのステージが作れました。
             次の候補は「カメラと視点（Stage 3）」や「8頭身キャラ」です！
           </div>
-          <button
-            type="button"
-            onClick={onFinish}
-            style={primaryBtn('#10b981')}
-          >
-            このまま自由に編集する
-          </button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {onStartStage3 && (
+              <button
+                type="button"
+                onClick={onStartStage3}
+                style={{
+                  flex: 1,
+                  padding: '9px 13px',
+                  borderRadius: 9,
+                  border: 'none',
+                  background: 'linear-gradient(135deg, #0284c7, #2563eb)',
+                  color: '#fff',
+                  fontSize: 13,
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                Stage 3（カメラ）へ進む →
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onFinish}
+              style={{
+                flex: onStartStage3 ? 0 : 1,
+                padding: '9px 13px',
+                borderRadius: 9,
+                border: onStartStage3 ? '1px solid rgba(148,163,184,0.35)' : 'none',
+                background: onStartStage3 ? 'rgba(30, 41, 59, 0.7)' : '#10b981',
+                color: '#fff',
+                fontSize: 13,
+                fontWeight: 800,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {onStartStage3 ? '自由に作る' : 'このまま自由に編集する'}
+            </button>
+          </div>
         </div>
       );
     }
