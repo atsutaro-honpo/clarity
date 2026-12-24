@@ -159,6 +159,40 @@ describe('GameEngine lifecycle & notification batching', () => {
     expect(engine.sound.getBgmTempo()).toBeCloseTo(1.0, 4);
   });
 
+  it('restores pre-play camera via setFpsActive(false) after onRestart() in stopPlay()', () => {
+    const callOrder: string[] = [];
+    const { renderer } = createMockRenderer();
+    renderer.setCameraTarget = vi.fn(() => {
+      callOrder.push('setCameraTarget');
+    });
+    renderer.setFpsActive = vi.fn((active: boolean) => {
+      callOrder.push(`setFpsActive:${active}`);
+    });
+    renderer.setCameraPose = vi.fn((pose) => {
+      if (pose === null) {
+        callOrder.push('setCameraPose:null');
+      }
+    });
+
+    const engine = new GameEngine({
+      container: {} as HTMLElement,
+      renderer,
+      physics: new SimpleAABBPhysics(),
+      game: new SandboxGame(),
+    });
+
+    engine.play();
+    callOrder.length = 0;
+
+    engine.stopPlay();
+    const onRestartCamIdx = callOrder.indexOf('setCameraTarget');
+    const restoreFpsIdx = callOrder.indexOf('setFpsActive:false');
+    const restorePoseIdx = callOrder.indexOf('setCameraPose:null');
+    expect(onRestartCamIdx).toBeGreaterThanOrEqual(0);
+    expect(restoreFpsIdx).toBeGreaterThan(onRestartCamIdx);
+    expect(restorePoseIdx).toBeGreaterThan(onRestartCamIdx);
+  });
+
   it('supports Undo/Redo across addEntity and updateEntity operations', () => {
     const { renderer } = createMockRenderer();
     const engine = new GameEngine({

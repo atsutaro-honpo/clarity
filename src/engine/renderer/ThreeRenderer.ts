@@ -1024,7 +1024,9 @@ export class ThreeRenderer implements IRenderer {
     if (active && !this.fpsActive) {
       if (this.perspCamera && this.orbitControls) {
         this.savedPreFpsCamPos.copy(this.perspCamera.position);
-        this.savedPreFpsTarget.copy(this.orbitControls.target);
+        this.savedPreFpsTarget.copy(
+          this.cameraMode === '3d' ? this.orbitControls.target : this.cameraTarget
+        );
         this.hasSavedPreFpsPose = true;
       }
       this.fpsYaw = 0;
@@ -1052,6 +1054,7 @@ export class ThreeRenderer implements IRenderer {
         this.cameraTarget.copy(this.savedPreFpsTarget);
         this.prevCameraTarget.copy(this.savedPreFpsTarget);
         this.orbitControls.update();
+        this.hasSavedPreFpsPose = false;
       }
     }
   }

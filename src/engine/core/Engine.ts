@@ -851,11 +851,8 @@ export class GameEngine {
     this.mode = 'edit';
     this.isPaused = false;
     this.accumulator = 0;
-    this.resetInterpolationState();
     this.particles.clear();
     this.sound.stopBgm();
-    this.renderer.setFpsActive?.(false);
-    this.renderer.setCameraPose?.(null);
     this.clearSelectionState();
 
     if (this.prePlayCameraMode) {
@@ -889,6 +886,12 @@ export class GameEngine {
     }
 
     this.game?.onRestart?.(this.context);
+
+    // onRestart() 内の setCameraTarget() / setCameraPose() が編集モードのカメラ位置を上書きしないよう、最後に復元する
+    this.renderer.setFpsActive?.(false);
+    this.renderer.setCameraPose?.(null);
+    this.resetInterpolationState();
+
     this.lastEntitySignature = this.computeEntitySignature();
     this.notifyHud();
     this.notifySnapshot();
