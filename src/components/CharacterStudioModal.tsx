@@ -392,6 +392,32 @@ export const CharacterStudioModal: React.FC<CharacterStudioModalProps> = ({
 
             <div>
               <div style={{ fontSize: 12.5, fontWeight: 700, color: '#94a3b8', marginBottom: 6 }}>
+                体型（プロポーション）
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
+                {(
+                  [
+                    ['blocky', '🧱 ブロック調（2〜3頭身）'],
+                    ['heroic', '⚔️ 8頭身（スタイリッシュ）'],
+                  ] as const
+                ).map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    style={{
+                      ...btnStyle((appearance.proportions ?? 'blocky') === val),
+                      padding: '8px 10px',
+                    }}
+                    onClick={() => updateField('proportions', val)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div style={{ fontSize: 12.5, fontWeight: 700, color: '#94a3b8', marginBottom: 6 }}>
                 プリセットベース
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6 }}>

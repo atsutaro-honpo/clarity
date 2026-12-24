@@ -27,8 +27,11 @@ export type CharacterAccessoryStyle =
 
 export type CharacterAnimPreviewMode = 'auto' | 'idle' | 'walk' | 'run' | 'jump';
 
+export type CharacterProportions = 'blocky' | 'heroic';
+
 export interface CharacterAppearance {
   presetId?: string;
+  proportions?: CharacterProportions;
   skinColor: string;
   shirtColor: string;
   pantsColor: string;
@@ -69,6 +72,7 @@ export interface CharacterRig {
 
 export const DEFAULT_CHARACTER_APPEARANCE: CharacterAppearance = {
   presetId: 'hero',
+  proportions: 'blocky',
   skinColor: '#fbbf8f',
   shirtColor: '#2563eb',
   pantsColor: '#1e293b',
@@ -202,6 +206,29 @@ export const CHARACTER_PRESETS: readonly CharacterPreset[] = [
       limbLength: 1.02,
     },
   },
+  {
+    id: 'heroic_knight',
+    label: '8頭身ナイト',
+    emoji: '⚔️',
+    description: 'スラッとした8頭身シルエットの剣士・アクション主人公',
+    appearance: {
+      presetId: 'heroic_knight',
+      proportions: 'heroic',
+      skinColor: '#fde0c2',
+      shirtColor: '#1d4ed8',
+      pantsColor: '#1e293b',
+      shoeColor: '#0f172a',
+      accentColor: '#38bdf8',
+      hairColor: '#1e293b',
+      eyeColor: '#0284c7',
+      faceStyle: 'determined',
+      hatStyle: 'none',
+      accessory: 'cape',
+      headScale: 1.0,
+      bodyWidth: 1.0,
+      limbLength: 1.0,
+    },
+  },
 ];
 
 function clampNum(v: unknown, min: number, max: number, fallback: number): number {
@@ -213,8 +240,11 @@ export function normalizeCharacterAppearance(
   input?: Partial<CharacterAppearance>
 ): CharacterAppearance {
   const base = DEFAULT_CHARACTER_APPEARANCE;
+  const proportions: CharacterProportions =
+    input?.proportions === 'heroic' ? 'heroic' : 'blocky';
   return {
     presetId: input?.presetId ?? base.presetId,
+    proportions,
     skinColor: input?.skinColor || base.skinColor,
     shirtColor: input?.shirtColor || base.shirtColor,
     pantsColor: input?.pantsColor || base.pantsColor,
@@ -244,6 +274,7 @@ export function createRandomCharacterAppearance(): CharacterAppearance {
 
   return normalizeCharacterAppearance({
     presetId: 'custom',
+    proportions: Math.random() > 0.5 ? 'heroic' : 'blocky',
     skinColor: pick(skins),
     shirtColor: pick(shirts),
     pantsColor: pick(pants),
@@ -263,6 +294,7 @@ export function createRandomCharacterAppearance(): CharacterAppearance {
 export function getCharacterSignature(input?: Partial<CharacterAppearance>): string {
   const a = normalizeCharacterAppearance(input);
   return [
+    a.proportions ?? 'blocky',
     a.skinColor,
     a.shirtColor,
     a.pantsColor,
@@ -532,13 +564,16 @@ export function buildCharacterRig(
   root.add(bodyGroup);
 
   // 基本プロポーション（未スケーリング基準高 ~ 1.8m）
-  const legLen = 0.68 * a.limbLength;
-  const armLen = 0.62 * a.limbLength;
-  const torsoW = 0.58 * a.bodyWidth;
-  const torsoH = 0.62;
-  const torsoD = 0.34 * (0.85 + (a.bodyWidth - 1) * 0.45);
-  const limbW = Math.max(0.16, 0.21 * (0.85 + (a.bodyWidth - 1) * 0.5));
-  const headSize = 0.48 * a.headScale;
+  const isHeroic = a.proportions === 'heroic';
+  const legLen = (isHeroic ? 0.94 : 0.68) * a.limbLength;
+  const armLen = (isHeroic ? 0.68 : 0.62) * a.limbLength;
+  const torsoW = (isHeroic ? 0.42 : 0.58) * a.bodyWidth;
+  const torsoH = isHeroic ? 0.58 : 0.62;
+  const torsoD = (isHeroic ? 0.24 : 0.34) * (0.85 + (a.bodyWidth - 1) * 0.45);
+  const limbW = isHeroic
+    ? Math.max(0.095, 0.125 * (0.85 + (a.bodyWidth - 1) * 0.5))
+    : Math.max(0.16, 0.21 * (0.85 + (a.bodyWidth - 1) * 0.5));
+  const headSize = (isHeroic ? 0.24 : 0.48) * a.headScale;
 
   const skinMat = makeMat(a.skinColor);
   const shirtMat = makeMat(a.shirtColor);
