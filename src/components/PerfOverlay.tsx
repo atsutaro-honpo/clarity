@@ -33,7 +33,8 @@ export const FrameProfilerCard: React.FC<{
   isPlaying: boolean;
   timeScale: number;
   isPaused: boolean;
-}> = React.memo(({ engineRef, isPlaying, timeScale, isPaused }) => {
+  embedded?: boolean;
+}> = React.memo(({ engineRef, isPlaying, timeScale, isPaused, embedded = false }) => {
   const [profile, setProfile] = useState<FrameProfileStats>({
     physicsMs: 0,
     logicMs: 0,
@@ -55,11 +56,16 @@ export const FrameProfilerCard: React.FC<{
   return (
     <div
       style={{
-        position: 'absolute',
-        left: 12,
-        top: 64,
-        zIndex: 7,
+        ...(embedded
+          ? {}
+          : {
+              position: 'absolute' as const,
+              left: 12,
+              top: 64,
+              zIndex: 7,
+            }),
         width: 286,
+        maxWidth: '100%',
         padding: '8px 10px',
         borderRadius: 8,
         background: 'rgba(15, 23, 42, 0.88)',
