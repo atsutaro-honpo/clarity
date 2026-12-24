@@ -59,6 +59,7 @@ import {
 import { Stage1Tutorial, type Stage1StepId } from './tutorials/Stage1Tutorial';
 import { Stage2Tutorial, type Stage2StepId } from './tutorials/Stage2Tutorial';
 import { Stage3Tutorial, type Stage3StepId } from './tutorials/Stage3Tutorial';
+import { Stage4Tutorial, type Stage4StepId } from './tutorials/Stage4Tutorial';
 import { useIsMobile } from './hooks/useIsMobile';
 
 const CharacterStudioModal = lazy(() =>
@@ -276,6 +277,7 @@ export const App: React.FC = () => {
   }, []);
   const [stage2Step, setStage2Step] = useState<Stage2StepId | null>(null);
   const [stage3Step, setStage3Step] = useState<Stage3StepId | null>(null);
+  const [stage4Step, setStage4Step] = useState<Stage4StepId | null>(null);
   const handleChangeUIMode = useCallback((next: UIExperienceMode): void => {
     setUIMode(next);
     try {
@@ -2332,8 +2334,40 @@ export const App: React.FC = () => {
             engineRef.current?.play();
           }}
           onAdvance={(next) => setStage3Step(next)}
+          onStartStage4={() => {
+            if (snapshot.mode === 'play') {
+              engineRef.current?.stopPlay();
+            }
+            setStage3Step(null);
+            setStage4Step('try_sunset');
+          }}
           onFinish={() => setStage3Step(null)}
           onSkip={() => setStage3Step(null)}
+        />
+      )}
+
+      {!playOnlyMode && stage4Step !== null && (
+        <Stage4Tutorial
+          step={stage4Step}
+          snapshot={snapshot}
+          isMobile={isMobile}
+          onUpdateEnvironment={(partial) => {
+            engineRef.current?.updateEnvironment(partial);
+          }}
+          onToggleBloom={() => {
+            const next = !snapshot.bloomEnabled;
+            engineRef.current?.setBloomEnabled(next);
+          }}
+          onToggleRealisticEnv={() => {
+            const next = !snapshot.realisticEnvironment;
+            engineRef.current?.setRealisticEnvironment(next);
+          }}
+          onStartPlay={() => {
+            engineRef.current?.play();
+          }}
+          onAdvance={(next) => setStage4Step(next)}
+          onFinish={() => setStage4Step(null)}
+          onSkip={() => setStage4Step(null)}
         />
       )}
 

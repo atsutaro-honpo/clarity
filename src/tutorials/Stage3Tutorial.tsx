@@ -17,6 +17,7 @@ export interface Stage3TutorialProps {
   onFocusPlayer: () => void;
   onStartPlay: () => void;
   onAdvance: (next: Stage3StepId) => void;
+  onStartStage4?: () => void;
   onFinish: () => void;
   onSkip: () => void;
 }
@@ -38,6 +39,7 @@ export const Stage3Tutorial: React.FC<Stage3TutorialProps> = React.memo(
     onFocusPlayer,
     onStartPlay,
     onAdvance,
+    onStartStage4,
     onFinish,
     onSkip,
   }) => {
@@ -86,13 +88,46 @@ export const Stage3Tutorial: React.FC<Stage3TutorialProps> = React.memo(
             2D・3D・フォーカス・FPS の切替ができるようになりました。
             次は「光・影・世界観（Stage 4）」に進んで雰囲気を演出しましょう！
           </div>
-          <button
-            type="button"
-            onClick={onFinish}
-            style={primaryBtn('#0284c7')}
-          >
-            このまま自由に編集する
-          </button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {onStartStage4 && (
+              <button
+                type="button"
+                onClick={onStartStage4}
+                style={{
+                  flex: 1,
+                  padding: '9px 13px',
+                  borderRadius: 9,
+                  border: 'none',
+                  background: 'linear-gradient(135deg, #f59e0b, #ea580c)',
+                  color: '#fff',
+                  fontSize: 13,
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                Stage 4（光・影）へ進む →
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onFinish}
+              style={{
+                flex: onStartStage4 ? 0 : 1,
+                padding: '9px 13px',
+                borderRadius: 9,
+                border: onStartStage4 ? '1px solid rgba(148,163,184,0.35)' : 'none',
+                background: onStartStage4 ? 'rgba(30, 41, 59, 0.7)' : '#0284c7',
+                color: '#fff',
+                fontSize: 13,
+                fontWeight: 800,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {onStartStage4 ? '自由に作る' : 'このまま自由に編集する'}
+            </button>
+          </div>
         </div>
       );
     }
