@@ -23,6 +23,7 @@ export interface CharacterStudioModalProps {
   onApplyToEntity?: (entityId: string, name: string, appearance: CharacterAppearance) => void;
   onSpawnCharacter: (role: 'player' | 'npc', name: string, appearance: CharacterAppearance) => void;
   onSavePrefab: (name: string, appearance: CharacterAppearance) => void;
+  onImportGlbModel?: (name: string, dataUrl: string) => void;
   onClose: () => void;
 }
 
@@ -97,6 +98,7 @@ export const CharacterStudioModal: React.FC<CharacterStudioModalProps> = ({
   onApplyToEntity,
   onSpawnCharacter,
   onSavePrefab,
+  onImportGlbModel,
   onClose,
 }) => {
   const [name, setName] = useState(initialName);
@@ -105,6 +107,29 @@ export const CharacterStudioModal: React.FC<CharacterStudioModalProps> = ({
   );
   const [animMode, setAnimMode] = useState<Exclude<CharacterAnimPreviewMode, 'auto'>>('idle');
   const [statusMsg, setStatusMsg] = useState('');
+  const glbInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleGlbFileChange = (e: React.ChangeEvent<HTMLInputElement>): void => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onImportGlbModel) return;
+    if (file.size > 15 * 1024 * 1024) {
+      setStatusMsg('15MB 以下の .glb / .gltf ファイルを選択してください');
+      return;
+    }
+    const baseName = file.name.replace(/\.(glb|gltf)$/i, '').trim() || 'Imported Character';
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onImportGlbModel(baseName, reader.result);
+        setStatusMsg(`「${baseName}」を取り込みました`);
+      }
+    };
+    reader.onerror = () => {
+      setStatusMsg('モデルの読み込みに失敗しました');
+    };
+    reader.readAsDataURL(file);
+  };
 
   const previewMountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -418,16 +443,49 @@ export const CharacterStudioModal: React.FC<CharacterStudioModalProps> = ({
               <div
                 style={{
                   marginTop: 6,
-                  padding: '6px 9px',
+                  padding: '7px 10px',
                   borderRadius: 7,
                   background: 'rgba(15, 23, 42, 0.55)',
                   border: '1px solid rgba(56, 189, 248, 0.25)',
-                  fontSize: 11,
+                  fontSize: 11.5,
                   color: '#94a3b8',
                   lineHeight: 1.4,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  flexWrap: 'wrap',
                 }}
               >
-                💡 より本格的な 3D スキン（.glb / .gltf）を使いたい場合は、Part Palette の <strong style={{ color: '#cbd5e1' }}>+ 3DModel</strong> → <strong style={{ color: '#cbd5e1' }}>Inspector → Assets</strong> から読み込めます。
+                <span>
+                  💡 よりリアルな 3D モデル（.glb / .gltf）をそのまま読み込めます（15MB以下推奨）。
+                </span>
+                {onImportGlbModel && (
+                  <>
+                    <input
+                      ref={glbInputRef}
+                      type="file"
+                      accept=".glb,.gltf"
+                      style={{ display: 'none' }}
+                      onChange={handleGlbFileChange}
+                    />
+                    <button
+                      type="button"
+                      style={{
+                        ...btnStyle(false),
+                        borderColor: '#38bdf8',
+                        color: '#e0f2fe',
+                        background: 'rgba(2, 132, 199, 0.28)',
+                        padding: '5px 10px',
+                        fontSize: 11.5,
+                        whiteSpace: 'nowrap',
+                      }}
+                      onClick={() => glbInputRef.current?.click()}
+                    >
+                      📥 .glb / .gltf を取り込む
+                    </button>
+                  </>
+                )}
               </div>
             </div>
 

@@ -24,7 +24,7 @@ import {
   normalizeCharacterAppearance,
 } from './engine';
 import { SandboxGame } from './games/SandboxGame';
-import { TUTORIAL_SCENES, type TutorialDefinition } from './games/TutorialScenes';
+import type { TutorialDefinition } from './games/TutorialScenes';
 import {
   createWorldPresetScene,
   type TimeOfDayKey,
@@ -245,9 +245,8 @@ export const App: React.FC = () => {
   const prevModeRef = useRef<EngineSnapshot['mode']>(INITIAL_SNAPSHOT.mode);
   const [activeGame, setActiveGame] = useState<GameKey>('sandbox');
   const [activePhysics, setActivePhysics] = useState<PhysicsKey>('aabb');
-  const [activeTutorial, setActiveTutorial] = useState<TutorialDefinition | null>(
-    SHOW_LEGACY_TUTORIALS ? TUTORIAL_SCENES[0] : null
-  );
+  const [activeTutorial, setActiveTutorial] = useState<TutorialDefinition | null>(null);
+  const [loadedTutorials, setLoadedTutorials] = useState<readonly TutorialDefinition[]>([]);
   const { isMobile, isTouch } = useIsMobile();
   const [completedSteps, setCompletedSteps] = useState<Record<number, boolean>>({});
   const [showTutorialGuide, setShowTutorialGuide] = useState(() =>
@@ -515,11 +514,17 @@ export const App: React.FC = () => {
 
       // 新カリキュラムモードではシンプルな広場1枚（Baseplate）から開始する
       if (SHOW_LEGACY_TUTORIALS) {
-        const firstTutorial = TUTORIAL_SCENES[0];
-        if (firstTutorial.createSceneJSON) {
-          engine.importSceneJSON(JSON.stringify(firstTutorial.createSceneJSON()));
-        }
-        engine.setCameraMode(firstTutorial.cameraMode);
+        void import('./games/TutorialScenes').then(({ TUTORIAL_SCENES }) => {
+          setLoadedTutorials(TUTORIAL_SCENES);
+          const firstTutorial = TUTORIAL_SCENES[0];
+          if (firstTutorial) {
+            setActiveTutorial(firstTutorial);
+            if (firstTutorial.createSceneJSON) {
+              engine.importSceneJSON(JSON.stringify(firstTutorial.createSceneJSON()));
+            }
+            engine.setCameraMode(firstTutorial.cameraMode);
+          }
+        });
       } else {
         engine.importSceneJSON(JSON.stringify(createBaseplateSceneJSON()));
         engine.setCameraMode('3d');
@@ -614,6 +619,12 @@ export const App: React.FC = () => {
   const handleSelectGame = (key: GameKey): void => {
     setActiveGame(key);
     setActiveTutorial(null);
+    if (key === 'kart') {
+      void import('./games/KartSampleGame').then(({ KartSampleGame }) => {
+        engineRef.current?.setGame(new KartSampleGame());
+      });
+      return;
+    }
     engineRef.current?.setGame(createGameByKey(key));
   };
 
@@ -1511,11 +1522,11 @@ export const App: React.FC = () => {
                   })}
                 </div>
                 {(() => {
-                  const curIdx = TUTORIAL_SCENES.findIndex((t) => t.id === activeTutorial.id);
-                  const prevTut = curIdx > 0 ? TUTORIAL_SCENES[curIdx - 1] : null;
+                  const curIdx = loadedTutorials.findIndex((t) => t.id === activeTutorial.id);
+                  const prevTut = curIdx > 0 ? loadedTutorials[curIdx - 1] : null;
                   const nextTut =
-                    curIdx >= 0 && curIdx < TUTORIAL_SCENES.length - 1
-                      ? TUTORIAL_SCENES[curIdx + 1]
+                    curIdx >= 0 && curIdx < loadedTutorials.length - 1
+                      ? loadedTutorials[curIdx + 1]
                       : null;
                   return (
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
@@ -1541,7 +1552,7 @@ export const App: React.FC = () => {
                         ◀ Prev
                       </button>
                       <span style={{ fontSize: 13, color: '#cbd5e1' }}>
-                        {curIdx + 1} / {TUTORIAL_SCENES.length}
+                        {curIdx + 1} / {loadedTutorials.length}
                       </span>
                       <button
                         type="button"
@@ -1691,10 +1702,17 @@ export const App: React.FC = () => {
                 const engine = engineRef.current;
                 if (engine) {
                   engine.importProjectJSON(pendingAutosave.projectJson);
-                  const matchedTut = pendingAutosave.activeTutorialId
-                    ? TUTORIAL_SCENES.find((t) => t.id === pendingAutosave.activeTutorialId) ?? null
-                    : null;
-                  setActiveTutorial(matchedTut);
+                  const savedTutorialId = pendingAutosave.activeTutorialId;
+                  if (savedTutorialId) {
+                    void import('./games/TutorialScenes').then(({ TUTORIAL_SCENES }) => {
+                      setLoadedTutorials(TUTORIAL_SCENES);
+                      setActiveTutorial(
+                        TUTORIAL_SCENES.find((t) => t.id === savedTutorialId) ?? null
+                      );
+                    });
+                  } else {
+                    setActiveTutorial(null);
+                  }
                   setLastAutosaveAt(pendingAutosave.savedAt);
                 }
                 autosaveArmedRef.current = true;
@@ -2252,6 +2270,26 @@ export const App: React.FC = () => {
             onApplyToEntity={handleApplyCharacter}
             onSpawnCharacter={handleSpawnCharacter}
             onSavePrefab={handleSaveCharacterPrefab}
+            onImportGlbModel={(modelName, dataUrl) => {
+              const engine = engineRef.current;
+              if (!engine) return;
+              const player = snapshot.entities.find(
+                (e) => e.tag === 'player' || Boolean(e.components?.playerControl)
+              );
+              const spawnX = player ? player.transform.x + 2.2 : 0;
+              const spawnZ = player ? player.transform.z : 0;
+              const added = engine.addEntity({
+                name: modelName,
+                tag: 'character',
+                transform: { x: spawnX, y: 1.0, z: spawnZ, width: 1.2, height: 2.0, depth: 1.2 },
+                renderable: { type: 'model3d', color: '#e2e8f0', modelUrl: dataUrl },
+                isStatic: false,
+                gravityScale: 1,
+                colliderShape: 'capsule',
+              });
+              engine.focusEntity(added.id);
+              setCharacterStudioState({ open: false, targetEntityId: null });
+            }}
             onClose={() => setCharacterStudioState({ open: false, targetEntityId: null })}
           />
         </Suspense>

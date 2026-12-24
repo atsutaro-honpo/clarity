@@ -31,9 +31,6 @@ export default defineConfig({
           if (id.includes('node_modules/pyodide')) {
             return 'pyodide-vendor';
           }
-          if (id.includes('/src/games/TutorialScenes') || id.includes('/src/games/KartSampleGame')) {
-            return 'legacy-samples';
-          }
           return undefined;
         },
       },

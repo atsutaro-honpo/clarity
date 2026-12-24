@@ -9,7 +9,6 @@ import {
   createDefaultSplineRoadConfig,
 } from '../../engine';
 import { DemoGame } from '../../games/DemoGame';
-import { KartSampleGame } from '../../games/KartSampleGame';
 import { PlatformerGame } from '../../games/PlatformerGame';
 import { SandboxGame } from '../../games/SandboxGame';
 import type { GameKey, PartPresetKey } from './editorStyles';
@@ -57,8 +56,7 @@ export const INITIAL_SNAPSHOT: EngineSnapshot = {
 };
 
 export function createGameByKey(key: GameKey) {
-  if (key === 'sandbox') return new SandboxGame();
-  if (key === 'kart') return new KartSampleGame();
+  if (key === 'sandbox' || key === 'kart') return new SandboxGame();
   return key === 'demo' ? new DemoGame() : new PlatformerGame();
 }
 

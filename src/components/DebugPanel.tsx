@@ -40,7 +40,9 @@ import {
   sectionStyle,
   sectionTitleStyle,
 } from './editor/editorStyles';
-import { GamesTab } from './editor/GamesTab';
+const GamesTab = React.lazy(() =>
+  import('./editor/GamesTab').then((m) => ({ default: m.GamesTab }))
+);
 import { InspectorPanel } from './editor/InspectorPanel';
 import { UITab } from './editor/UITab';
 import { WorldTab } from './editor/WorldTab';
@@ -916,10 +918,18 @@ export const DebugPanel: React.FC<DebugPanelProps> = React.memo(({
 
       {/* ==================== TAB 4: GAMES & TUTORIALS ==================== */}
       {activeTab === 'tutorial' && (
-        <GamesTab
-          activeTutorialId={activeTutorialId}
-          onLoadTutorial={onLoadTutorial}
-        />
+        <React.Suspense
+          fallback={
+            <div style={{ padding: 12, fontSize: 12.5, color: '#94a3b8' }}>
+              ゲーム一覧を読み込み中...
+            </div>
+          }
+        >
+          <GamesTab
+            activeTutorialId={activeTutorialId}
+            onLoadTutorial={onLoadTutorial}
+          />
+        </React.Suspense>
       )}
 
       <div
