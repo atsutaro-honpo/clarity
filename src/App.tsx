@@ -807,21 +807,24 @@ export const App: React.FC = () => {
                 <>
                   <button
                     type="button"
+                    aria-label="サンプルギャラリー"
+                    title="サンプル"
                     onClick={() => setShowSampleGallery(true)}
                     style={{
                       minHeight: 38,
-                      padding: '0 10px',
+                      minWidth: 38,
+                      padding: '0 8px',
                       borderRadius: 9,
                       border: '1px solid #818cf8',
                       background: 'rgba(49, 46, 129, 0.82)',
                       color: '#e0e7ff',
-                      fontSize: 12.5,
+                      fontSize: 16,
                       fontWeight: 700,
                       cursor: 'pointer',
                       whiteSpace: 'nowrap',
                     }}
                   >
-                    🎮 サンプル
+                    🎮
                   </button>
                   <button
                     type="button"

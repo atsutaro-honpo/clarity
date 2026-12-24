@@ -178,7 +178,7 @@ export class ThreeRenderer implements IRenderer {
   // 静的 Voxel ブロック用 InstancedMesh 自動バッチング（ドローコール大幅削減）
   private readonly voxelBatches = new Map<
     VoxelBlockPreset,
-    { mesh: THREE.InstancedMesh; entityIds: string[]; capacity: number }
+    { mesh: THREE.InstancedMesh; entityIds: string[]; capacity: number; sig?: number }
   >();
   private readonly instancedEntityBounds = new Map<
     string,
@@ -371,6 +371,11 @@ export class ThreeRenderer implements IRenderer {
   private fpsActive = false;
   private fpsYaw = 0;
   private fpsPitch = -0.1;
+  /** V キーで切替える肩越し（三人称）視点。FPS 系サンプルで自キャラを表示する */
+  private shoulderView = false;
+  private shoulderHero: THREE.Group | null = null;
+  private readonly shoulderDir = new THREE.Vector3();
+  private readonly shoulderRight = new THREE.Vector3();
   private fpsTouchLookId: number | null = null;
   private fpsTouchLastX = 0;
   private fpsTouchLastY = 0;
@@ -450,14 +455,17 @@ export class ThreeRenderer implements IRenderer {
       antialias: true,
       powerPreference: 'high-performance',
     });
-    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    const isTouchDevice =
+      typeof window !== 'undefined' &&
+      ((navigator.maxTouchPoints ?? 0) > 0 || window.matchMedia?.('(pointer: coarse)')?.matches === true);
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, isTouchDevice ? 1.5 : 2);
     this.renderer.setPixelRatio(pixelRatio);
     // updateStyle=false にし、CSS 100% + absolute で親コンテナ縮小時にキャンバスが突っ張らないようにする
     this.renderer.setSize(this.width, this.height, false);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = isTouchDevice ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     this.renderer.info.autoReset = false;
     this.renderer.domElement.style.position = 'absolute';
     this.renderer.domElement.style.inset = '0';
@@ -716,6 +724,7 @@ export class ThreeRenderer implements IRenderer {
     this.renderer.domElement.addEventListener('pointercancel', this.handlePointerCancel);
     this.renderer.domElement.addEventListener('contextmenu', this.handleContextMenu);
     window.addEventListener('mousemove', this.handleFpsMouseMove);
+    window.addEventListener('keydown', this.handleShoulderKey);
   }
 
   private setupLightsAndFloor(): void {
@@ -765,6 +774,47 @@ export class ThreeRenderer implements IRenderer {
       event.preventDefault();
     }
   };
+
+  private readonly handleShoulderKey = (event: KeyboardEvent): void => {
+    if (event.code !== 'KeyV' || event.repeat) return;
+    if (this.cameraMode !== 'fps' || !this.fpsActive) return;
+    const tag = (event.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    this.toggleShoulderView();
+  };
+
+  toggleShoulderView(force?: boolean): boolean {
+    this.shoulderView = force ?? !this.shoulderView;
+    if (this.shoulderHero) this.shoulderHero.visible = this.shoulderView;
+    return this.shoulderView;
+  }
+
+  isShoulderView(): boolean {
+    return this.shoulderView;
+  }
+
+  private buildShoulderHero(): THREE.Group {
+    const g = new THREE.Group();
+    const mk = (w: number, h: number, d: number, color: string, x: number, y: number, z: number): void => {
+      const m = new THREE.Mesh(
+        new THREE.BoxGeometry(w, h, d),
+        new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.1 })
+      );
+      m.position.set(x, y, z);
+      m.castShadow = true;
+      g.add(m);
+    };
+    mk(0.28, 0.8, 0.3, '#1e3a8a', -0.15, 0.4, 0); // 脚L
+    mk(0.28, 0.8, 0.3, '#1e3a8a', 0.15, 0.4, 0); // 脚R
+    mk(0.7, 0.75, 0.38, '#2563eb', 0, 1.18, 0); // 胴体
+    mk(0.24, 0.7, 0.26, '#f59e0b', -0.48, 1.15, 0); // 腕L
+    mk(0.24, 0.7, 0.26, '#f59e0b', 0.48, 1.15, 0); // 腕R
+    mk(0.5, 0.5, 0.5, '#fcd9b6', 0, 1.8, 0); // 頭
+    mk(0.54, 0.2, 0.54, '#7c3aed', 0, 2.1, 0); // キャップ
+    mk(0.45, 0.55, 0.2, '#334155', 0, 1.25, 0.28); // バックパック
+    mk(0.12, 0.12, 0.7, '#111827', 0.5, 1.2, -0.45); // 武器
+    return g;
+  }
 
   private readonly handleFpsMouseMove = (event: MouseEvent): void => {
     if (
@@ -1598,6 +1648,25 @@ export class ThreeRenderer implements IRenderer {
       this.perspCamera.position.copy(target);
       this.perspCamera.rotation.set(this.fpsPitch, this.fpsYaw, 0);
 
+      if (this.shoulderView) {
+        // 肩越し視点: 視線の後方・右上にカメラを引き、自キャラの簡易モデルを表示
+        this.perspCamera.getWorldDirection(this.shoulderDir);
+        this.shoulderRight.set(Math.cos(this.fpsYaw), 0, -Math.sin(this.fpsYaw));
+        this.perspCamera.position
+          .addScaledVector(this.shoulderDir, -3.4)
+          .addScaledVector(this.shoulderRight, 0.85);
+        this.perspCamera.position.y += 0.35;
+        if (!this.shoulderHero) {
+          this.shoulderHero = this.buildShoulderHero();
+          this.threeScene.add(this.shoulderHero);
+        }
+        this.shoulderHero.visible = true;
+        this.shoulderHero.position.set(target.x, target.y - 1.6, target.z);
+        this.shoulderHero.rotation.y = this.fpsYaw;
+      } else if (this.shoulderHero) {
+        this.shoulderHero.visible = false;
+      }
+
       if (this.activeCamera !== this.perspCamera) {
         this.activeCamera = this.perspCamera;
         if (this.renderPass) this.renderPass.camera = this.activeCamera;
@@ -1623,6 +1692,7 @@ export class ThreeRenderer implements IRenderer {
     if (this.voxelHighlightBox) {
       this.voxelHighlightBox.visible = false;
     }
+    if (this.shoulderHero) this.shoulderHero.visible = false;
 
     const targetProgress = this.cameraMode === '2d' ? 0 : 1;
     const wasTransitioning = Math.abs(this.transitionProgress - targetProgress) > 0.0001;
@@ -1962,6 +2032,28 @@ export class ThreeRenderer implements IRenderer {
         this.voxelBatches.set(preset, batch);
       }
 
+      // 内容ハッシュが同一なら行列再計算とGPUアップロードを省略（毎フレーム数千個の再構築を回避）
+      let sig = needed;
+      for (let i = 0; i < needed; i++) {
+        const t = list[i].transform;
+        sig = (Math.imul(sig, 31) + ((t.x * 73856 + t.y * 19349 + t.z * 83492 +
+          t.width * t.scaleX * 1237 + t.height * t.scaleY * 4561 + t.depth * t.scaleZ * 7919) | 0)) | 0;
+        if (batch.entityIds[i] !== list[i].id) sig = (sig ^ (i + 1)) | 0;
+      }
+      const sameIds = batch.entityIds.length === needed &&
+        list.every((e, i) => batch!.entityIds[i] === e.id);
+      if (sameIds && batch.sig === sig && batch.mesh.count === needed) {
+        for (let i = 0; i < needed; i++) {
+          const ent = list[i];
+          const t = ent.transform;
+          this.instancedEntityBounds.set(ent.id, {
+            x: t.x, y: t.y, z: t.z,
+            sx: t.width * t.scaleX, sy: t.height * t.scaleY, sz: t.depth * t.scaleZ,
+          });
+        }
+        continue;
+      }
+      batch.sig = sig;
       batch.mesh.count = needed;
       batch.entityIds = new Array<string>(needed);
 
@@ -3316,6 +3408,17 @@ export class ThreeRenderer implements IRenderer {
       this.renderer.domElement.removeEventListener('contextmenu', this.handleContextMenu);
     }
     window.removeEventListener('mousemove', this.handleFpsMouseMove);
+    window.removeEventListener('keydown', this.handleShoulderKey);
+    if (this.shoulderHero) {
+      this.threeScene.remove(this.shoulderHero);
+      this.shoulderHero.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          o.geometry.dispose();
+          (o.material as THREE.Material).dispose();
+        }
+      });
+      this.shoulderHero = null;
+    }
 
     if (this.voxelHighlightBox) {
       this.threeScene.remove(this.voxelHighlightBox);
