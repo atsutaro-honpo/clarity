@@ -66,6 +66,11 @@ const CharacterStudioModal = lazy(() =>
     default: m.CharacterStudioModal,
   }))
 );
+const VfxStudioModal = lazy(() =>
+  import('./studios/VfxStudioModal').then((m) => ({
+    default: m.VfxStudioModal,
+  }))
+);
 import {
   INITIAL_HUD,
   INITIAL_SNAPSHOT,
@@ -292,6 +297,7 @@ export const App: React.FC = () => {
     open: boolean;
     targetEntityId: string | null;
   }>({ open: false, targetEntityId: null });
+  const [showVfxStudio, setShowVfxStudio] = useState(false);
   const [playOnlyMode, setPlayOnlyMode] = useState(false);
   const [voxelIcons] = useState<Record<VoxelBlockPreset, string>>(() => getVoxelBlockIcons());
   const [pendingAutosave, setPendingAutosave] = useState<AutosaveRecord | null>(null);
@@ -1221,6 +1227,24 @@ export const App: React.FC = () => {
                 >
                   🧑 Character
                 </button>
+                <button
+                  type="button"
+                  data-help-title="VFX Studio"
+                  data-help="爆発・火花・煙・魔法などのエフェクトをデザインして、シーンにテスト発射できます。"
+                  onClick={() => setShowVfxStudio(true)}
+                  style={{
+                    padding: '7px 11px',
+                    borderRadius: 8,
+                    border: '1px solid #f97316',
+                    background: 'rgba(154, 52, 18, 0.72)',
+                    color: '#ffedd5',
+                    fontSize: 13.5,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  ✨ VFX
+                </button>
                 <div
                   style={{
                     display: 'inline-flex',
@@ -1727,7 +1751,7 @@ export const App: React.FC = () => {
             bottom: 0,
             zIndex: 20,
             display: 'grid',
-            gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+            gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
             background: 'rgba(13, 19, 34, 0.94)',
             borderTop: '1px solid #1e293b',
             backdropFilter: 'blur(10px)',
@@ -1739,6 +1763,7 @@ export const App: React.FC = () => {
               ['hierarchy', '🌳', '一覧', showObjectBrowser],
               ['assets', '📦', '素材', showAssetBrowser],
               ['character', '🧑', 'キャラ', characterStudioState.open],
+              ['vfx', '✨', 'VFX', showVfxStudio],
               ['editor', '🛠️', '編集', showEditorPanel],
             ] as const
           ).map(([key, icon, label, active]) => (
@@ -1758,6 +1783,11 @@ export const App: React.FC = () => {
                         ? snapshot.selectedEntityId
                         : null,
                   });
+                } else if (key === 'vfx') {
+                  setShowObjectBrowser(false);
+                  setShowAssetBrowser(false);
+                  setShowEditorPanel(false);
+                  setShowVfxStudio(true);
                 } else {
                   handleToggleMobileSheet(key);
                 }
@@ -2127,6 +2157,34 @@ export const App: React.FC = () => {
             onSpawnCharacter={handleSpawnCharacter}
             onSavePrefab={handleSaveCharacterPrefab}
             onClose={() => setCharacterStudioState({ open: false, targetEntityId: null })}
+          />
+        </Suspense>
+      )}
+
+      {showVfxStudio && (
+        <Suspense fallback={null}>
+          <VfxStudioModal
+            onFireInScene={(layers) => {
+              const engine = engineRef.current;
+              if (!engine) return;
+              const player = snapshot.entities.find(
+                (e) => e.tag === 'player' || Boolean(e.components?.playerControl)
+              );
+              const origin = player
+                ? { x: player.transform.x, y: player.transform.y + 0.8, z: player.transform.z }
+                : { x: 0, y: 1.5, z: 0 };
+              for (const layer of layers) {
+                engine.particles.emit({
+                  ...layer,
+                  x: origin.x,
+                  y: origin.y,
+                  z: origin.z,
+                });
+              }
+              engine.sound.playHit();
+              setShowVfxStudio(false);
+            }}
+            onClose={() => setShowVfxStudio(false)}
           />
         </Suspense>
       )}
