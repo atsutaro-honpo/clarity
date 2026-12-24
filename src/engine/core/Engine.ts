@@ -568,6 +568,10 @@ export class GameEngine {
     this.notifySnapshot();
   }
 
+  performVoxelAction(action: 'break' | 'place'): boolean {
+    return this.renderer.performVoxelAction?.(action) ?? false;
+  }
+
   private readonly loop = (timestamp: number): void => {
     if (!this.running || this.disposed) {
       return;

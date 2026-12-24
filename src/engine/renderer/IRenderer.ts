@@ -111,6 +111,7 @@ export interface IRenderer {
   getCameraYaw?(): number;
   getCameraAimRay?(): CameraAimRay | null;
   setFpsActive?(active: boolean): void;
+  performVoxelAction?(action: 'break' | 'place'): boolean;
   focusOnEntity?(entityId: string): void;
   shakeCamera(intensity: number, duration?: number): void;
   setBloomEnabled(enabled: boolean): void;

@@ -314,6 +314,10 @@ export const App: React.FC = () => {
     engineRef.current?.input.clearVirtualKeys();
   }, []);
 
+  const handleVoxelAction = useCallback((action: 'break' | 'place'): void => {
+    engineRef.current?.performVoxelAction(action);
+  }, []);
+
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
@@ -1245,6 +1249,12 @@ export const App: React.FC = () => {
           <MobileTouchControls
             onVirtualKey={handleVirtualKey}
             onClearAll={handleClearVirtualKeys}
+            cameraMode={snapshot.cameraMode}
+            hasVoxelBuilder={snapshot.entities.some((e) => Boolean(e.components?.voxelBuilder))}
+            isKartGame={snapshot.entities.some(
+              (e) => e.name === 'KartRaceController' || e.tag === 'kart'
+            )}
+            onVoxelAction={handleVoxelAction}
             bottomOffset={snapshot.uiWidgets.some((w) => w.type === 'hotbar' && w.hotbarMode !== 'build') ? 96 : 16}
           />
         )}

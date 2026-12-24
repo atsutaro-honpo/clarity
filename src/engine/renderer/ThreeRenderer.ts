@@ -361,6 +361,9 @@ export class ThreeRenderer implements IRenderer {
   private fpsActive = false;
   private fpsYaw = 0;
   private fpsPitch = -0.1;
+  private fpsTouchLookId: number | null = null;
+  private fpsTouchLastX = 0;
+  private fpsTouchLastY = 0;
   private readonly savedPreFpsCamPos = new THREE.Vector3(8, 8, 16);
   private readonly savedPreFpsTarget = new THREE.Vector3(0, 1, 0);
   private hasSavedPreFpsPose = false;
@@ -661,9 +664,11 @@ export class ThreeRenderer implements IRenderer {
     this.particleMesh.frustumCulled = false;
     this.threeScene.add(this.particleMesh);
 
-    // Raycaster & FPS PointerLock events
+    // Raycaster & FPS PointerLock / Touch-look events
     this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown);
+    this.renderer.domElement.addEventListener('pointermove', this.handlePointerMove);
     this.renderer.domElement.addEventListener('pointerup', this.handlePointerUp);
+    this.renderer.domElement.addEventListener('pointercancel', this.handlePointerCancel);
     this.renderer.domElement.addEventListener('contextmenu', this.handleContextMenu);
     window.addEventListener('mousemove', this.handleFpsMouseMove);
   }
@@ -799,9 +804,35 @@ export class ThreeRenderer implements IRenderer {
     return null;
   }
 
+  performVoxelAction(action: 'break' | 'place'): boolean {
+    if (!this.renderer || this.cameraMode !== 'fps' || !this.fpsActive) {
+      return false;
+    }
+    const hit = this.raycastCenterVoxel(6.5);
+    if (!hit) {
+      return false;
+    }
+    this.onVoxelAction?.({
+      action,
+      entityId: hit.entityId,
+      normalX: hit.normal.x,
+      normalY: hit.normal.y,
+      normalZ: hit.normal.z,
+    });
+    return true;
+  }
+
   private readonly handlePointerDown = (event: PointerEvent): void => {
-    // FPS プレイモード時は PointerLock 要求またはブロック破壊/設置を実行
+    // FPS プレイモード時は PointerLock 要求またはブロック破壊/設置（タッチ時はドラッグ視点回転）を実行
     if (this.cameraMode === 'fps' && this.fpsActive && this.renderer) {
+      if (event.pointerType === 'touch') {
+        if (this.fpsTouchLookId === null) {
+          this.fpsTouchLookId = event.pointerId;
+          this.fpsTouchLastX = event.clientX;
+          this.fpsTouchLastY = event.clientY;
+        }
+        return;
+      }
       if (document.pointerLockElement !== this.renderer.domElement) {
         if (event.button === 0) {
           this.renderer.domElement.requestPointerLock?.();
@@ -809,16 +840,7 @@ export class ThreeRenderer implements IRenderer {
         return;
       }
       if (event.button === 0 || event.button === 2) {
-        const hit = this.raycastCenterVoxel(6.5);
-        if (hit) {
-          this.onVoxelAction?.({
-            action: event.button === 0 ? 'break' : 'place',
-            entityId: hit.entityId,
-            normalX: hit.normal.x,
-            normalY: hit.normal.y,
-            normalZ: hit.normal.z,
-          });
-        }
+        this.performVoxelAction(event.button === 0 ? 'break' : 'place');
       }
       return;
     }
@@ -827,7 +849,38 @@ export class ThreeRenderer implements IRenderer {
     this.pointerDownPos = { x: event.clientX, y: event.clientY, button: event.button };
   };
 
+  private readonly handlePointerMove = (event: PointerEvent): void => {
+    if (
+      this.cameraMode !== 'fps' ||
+      !this.fpsActive ||
+      event.pointerType !== 'touch' ||
+      this.fpsTouchLookId !== event.pointerId
+    ) {
+      return;
+    }
+    const dx = event.clientX - this.fpsTouchLastX;
+    const dy = event.clientY - this.fpsTouchLastY;
+    this.fpsTouchLastX = event.clientX;
+    this.fpsTouchLastY = event.clientY;
+    const sensitivity = 0.0055;
+    this.fpsYaw -= dx * sensitivity;
+    this.fpsPitch = Math.max(
+      -Math.PI / 2 + 0.03,
+      Math.min(Math.PI / 2 - 0.03, this.fpsPitch - dy * sensitivity)
+    );
+  };
+
+  private readonly handlePointerCancel = (event: PointerEvent): void => {
+    if (this.fpsTouchLookId === event.pointerId) {
+      this.fpsTouchLookId = null;
+    }
+    this.pointerDownPos = null;
+  };
+
   private readonly handlePointerUp = (event: PointerEvent): void => {
+    if (this.fpsTouchLookId === event.pointerId) {
+      this.fpsTouchLookId = null;
+    }
     if (!this.pointerDownPos || event.button !== 0 || !this.renderer) {
       this.pointerDownPos = null;
       return;
@@ -3201,7 +3254,9 @@ export class ThreeRenderer implements IRenderer {
   dispose(): void {
     if (this.renderer) {
       this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
+      this.renderer.domElement.removeEventListener('pointermove', this.handlePointerMove);
       this.renderer.domElement.removeEventListener('pointerup', this.handlePointerUp);
+      this.renderer.domElement.removeEventListener('pointercancel', this.handlePointerCancel);
       this.renderer.domElement.removeEventListener('contextmenu', this.handleContextMenu);
     }
     window.removeEventListener('mousemove', this.handleFpsMouseMove);
