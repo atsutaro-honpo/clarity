@@ -23,7 +23,9 @@ import {
 import type { TutorialDefinition } from '../games/TutorialScenes';
 import type { TimeOfDayKey, WorldBiomeKey } from '../games/WorldPresets';
 import { ObjectBrowser } from './ObjectBrowser';
-import { ScriptEditorModal } from './ScriptEditorModal';
+const ScriptEditorModal = React.lazy(() =>
+  import('./ScriptEditorModal').then((m) => ({ default: m.ScriptEditorModal }))
+);
 import {
   type EditorTab,
   GAMEPLAY_PRESETS,
@@ -45,7 +47,9 @@ const GamesTab = React.lazy(() =>
 );
 import { InspectorPanel } from './editor/InspectorPanel';
 import { UITab } from './editor/UITab';
-import { WorldTab } from './editor/WorldTab';
+const WorldTab = React.lazy(() =>
+  import('./editor/WorldTab').then((m) => ({ default: m.WorldTab }))
+);
 
 export type { GameKey, PhysicsKey, PartPresetKey } from './editor/editorStyles';
 
@@ -881,6 +885,13 @@ export const DebugPanel: React.FC<DebugPanelProps> = React.memo(({
 
       {/* ==================== TAB 3: WORLD, PREFABS & SAVE ==================== */}
       {activeTab === 'world' && (
+        <React.Suspense
+          fallback={
+            <div style={{ padding: 12, fontSize: 12.5, color: '#94a3b8' }}>
+              ワールド設定を読み込み中...
+            </div>
+          }
+        >
         <WorldTab
           snapshot={snapshot}
           uiMode={uiMode}
@@ -914,6 +925,7 @@ export const DebugPanel: React.FC<DebugPanelProps> = React.memo(({
           onGetHistoryTimeline={onGetHistoryTimeline}
           onPreviewHistorySnapshot={onPreviewHistorySnapshot}
         />
+        </React.Suspense>
       )}
 
       {/* ==================== TAB 4: GAMES & TUTORIALS ==================== */}
@@ -955,6 +967,7 @@ export const DebugPanel: React.FC<DebugPanelProps> = React.memo(({
       </div>
 
       {modalScriptEntity && modalScriptComp && (
+        <React.Suspense fallback={null}>
         <ScriptEditorModal
           entityName={modalScriptEntity.name}
           entitySnapshot={modalScriptEntity}
@@ -989,6 +1002,7 @@ export const DebugPanel: React.FC<DebugPanelProps> = React.memo(({
           }}
           onClose={() => setScriptModalEntityId(null)}
         />
+        </React.Suspense>
       )}
     </aside>
   );

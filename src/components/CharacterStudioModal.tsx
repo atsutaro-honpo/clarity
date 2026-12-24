@@ -23,7 +23,11 @@ export interface CharacterStudioModalProps {
   onApplyToEntity?: (entityId: string, name: string, appearance: CharacterAppearance) => void;
   onSpawnCharacter: (role: 'player' | 'npc', name: string, appearance: CharacterAppearance) => void;
   onSavePrefab: (name: string, appearance: CharacterAppearance) => void;
-  onImportGlbModel?: (name: string, dataUrl: string) => void;
+  onImportGlbModel?: (
+    name: string,
+    dataUrl: string,
+    options?: { role: 'player' | 'npc' | 'prop'; scale: number }
+  ) => void;
   onClose: () => void;
 }
 
@@ -107,6 +111,13 @@ export const CharacterStudioModal: React.FC<CharacterStudioModalProps> = ({
   );
   const [animMode, setAnimMode] = useState<Exclude<CharacterAnimPreviewMode, 'auto'>>('idle');
   const [statusMsg, setStatusMsg] = useState('');
+  const [importedGlb, setImportedGlb] = useState<{
+    name: string;
+    dataUrl: string;
+    sizeKb: number;
+    role: 'player' | 'npc' | 'prop';
+    scale: number;
+  } | null>(null);
   const glbInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleGlbFileChange = (e: React.ChangeEvent<HTMLInputElement>): void => {
@@ -121,8 +132,14 @@ export const CharacterStudioModal: React.FC<CharacterStudioModalProps> = ({
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        onImportGlbModel(baseName, reader.result);
-        setStatusMsg(`「${baseName}」を取り込みました`);
+        setImportedGlb({
+          name: baseName,
+          dataUrl: reader.result,
+          sizeKb: Math.max(1, Math.round(file.size / 1024)),
+          role: 'player',
+          scale: 1.0,
+        });
+        setStatusMsg(`「${baseName}」を読み込みました（役割とサイズを選んで配置）`);
       }
     };
     reader.onerror = () => {
@@ -487,6 +504,98 @@ export const CharacterStudioModal: React.FC<CharacterStudioModalProps> = ({
                   </>
                 )}
               </div>
+              {importedGlb && onImportGlbModel && (
+                <div
+                  style={{
+                    marginTop: 6,
+                    padding: '9px 10px',
+                    borderRadius: 8,
+                    background: 'rgba(12, 74, 110, 0.28)',
+                    border: '1px solid rgba(56, 189, 248, 0.5)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 7,
+                    fontSize: 12,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                    <strong style={{ color: '#e0f2fe', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      📦 {importedGlb.name}
+                    </strong>
+                    <span style={{ color: '#7dd3fc', fontSize: 11, whiteSpace: 'nowrap' }}>
+                      {importedGlb.sizeKb >= 1024
+                        ? `${(importedGlb.sizeKb / 1024).toFixed(1)} MB`
+                        : `${importedGlb.sizeKb} KB`}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                    {(
+                      [
+                        ['player', '🎮 操作キャラ'],
+                        ['npc', '🧍 NPC'],
+                        ['prop', '📦 装飾'],
+                      ] as const
+                    ).map(([roleKey, roleLabel]) => (
+                      <button
+                        key={roleKey}
+                        type="button"
+                        style={{
+                          ...btnStyle(importedGlb.role === roleKey),
+                          padding: '4px 8px',
+                          fontSize: 11.5,
+                        }}
+                        onClick={() => setImportedGlb((prev) => (prev ? { ...prev, role: roleKey } : null))}
+                      >
+                        {roleLabel}
+                      </button>
+                    ))}
+                  </div>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#cbd5e1', fontSize: 11.5 }}>
+                    <span style={{ whiteSpace: 'nowrap' }}>サイズ: {importedGlb.scale.toFixed(1)}x</span>
+                    <input
+                      type="range"
+                      min={0.4}
+                      max={3.0}
+                      step={0.1}
+                      value={importedGlb.scale}
+                      onChange={(e) => {
+                        const scale = Number(e.target.value);
+                        setImportedGlb((prev) => (prev ? { ...prev, scale } : null));
+                      }}
+                      style={{ flex: 1 }}
+                    />
+                  </label>
+                  <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                    <button
+                      type="button"
+                      style={{ ...btnStyle(false), padding: '5px 10px', fontSize: 11.5 }}
+                      onClick={() => setImportedGlb(null)}
+                    >
+                      キャンセル
+                    </button>
+                    <button
+                      type="button"
+                      style={{
+                        ...btnStyle(true),
+                        padding: '5px 12px',
+                        fontSize: 11.5,
+                        background: '#0284c7',
+                        borderColor: '#38bdf8',
+                        color: '#ffffff',
+                      }}
+                      onClick={() => {
+                        onImportGlbModel(importedGlb.name, importedGlb.dataUrl, {
+                          role: importedGlb.role,
+                          scale: importedGlb.scale,
+                        });
+                        setImportedGlb(null);
+                      }}
+                    >
+                      シーンに配置
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div>
