@@ -84,6 +84,11 @@ const ObjectStudioModal = lazy(() =>
     default: m.ObjectStudioModal,
   }))
 );
+const BackgroundStudioModal = lazy(() =>
+  import('./studios/BackgroundStudioModal').then((m) => ({
+    default: m.BackgroundStudioModal,
+  }))
+);
 import {
   INITIAL_HUD,
   INITIAL_SNAPSHOT,
@@ -316,6 +321,7 @@ export const App: React.FC = () => {
   }>({ open: false, targetEntityId: null });
   const [showVfxStudio, setShowVfxStudio] = useState(false);
   const [showObjectStudio, setShowObjectStudio] = useState(false);
+  const [showBackgroundStudio, setShowBackgroundStudio] = useState(false);
   const [playOnlyMode, setPlayOnlyMode] = useState(false);
   const [voxelIcons] = useState<Record<VoxelBlockPreset, string>>(() => getVoxelBlockIcons());
   const [pendingAutosave, setPendingAutosave] = useState<AutosaveRecord | null>(null);
@@ -1287,6 +1293,24 @@ export const App: React.FC = () => {
                 >
                   🧊 Object
                 </button>
+                <button
+                  type="button"
+                  data-help-title="Background Studio"
+                  data-help="空・光・霧・地面の色やワールド地形をデザインしてシーンへ適用できます。"
+                  onClick={() => setShowBackgroundStudio(true)}
+                  style={{
+                    padding: '7px 11px',
+                    borderRadius: 8,
+                    border: '1px solid #38bdf8',
+                    background: 'rgba(12, 74, 110, 0.72)',
+                    color: '#e0f2fe',
+                    fontSize: 13.5,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  🌄 背景
+                </button>
                   </>
                 )}
                 <div
@@ -1797,7 +1821,7 @@ export const App: React.FC = () => {
             bottom: 0,
             zIndex: 20,
             display: 'grid',
-            gridTemplateColumns: 'repeat(6, minmax(0, 1fr))',
+            gridTemplateColumns: 'repeat(7, minmax(0, 1fr))',
             background: 'rgba(13, 19, 34, 0.94)',
             borderTop: '1px solid #1e293b',
             backdropFilter: 'blur(10px)',
@@ -1810,6 +1834,7 @@ export const App: React.FC = () => {
               ['assets', '📦', '素材', showAssetBrowser],
               ['character', '🧑', 'キャラ', characterStudioState.open],
               ['object', '🧊', '物', showObjectStudio],
+              ['background', '🌄', '背景', showBackgroundStudio],
               ['vfx', '✨', 'VFX', showVfxStudio],
               ['editor', '🛠️', '編集', showEditorPanel],
             ] as const
@@ -1835,6 +1860,11 @@ export const App: React.FC = () => {
                   setShowAssetBrowser(false);
                   setShowEditorPanel(false);
                   setShowObjectStudio(true);
+                } else if (key === 'background') {
+                  setShowObjectBrowser(false);
+                  setShowAssetBrowser(false);
+                  setShowEditorPanel(false);
+                  setShowBackgroundStudio(true);
                 } else if (key === 'vfx') {
                   setShowObjectBrowser(false);
                   setShowAssetBrowser(false);
@@ -2271,6 +2301,42 @@ export const App: React.FC = () => {
               setShowObjectStudio(false);
             }}
             onClose={() => setShowObjectStudio(false)}
+          />
+        </Suspense>
+      )}
+
+      {showBackgroundStudio && (
+        <Suspense fallback={null}>
+          <BackgroundStudioModal
+            currentEnvironment={snapshot.environment}
+            currentGroundColor={
+              snapshot.entities.find(
+                (e) =>
+                  e.tag === 'terrain' ||
+                  e.name === 'Baseplate' ||
+                  e.name.toLowerCase().includes('ground') ||
+                  e.name.toLowerCase().includes('floor')
+              )?.renderable.color ?? '#4ade80'
+            }
+            onApplyEnvironment={(patch, groundColor) => {
+              const engine = engineRef.current;
+              if (!engine) return;
+              engine.updateEnvironment(patch);
+              if (groundColor) {
+                const ground = snapshot.entities.find(
+                  (e) =>
+                    e.tag === 'terrain' ||
+                    e.name === 'Baseplate' ||
+                    e.name.toLowerCase().includes('ground') ||
+                    e.name.toLowerCase().includes('floor')
+                );
+                if (ground) {
+                  engine.updateEntity(ground.id, { renderable: { color: groundColor } });
+                }
+              }
+            }}
+            onLoadWorldPreset={handleLoadWorldPreset}
+            onClose={() => setShowBackgroundStudio(false)}
           />
         </Suspense>
       )}
