@@ -20,6 +20,7 @@ export interface Stage5TutorialProps {
   onAddUiWidget: () => void;
   onStartPlay: () => void;
   onAdvance: (next: Stage5StepId) => void;
+  onStartStage6?: () => void;
   onFinish: () => void;
   onSkip: () => void;
 }
@@ -44,6 +45,7 @@ export const Stage5Tutorial: React.FC<Stage5TutorialProps> = React.memo(
     onAddUiWidget,
     onStartPlay,
     onAdvance,
+    onStartStage6,
     onFinish,
     onSkip,
   }) => {
@@ -104,9 +106,46 @@ export const Stage5Tutorial: React.FC<Stage5TutorialProps> = React.memo(
             動く敵・パーティクル演出・爆発テスト・画面 UI をすべて組み込めました！
             次は「Python スクリプト入門（Stage 6）」でルールを自由にコード化しましょう。
           </div>
-          <button type="button" onClick={onFinish} style={primaryBtn('#db2777')}>
-            このまま自由に編集する
-          </button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {onStartStage6 && (
+              <button
+                type="button"
+                onClick={onStartStage6}
+                style={{
+                  flex: 1,
+                  padding: '9px 13px',
+                  borderRadius: 9,
+                  border: 'none',
+                  background: 'linear-gradient(135deg, #0891b2, #6366f1)',
+                  color: '#fff',
+                  fontSize: 13,
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                Stage 6（Python）へ進む →
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onFinish}
+              style={{
+                flex: onStartStage6 ? 0 : 1,
+                padding: '9px 13px',
+                borderRadius: 9,
+                border: onStartStage6 ? '1px solid rgba(148,163,184,0.35)' : 'none',
+                background: onStartStage6 ? 'rgba(30, 41, 59, 0.7)' : '#db2777',
+                color: '#fff',
+                fontSize: 13,
+                fontWeight: 800,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {onStartStage6 ? '自由に作る' : 'このまま自由に編集する'}
+            </button>
+          </div>
         </div>
       );
     }

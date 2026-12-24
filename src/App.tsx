@@ -48,6 +48,7 @@ import { UIWidgetOverlay } from './components/UIWidgetOverlay';
 import { MobileTouchControls } from './components/MobileTouchControls';
 import { SHOW_LEGACY_TUTORIALS, STAGE1_STORAGE_KEY } from './tutorials/tutorialConfig';
 import {
+  FAST_SPIN_SCRIPT,
   createBaseplateSceneJSON,
   createStarterBoxOptions,
   createStarterCoinOptions,
@@ -55,6 +56,7 @@ import {
   createStarterGoalOptions,
   createStarterJumpPadOptions,
   createStarterPlayerOptions,
+  createStarterScriptBoxOptions,
   createStarterTreeOptions,
   createStarterVfxEmitterOptions,
 } from './tutorials/baseplateScene';
@@ -63,6 +65,7 @@ import { Stage2Tutorial, type Stage2StepId } from './tutorials/Stage2Tutorial';
 import { Stage3Tutorial, type Stage3StepId } from './tutorials/Stage3Tutorial';
 import { Stage4Tutorial, type Stage4StepId } from './tutorials/Stage4Tutorial';
 import { Stage5Tutorial, type Stage5StepId } from './tutorials/Stage5Tutorial';
+import { Stage6Tutorial, type Stage6StepId } from './tutorials/Stage6Tutorial';
 import { useIsMobile } from './hooks/useIsMobile';
 
 const CharacterStudioModal = lazy(() =>
@@ -282,6 +285,7 @@ export const App: React.FC = () => {
   const [stage3Step, setStage3Step] = useState<Stage3StepId | null>(null);
   const [stage4Step, setStage4Step] = useState<Stage4StepId | null>(null);
   const [stage5Step, setStage5Step] = useState<Stage5StepId | null>(null);
+  const [stage6Step, setStage6Step] = useState<Stage6StepId | null>(null);
   const handleChangeUIMode = useCallback((next: UIExperienceMode): void => {
     setUIMode(next);
     try {
@@ -2445,8 +2449,59 @@ export const App: React.FC = () => {
             engineRef.current?.play();
           }}
           onAdvance={(next) => setStage5Step(next)}
+          onStartStage6={() => {
+            if (snapshot.mode === 'play') {
+              engineRef.current?.stopPlay();
+            }
+            setStage5Step(null);
+            setStage6Step('place_script_obj');
+          }}
           onFinish={() => setStage5Step(null)}
           onSkip={() => setStage5Step(null)}
+        />
+      )}
+
+      {!playOnlyMode && stage6Step !== null && (
+        <Stage6Tutorial
+          step={stage6Step}
+          snapshot={snapshot}
+          isMobile={isMobile}
+          onPlaceScriptCube={() => {
+            const added = engineRef.current?.addEntity(createStarterScriptBoxOptions());
+            if (added) {
+              engineRef.current?.focusEntity(added.id);
+            }
+          }}
+          onSelectScriptCube={() => {
+            const engine = engineRef.current;
+            if (!engine) return;
+            const target = snapshot.entities.find((e) => Boolean(e.components?.script));
+            if (target) {
+              engine.selectEntities([target.id]);
+              engine.focusEntity(target.id);
+            }
+            setShowEditorPanel(true);
+          }}
+          onQuickTweakScript={() => {
+            const engine = engineRef.current;
+            if (!engine) return;
+            const target = snapshot.entities.find((e) => Boolean(e.components?.script));
+            if (!target) return;
+            engine.setEntityComponent(target.id, 'script', {
+              enabled: true,
+              language: 'python',
+              code: FAST_SPIN_SCRIPT,
+            });
+          }}
+          onStartPlay={() => {
+            engineRef.current?.play();
+          }}
+          onStopPlay={() => {
+            engineRef.current?.stopPlay();
+          }}
+          onAdvance={(next) => setStage6Step(next)}
+          onFinish={() => setStage6Step(null)}
+          onSkip={() => setStage6Step(null)}
         />
       )}
 

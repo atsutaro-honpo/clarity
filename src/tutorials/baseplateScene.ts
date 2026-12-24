@@ -221,3 +221,51 @@ export function createStarterVfxEmitterOptions(x = 0, z = -4): CreateEntityOptio
     },
   };
 }
+
+export const STARTER_SPIN_SCRIPT = `import math
+
+def on_start(self, ctx, state):
+    state.t = 0.0
+    state.speed = 1.6
+
+def on_update(self, ctx, dt, collisions, state):
+    state.t += dt
+    self.transform.rotationY += dt * state.speed
+    self.transform.y = 2.0 + math.sin(state.t * 2.5) * 0.45
+`;
+
+export const FAST_SPIN_SCRIPT = `import math
+
+def on_start(self, ctx, state):
+    state.t = 0.0
+    state.speed = 5.0
+
+def on_update(self, ctx, dt, collisions, state):
+    state.t += dt
+    self.transform.rotationY += dt * state.speed
+    self.transform.rotationX += dt * 1.4
+    self.transform.y = 2.2 + math.sin(state.t * 4.5) * 0.7
+`;
+
+export function createStarterScriptBoxOptions(x = 0, z = 4): CreateEntityOptions {
+  return {
+    name: 'Script Cube',
+    tag: 'script',
+    transform: { x, y: 2.0, z, width: 1.3, height: 1.3, depth: 1.3 },
+    renderable: {
+      type: 'box3d',
+      color: '#22d3ee',
+      emissive: '#0891b2',
+      emissiveIntensity: 0.45,
+    },
+    isStatic: true,
+    isTrigger: true,
+    components: {
+      script: {
+        enabled: true,
+        language: 'python',
+        code: STARTER_SPIN_SCRIPT,
+      },
+    },
+  };
+}
