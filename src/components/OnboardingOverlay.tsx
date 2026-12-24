@@ -1,12 +1,21 @@
-import React from 'react';
+import React, { useState } from 'react';
+import type { UIExperienceMode } from './editor/editorStyles';
 
 export type OnboardingStep = 'welcome' | 'try_play' | 'try_edit' | 'done';
+
+export type OnboardingGoalId = 'adventure' | 'native-blockacraft' | 'kart-grand-prix' | 'sandbox';
+
+export interface OnboardingStartChoice {
+  difficulty: UIExperienceMode;
+  goal: OnboardingGoalId;
+}
 
 export interface OnboardingOverlayProps {
   step: OnboardingStep;
   isMobile: boolean;
   mode: 'edit' | 'play';
-  onStartPlayStep: () => void;
+  initialDifficulty?: UIExperienceMode;
+  onStartPlayStep: (choice?: OnboardingStartChoice) => void;
   onStopToEditStep: () => void;
   onOpenEditorStep: () => void;
   onFinish: () => void;
@@ -15,6 +24,48 @@ export interface OnboardingOverlayProps {
 }
 
 const TOTAL_STEPS = 4;
+
+const DIFFICULTY_OPTIONS: ReadonlyArray<{
+  id: UIExperienceMode;
+  label: string;
+  desc: string;
+}> = [
+  { id: 'beginner', label: '🌱 入門', desc: 'シンプル表示で基本から' },
+  { id: 'standard', label: '🧭 標準', desc: 'パーツ・ワールドを編集' },
+  { id: 'engineer', label: '🛠️ エンジニア', desc: 'コード・物理もフル操作' },
+];
+
+const GOAL_OPTIONS: ReadonlyArray<{
+  id: OnboardingGoalId;
+  label: string;
+  levelTag: string;
+  desc: string;
+}> = [
+  {
+    id: 'adventure',
+    label: '🗺️ 冒険ゲームで基本を体験',
+    levelTag: '★☆☆ 入門',
+    desc: '移動・ジャンプ・コイン集めから始める',
+  },
+  {
+    id: 'native-blockacraft',
+    label: '⛏️ マイクラ風で建築・破壊',
+    levelTag: '★★☆ 標準',
+    desc: 'ブロックを壊す・置く・積み上げる',
+  },
+  {
+    id: 'kart-grand-prix',
+    label: '🏎️ カート風レースを遊ぶ・改造',
+    levelTag: '★★★ 応用',
+    desc: '12台レース＋Pythonスクリプト改造',
+  },
+  {
+    id: 'sandbox',
+    label: '🧪 空の世界でゼロから作る',
+    levelTag: '★★☆ 自由',
+    desc: '好きなパーツを置いて自由に試す',
+  },
+];
 
 function stepNumber(step: OnboardingStep): number {
   switch (step) {
@@ -34,6 +85,7 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = React.memo(
     step,
     isMobile,
     mode,
+    initialDifficulty = 'standard',
     onStartPlayStep,
     onStopToEditStep,
     onOpenEditorStep,
@@ -41,6 +93,10 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = React.memo(
     onSkip,
     onLoadSample,
   }) => {
+    const [selectedDifficulty, setSelectedDifficulty] = useState<UIExperienceMode>(
+      initialDifficulty
+    );
+    const [selectedGoal, setSelectedGoal] = useState<OnboardingGoalId>('adventure');
     const idx = stepNumber(step);
 
     // ステップ2で実際に Play 中は、操作の邪魔にならない上部コンパクトバナーに切り替える
@@ -75,8 +131,8 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = React.memo(
             </div>
             <div style={{ fontSize: isMobile ? 12 : 13, color: '#e2e8f0', lineHeight: 1.35 }}>
               {isMobile
-                ? '左パッドで移動・JUMPで跳んでコインを取ってみましょう！終わったら「■ STOP」を押します。'
-                : 'WASD / 矢印キーで移動・Space でジャンプしてコインを取ってみましょう！'}
+                ? '画面下の操作パッドで動かしてみましょう！終わったら「■ STOP」を押します。'
+                : 'WASD / 矢印キーで移動・Space でジャンプして試してみましょう！'}
             </div>
           </div>
           <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
@@ -131,24 +187,27 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = React.memo(
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          padding: 16,
-          background: 'rgba(2, 6, 23, 0.68)',
+          padding: 14,
+          background: 'rgba(2, 6, 23, 0.72)',
           backdropFilter: 'blur(4px)',
+          overflowY: 'auto',
         }}
       >
         <div
           style={{
             width: '100%',
-            maxWidth: 420,
+            maxWidth: 440,
+            maxHeight: 'calc(100vh - 28px)',
+            overflowY: 'auto',
             borderRadius: 16,
             background: 'linear-gradient(180deg, #0f172a 0%, #111c33 100%)',
             border: '1px solid rgba(56, 189, 248, 0.5)',
             boxShadow: '0 20px 50px rgba(0, 0, 0, 0.55)',
-            padding: isMobile ? '18px 16px' : '22px 22px',
+            padding: isMobile ? '16px 14px' : '22px 22px',
             color: '#f1f5f9',
             display: 'flex',
             flexDirection: 'column',
-            gap: 14,
+            gap: 12,
           }}
         >
           {/* Header: Progress + Skip */}
@@ -193,6 +252,7 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = React.memo(
               borderRadius: 999,
               background: 'rgba(148, 163, 184, 0.2)',
               overflow: 'hidden',
+              flexShrink: 0,
             }}
           >
             <div
@@ -208,33 +268,116 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = React.memo(
           {/* Step Content */}
           {step === 'welcome' && (
             <>
-              <div style={{ fontSize: 19, fontWeight: 800, lineHeight: 1.35, color: '#f8fafc' }}>
-                まずは 1 分だけ、最初のゲームを動かしてみよう！
+              <div style={{ fontSize: isMobile ? 17.5 : 19, fontWeight: 800, lineHeight: 1.35, color: '#f8fafc' }}>
+                難易度とやりたいことを選んで始めよう！
               </div>
-              <div style={{ fontSize: 13.5, lineHeight: 1.6, color: '#cbd5e1' }}>
-                Clarity Studio は、ブラウザ上で 3D ゲームをそのまま<strong>遊んで・改造して・作れる</strong>エディタです。
-                まずは画面の冒険ゲームで、<strong>① 遊ぶ → ② 編集する</strong> を体験してみましょう。
+
+              {/* Difficulty selection */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: '#38bdf8' }}>
+                  1. 難易度・表示モード
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
+                  {DIFFICULTY_OPTIONS.map((opt) => {
+                    const active = selectedDifficulty === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setSelectedDifficulty(opt.id)}
+                        style={{
+                          padding: isMobile ? '8px 5px' : '9px 7px',
+                          borderRadius: 10,
+                          border: active
+                            ? '1.5px solid #38bdf8'
+                            : '1px solid rgba(148, 163, 184, 0.28)',
+                          background: active
+                            ? 'rgba(2, 132, 199, 0.28)'
+                            : 'rgba(30, 41, 59, 0.55)',
+                          color: '#f8fafc',
+                          cursor: 'pointer',
+                          textAlign: 'center',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 2,
+                        }}
+                      >
+                        <span style={{ fontSize: isMobile ? 12 : 12.5, fontWeight: 800 }}>
+                          {opt.label}
+                        </span>
+                        <span style={{ fontSize: 10.5, color: active ? '#bae6fd' : '#94a3b8', lineHeight: 1.25 }}>
+                          {opt.desc}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              <div
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 6,
-                  padding: '10px 12px',
-                  borderRadius: 10,
-                  background: 'rgba(30, 41, 59, 0.65)',
-                  border: '1px solid rgba(148, 163, 184, 0.2)',
-                  fontSize: 12.5,
-                  color: '#e2e8f0',
-                }}
-              >
-                <div>1. ▶ PLAY を押してキャラを動かす</div>
-                <div>2. ■ STOP で編集画面に戻る</div>
-                <div>3. パーツやサンプルゲームを試す</div>
+
+              {/* Goal selection */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: '#34d399' }}>
+                  2. 最初にやりたいこと
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {GOAL_OPTIONS.map((goal) => {
+                    const active = selectedGoal === goal.id;
+                    return (
+                      <button
+                        key={goal.id}
+                        type="button"
+                        onClick={() => setSelectedGoal(goal.id)}
+                        style={{
+                          width: '100%',
+                          padding: isMobile ? '9px 10px' : '10px 12px',
+                          borderRadius: 10,
+                          border: active
+                            ? '1.5px solid #34d399'
+                            : '1px solid rgba(148, 163, 184, 0.25)',
+                          background: active
+                            ? 'rgba(16, 185, 129, 0.18)'
+                            : 'rgba(30, 41, 59, 0.55)',
+                          color: '#f1f5f9',
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 2,
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                          <span style={{ fontSize: 13, fontWeight: 800 }}>{goal.label}</span>
+                          <span
+                            style={{
+                              fontSize: 10.5,
+                              fontWeight: 700,
+                              color: active ? '#6ee7b7' : '#cbd5e1',
+                              background: 'rgba(15, 23, 42, 0.55)',
+                              borderRadius: 999,
+                              padding: '1px 7px',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {goal.levelTag}
+                          </span>
+                        </div>
+                        <span style={{ fontSize: 11.5, color: active ? '#d1fae5' : '#94a3b8' }}>
+                          {goal.desc}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
+
               <button
                 type="button"
-                onClick={onStartPlayStep}
+                onClick={() =>
+                  onStartPlayStep({
+                    difficulty: selectedDifficulty,
+                    goal: selectedGoal,
+                  })
+                }
                 style={{
                   width: '100%',
                   padding: '12px 16px',
@@ -248,19 +391,21 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = React.memo(
                   boxShadow: '0 6px 18px rgba(16, 185, 129, 0.35)',
                 }}
               >
-                ▶ はじめる（すぐ動かしてみる）
+                {selectedGoal === 'sandbox'
+                  ? '▶ この設定で編集を始める'
+                  : '▶ この内容で始めてみる'}
               </button>
               <button
                 type="button"
                 onClick={onSkip}
                 style={{
                   width: '100%',
-                  padding: '8px 12px',
+                  padding: '7px 12px',
                   borderRadius: 8,
                   border: '1px solid rgba(148, 163, 184, 0.28)',
                   background: 'transparent',
                   color: '#94a3b8',
-                  fontSize: 12.5,
+                  fontSize: 12,
                   cursor: 'pointer',
                 }}
               >
@@ -275,11 +420,11 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = React.memo(
                 次は ▶ PLAY で実際に動かそう！
               </div>
               <div style={{ fontSize: 13.5, lineHeight: 1.6, color: '#cbd5e1' }}>
-                ボタンを押すとすぐにプレイが始まります。コインを集めてゴールを目指してみてください。
+                ボタンを押すとすぐにプレイが始まります。動かして感触を確かめてみましょう。
               </div>
               <button
                 type="button"
-                onClick={onStartPlayStep}
+                onClick={() => onStartPlayStep()}
                 style={{
                   width: '100%',
                   padding: '12px 16px',
@@ -304,7 +449,7 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = React.memo(
               </div>
               <div style={{ fontSize: 13.5, lineHeight: 1.6, color: '#cbd5e1' }}>
                 編集メニュー（<strong>{isMobile ? '🛠️ 編集' : '右パネル'}</strong>）から、
-                <strong>World タブ</strong>で時間帯を変えたり、<strong>Games タブ</strong>でカート風やマイクラ風のサンプルを読み込んだりできます。
+                <strong>World タブ</strong>で時間帯を変えたり、<strong>Games タブ</strong>で別のサンプルを読み込んだりできます。
               </div>
               <button
                 type="button"
@@ -332,7 +477,7 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = React.memo(
                 準備完了！さあ作ってみよう 🎉
               </div>
               <div style={{ fontSize: 13.5, lineHeight: 1.6, color: '#cbd5e1' }}>
-                そのままこの世界を改造しても、人気のサンプルゲームから始めても OK です。
+                そのまま今の世界を改造しても、他のサンプルゲームに切り替えても OK です。
               </div>
               {onLoadSample && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

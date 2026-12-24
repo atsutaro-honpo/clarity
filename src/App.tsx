@@ -2116,7 +2116,25 @@ export const App: React.FC = () => {
           step={onboardingStep}
           isMobile={isMobile}
           mode={snapshot.mode}
-          onStartPlayStep={() => {
+          initialDifficulty={uiMode}
+          onStartPlayStep={(choice) => {
+            if (choice) {
+              handleChangeUIMode(choice.difficulty);
+              if (choice.goal === 'sandbox') {
+                handleSelectGame('sandbox');
+                setShowEditorPanel(true);
+                markOnboardingDone();
+                return;
+              }
+              if (choice.goal !== 'adventure') {
+                const tut = TUTORIAL_SCENES.find((t) => t.id === choice.goal);
+                if (tut) {
+                  handleLoadTutorial(tut);
+                }
+              } else if (activeTutorial?.id !== TUTORIAL_SCENES[0]?.id && TUTORIAL_SCENES[0]) {
+                handleLoadTutorial(TUTORIAL_SCENES[0]);
+              }
+            }
             setOnboardingStep('try_play');
             engineRef.current?.play();
           }}
