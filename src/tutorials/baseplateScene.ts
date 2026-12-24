@@ -59,7 +59,7 @@ export function createStarterPlayerOptions(): CreateEntityOptions {
     isTrigger: false,
     components: {
       playerControl: {
-        mode: 'tps',
+        mode: '3d',
         moveSpeed: 7,
         jumpForce: 10.5,
       },

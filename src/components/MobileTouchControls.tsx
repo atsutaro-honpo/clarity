@@ -389,6 +389,10 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = React.mem
               if (activePointerRef.current !== e.pointerId) return;
               releaseStick();
             }}
+            onLostPointerCapture={(e) => {
+              if (activePointerRef.current !== e.pointerId) return;
+              releaseStick();
+            }}
             style={{
               position: 'absolute',
               left: 'max(14px, env(safe-area-inset-left))',
