@@ -12,6 +12,7 @@ export type CharacterFaceStyle =
 export type CharacterHatStyle =
   | 'none'
   | 'cap'
+  | 'back_cap'
   | 'helmet'
   | 'crown'
   | 'ears'
@@ -227,6 +228,29 @@ export const CHARACTER_PRESETS: readonly CharacterPreset[] = [
       headScale: 1.0,
       bodyWidth: 1.0,
       limbLength: 1.0,
+    },
+  },
+  {
+    id: 'street_runner',
+    label: 'ストリート',
+    emoji: '🧢',
+    description: '後ろ向きキャップ＆ブーツの軽快8頭身アクションキャラ',
+    appearance: {
+      presetId: 'street_runner',
+      proportions: 'heroic',
+      skinColor: '#d9986d',
+      shirtColor: '#e2e8f0',
+      pantsColor: '#1f2937',
+      shoeColor: '#eab308',
+      accentColor: '#facc15',
+      hairColor: '#9a3412',
+      eyeColor: '#0f172a',
+      faceStyle: 'determined',
+      hatStyle: 'back_cap',
+      accessory: 'none',
+      headScale: 1.02,
+      bodyWidth: 0.96,
+      limbLength: 1.04,
     },
   },
 ];
@@ -582,23 +606,54 @@ export function buildCharacterRig(
   const accentMat = makeMat(a.accentColor, { emissive: a.accentColor, emissiveIntensity: 0.15 });
   const hairMat = makeMat(a.hairColor, { roughness: 0.75 });
 
-  // 胴体（中心を脚の上端に合わせる・角丸フォルム）
+  // 胴体（ブロック調: 角丸フォルム / 8頭身: くびれ・肩幅のある軽量テーパー形状）
   const hipY = legLen;
   const torsoCenterY = hipY + torsoH * 0.5;
-  const torsoRadius = Math.min(torsoW, torsoD) * 0.42;
-  const torsoMesh = new THREE.Mesh(
-    new RoundedBoxGeometry(torsoW, torsoH, torsoD, 4, torsoRadius),
-    shirtMat
-  );
-  torsoMesh.position.y = torsoCenterY;
-  bodyGroup.add(torsoMesh);
+  if (isHeroic) {
+    const chestH = torsoH * 0.6;
+    const chestGeo = new THREE.CylinderGeometry(torsoW * 0.52, torsoW * 0.36, chestH, 16);
+    chestGeo.scale(1, 1, (torsoD * 1.15) / Math.max(0.01, torsoW));
+    const chestMesh = new THREE.Mesh(chestGeo, shirtMat);
+    chestMesh.position.y = hipY + torsoH * 0.68;
+    const waistH = torsoH * 0.44;
+    const waistGeo = new THREE.CylinderGeometry(torsoW * 0.37, torsoW * 0.46, waistH, 16);
+    waistGeo.scale(1, 1, (torsoD * 1.05) / Math.max(0.01, torsoW));
+    const waistMesh = new THREE.Mesh(waistGeo, pantsMat);
+    waistMesh.position.y = hipY + torsoH * 0.22;
+    const strap = new THREE.Mesh(
+      new THREE.CylinderGeometry(torsoW * 0.49, torsoW * 0.48, 0.055, 16),
+      accentMat
+    );
+    strap.scale.set(1, 1, (torsoD * 1.16) / Math.max(0.01, torsoW));
+    strap.position.y = hipY + torsoH * 0.42;
+    const buckle = new THREE.Mesh(
+      new RoundedBoxGeometry(0.09, 0.065, 0.04, 2, 0.012),
+      makeMat('#e2e8f0', { metalness: 0.75, roughness: 0.28 })
+    );
+    buckle.position.set(0, hipY + torsoH * 0.42, torsoD * 0.56);
+    const pouch = new THREE.Mesh(
+      new THREE.SphereGeometry(0.062, 10, 8),
+      makeMat('#c08457', { roughness: 0.75 })
+    );
+    pouch.scale.set(0.9, 1.15, 0.85);
+    pouch.position.set(torsoW * 0.45, hipY + 0.14, torsoD * 0.12);
+    bodyGroup.add(chestMesh, waistMesh, strap, buckle, pouch);
+  } else {
+    const torsoRadius = Math.min(torsoW, torsoD) * 0.42;
+    const torsoMesh = new THREE.Mesh(
+      new RoundedBoxGeometry(torsoW, torsoH, torsoD, 4, torsoRadius),
+      shirtMat
+    );
+    torsoMesh.position.y = torsoCenterY;
+    bodyGroup.add(torsoMesh);
 
-  // ベルト／アクセントライン（滑らかな楕円リング）
-  const beltGeo = new THREE.CylinderGeometry(torsoW * 0.52, torsoW * 0.52, 0.085, 24);
-  beltGeo.scale(1, 1, (torsoD + 0.03) / Math.max(0.01, torsoW));
-  const beltMesh = new THREE.Mesh(beltGeo, accentMat);
-  beltMesh.position.y = hipY + 0.1;
-  bodyGroup.add(beltMesh);
+    // ベルト／アクセントライン（滑らかな楕円リング）
+    const beltGeo = new THREE.CylinderGeometry(torsoW * 0.52, torsoW * 0.52, 0.085, 24);
+    beltGeo.scale(1, 1, (torsoD + 0.03) / Math.max(0.01, torsoW));
+    const beltMesh = new THREE.Mesh(beltGeo, accentMat);
+    beltMesh.position.y = hipY + 0.1;
+    bodyGroup.add(beltMesh);
+  }
 
   // 頭（角のない滑らかな球体）
   const neckY = hipY + torsoH;
@@ -690,6 +745,31 @@ export function buildCharacterRig(
     brim.position.set(0, headCenterY + headRadius * 0.34, headRadius * 0.68);
     brim.rotation.x = 0.08;
     headPivot.add(capDome, brim);
+  } else if (a.hatStyle === 'back_cap') {
+    const capDomeGeo = new THREE.SphereGeometry(headRadius * 1.08, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.5);
+    const capDome = new THREE.Mesh(capDomeGeo, accentMat);
+    capDome.scale.set(1, 0.84, 1.02);
+    capDome.position.set(0, headCenterY + headRadius * 0.22, -headRadius * 0.02);
+
+    const backBrimGeo = new THREE.CylinderGeometry(headRadius * 0.82, headRadius * 0.88, 0.05, 20);
+    backBrimGeo.scale(1.0, 1, 0.72);
+    const backBrim = new THREE.Mesh(backBrimGeo, accentMat);
+    backBrim.position.set(0, headCenterY + headRadius * 0.34, -headRadius * 0.7);
+    backBrim.rotation.x = -0.1;
+    headPivot.add(capDome, backBrim);
+
+    // 8頭身キャラ向けの軽量おさげ（左右ツインテール）
+    if (isHeroic) {
+      for (const side of [-1, 1] as const) {
+        const braid = new THREE.Mesh(
+          new THREE.CapsuleGeometry(headRadius * 0.18, headSize * 0.68, 5, 10),
+          hairMat
+        );
+        braid.position.set(side * headRadius * 0.82, headCenterY - headSize * 0.42, -headRadius * 0.16);
+        braid.rotation.z = side * -0.18;
+        headPivot.add(braid);
+      }
+    }
   } else if (a.hatStyle === 'helmet') {
     const shellGeo = new THREE.SphereGeometry(headRadius * 1.15, 26, 18, 0, Math.PI * 2, 0, Math.PI * 0.58);
     const shell = new THREE.Mesh(shellGeo, makeMat(a.shirtColor, { roughness: 0.22, metalness: 0.35 }));
@@ -808,6 +888,14 @@ export function buildCharacterRig(
     );
     forearm.position.y = -armLen * 0.56;
     pivot.add(shoulder, sleeve, forearm, hand);
+    if (isHeroic) {
+      const glove = new THREE.Mesh(
+        new THREE.CylinderGeometry(limbW * 0.47, limbW * 0.49, 0.08, 12),
+        pantsMat
+      );
+      glove.position.y = -armLen * 0.72;
+      pivot.add(glove);
+    }
     bodyGroup.add(pivot);
     return pivot;
   };
@@ -831,13 +919,34 @@ export function buildCharacterRig(
       pantsMat
     );
     pant.position.y = -legLen * 0.4;
-    const shoeH = legLen * 0.26;
+    const shoeH = legLen * (isHeroic ? 0.16 : 0.26);
     const shoe = new THREE.Mesh(
-      new RoundedBoxGeometry(limbW * 1.12, shoeH, limbW * 1.42, 4, shoeH * 0.45),
+      new RoundedBoxGeometry(limbW * 1.12, shoeH, limbW * 1.48, 3, shoeH * 0.42),
       shoeMat
     );
     shoe.position.set(0, -legLen + shoeH * 0.5, limbW * 0.14);
     pivot.add(hipJoint, pant, shoe);
+    if (isHeroic) {
+      const bootShaft = new THREE.Mesh(
+        new THREE.CylinderGeometry(limbW * 0.56, limbW * 0.52, legLen * 0.14, 12),
+        shoeMat
+      );
+      bootShaft.position.y = -legLen + shoeH + legLen * 0.05;
+      pivot.add(bootShaft);
+      if (side === -1) {
+        const thighStrap = new THREE.Mesh(
+          new THREE.CylinderGeometry(limbW * 0.55, limbW * 0.55, 0.045, 12),
+          pantsMat
+        );
+        thighStrap.position.y = -legLen * 0.28;
+        const thighPouch = new THREE.Mesh(
+          new RoundedBoxGeometry(0.06, 0.08, 0.075, 2, 0.015),
+          accentMat
+        );
+        thighPouch.position.set(-limbW * 0.58, -legLen * 0.28, 0);
+        pivot.add(thighStrap, thighPouch);
+      }
+    }
     bodyGroup.add(pivot);
     return pivot;
   };

@@ -38,6 +38,7 @@ const FACE_OPTIONS: ReadonlyArray<readonly [CharacterFaceStyle, string]> = [
 const HAT_OPTIONS: ReadonlyArray<readonly [CharacterHatStyle, string]> = [
   ['none', 'なし (髪のみ)'],
   ['cap', 'キャップ'],
+  ['back_cap', '後ろキャップ（おさげ）'],
   ['helmet', 'ヘルメット'],
   ['crown', '王冠'],
   ['ears', 'ケモミミ'],
@@ -413,6 +414,20 @@ export const CharacterStudioModal: React.FC<CharacterStudioModalProps> = ({
                     {label}
                   </button>
                 ))}
+              </div>
+              <div
+                style={{
+                  marginTop: 6,
+                  padding: '6px 9px',
+                  borderRadius: 7,
+                  background: 'rgba(15, 23, 42, 0.55)',
+                  border: '1px solid rgba(56, 189, 248, 0.25)',
+                  fontSize: 11,
+                  color: '#94a3b8',
+                  lineHeight: 1.4,
+                }}
+              >
+                💡 より本格的な 3D スキン（.glb / .gltf）を使いたい場合は、Part Palette の <strong style={{ color: '#cbd5e1' }}>+ 3DModel</strong> → <strong style={{ color: '#cbd5e1' }}>Inspector → Assets</strong> から読み込めます。
               </div>
             </div>
 
