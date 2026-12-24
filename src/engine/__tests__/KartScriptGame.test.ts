@@ -238,7 +238,7 @@ describe('Blocka Kart GP (generic Script + SplinePath + Minimap)', () => {
     expect(movedDist).toBeGreaterThan(30);
   });
 
-  it('steers smoothly with analog steer axis and keeps karts contained via ground guardrails', () => {
+  it('steers smoothly with analog steer axis and keeps karts contained via full-course guardrails', () => {
     const game = new KartSampleGame();
     const { ctx, setAxis } = createKartTestContext();
 
@@ -247,11 +247,12 @@ describe('Blocka Kart GP (generic Script + SplinePath + Minimap)', () => {
 
     setAxis('auto_accel', 1);
     let sawLakitu = false;
-    // Wait through the 3s countdown (180 frames), then hold full right analog steer for 300 frames
-    for (let i = 0; i < 480; i++) {
-      setAxis('steer', i >= 180 ? 1.0 : 0.0);
-      const cols = stepPhysics(ctx.scene.getAll(), 1 / 60);
-      game.update(ctx, 1 / 60, cols);
+    // Drive through the countdown (90 steps) and hold full left steer past the elevated downhill bridge (60s total)
+    const dt = 1 / 30;
+    for (let i = 0; i < 1800; i++) {
+      setAxis('steer', i >= 90 ? -1.0 : 0.0);
+      const cols = stepPhysics(ctx.scene.getAll(), dt);
+      game.update(ctx, dt, cols);
       ctx.input.endFrame();
       const banner = String(ctx.getVariable('kart_banner') ?? '');
       if (banner.includes('ジュゲム')) sawLakitu = true;
@@ -259,7 +260,7 @@ describe('Blocka Kart GP (generic Script + SplinePath + Minimap)', () => {
 
     expect(controller?.components.script.lastError).toBeUndefined();
     expect(sawLakitu).toBe(false);
-  });
+  }, 30000);
 
   it('drives a kart assembled purely from AssetCatalog (race_track + race_kart) with zero script errors', () => {
     const { ctx, press, release } = createKartTestContext();

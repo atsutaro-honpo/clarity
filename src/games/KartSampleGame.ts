@@ -579,14 +579,12 @@ def on_update(self, ctx, dt, collisions, state):
             track_yaw = math.atan2(-proj.sample.tx, -proj.sample.tz)
             if k.lakitu_grace > 0.0:
                 wall_lim = CONFIG["road_half_width"] + 2.0
-            elif k.in_anti_grav and k.vert_off < 2.2:
+            elif k.in_anti_grav:
                 wall_lim = 12.2
-            elif proj.sample.y < 4.5 and abs_lat <= 24.0:
-                wall_lim = 14.2
             else:
-                wall_lim = None
+                wall_lim = 13.8
 
-            if wall_lim is not None and abs_lat > wall_lim:
+            if abs_lat > wall_lim:
                 clamped_lat = wall_lim if proj.lateral > 0 else -wall_lim
                 delta_lat = clamped_lat - proj.lateral
                 k.x += proj.sample.rx * delta_lat
