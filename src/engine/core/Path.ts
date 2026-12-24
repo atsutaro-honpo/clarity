@@ -336,6 +336,9 @@ export class SplinePath {
 
   projectPosition(x: number, y: number, z: number, hintS?: number): SplineProjection {
     const n = this.samples.length;
+    if (n <= 1) {
+      return { sample: this.samples[0], s: 0, lateral: 0, heightDiff: 0 };
+    }
     const step = this.totalLength / (this.closed ? n : Math.max(1, n - 1));
     let bestIdx = 0;
     let bestDistSq = Infinity;
@@ -373,12 +376,35 @@ export class SplinePath {
       }
     }
 
-    const base = this.samples[bestIdx];
-    const dx = x - base.x;
-    const dy = y - base.y;
-    const dz = z - base.z;
-    const along = dx * base.tx + dy * base.ty + dz * base.tz;
-    const refinedS = this.normalizeS(base.s + along);
+    let refinedS = this.samples[bestIdx].s;
+    let refinedDistSq = Infinity;
+    for (let off = -2; off <= 1; off++) {
+      const i0 = this.closed ? (bestIdx + off + n) % n : bestIdx + off;
+      if (!this.closed && (i0 < 0 || i0 >= n - 1)) continue;
+      const i1 = this.closed ? (i0 + 1) % n : i0 + 1;
+      const a = this.samples[i0];
+      const b = this.samples[i1];
+      const vx = b.x - a.x;
+      const vy = b.y - a.y;
+      const vz = b.z - a.z;
+      const lenSq = vx * vx + vy * vy + vz * vz;
+      const alpha =
+        lenSq > 1e-8
+          ? Math.max(0, Math.min(1, ((x - a.x) * vx + (y - a.y) * vy + (z - a.z) * vz) / lenSq))
+          : 0;
+      const cx = a.x + vx * alpha;
+      const cy = a.y + vy * alpha;
+      const cz = a.z + vz * alpha;
+      const dx = x - cx;
+      const dy = y - cy;
+      const dz = z - cz;
+      const dSq = dx * dx + dy * dy + dz * dz;
+      if (dSq < refinedDistSq) {
+        refinedDistSq = dSq;
+        refinedS = this.normalizeS(a.s + alpha * step);
+      }
+    }
+
     const sample = this.sampleAt(refinedS);
 
     const rx = x - sample.x;

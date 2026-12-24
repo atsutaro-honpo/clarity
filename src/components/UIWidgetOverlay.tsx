@@ -18,6 +18,7 @@ export interface UIWidgetOverlayProps {
   variables: Record<string, VariableValue>;
   getScene: () => Scene | null;
   isMobile?: boolean;
+  hasTouchControls?: boolean;
   onTriggerWidget: (widgetId: string) => void;
   onSelectVoxelBlock: (preset: VoxelBlockPreset) => void;
 }
@@ -31,6 +32,7 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
     variables,
     getScene,
     isMobile = false,
+    hasTouchControls = false,
     onTriggerWidget,
     onSelectVoxelBlock,
   }) => {
@@ -293,10 +295,20 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
             );
           }
 
+          const isBanner = w.bindVariable === 'kart_banner';
+          const isBottomTouchShift = hasTouchControls && mode === 'play' && w.y >= 70;
+          const isRightMobileAnchor = isMobile && mode === 'play' && !isBanner && w.x >= 75;
+
           const basePos: React.CSSProperties = {
             position: 'absolute',
-            left: `${w.x}%`,
-            top: `${w.y}%`,
+            ...(isRightMobileAnchor
+              ? { right: 'max(10px, env(safe-area-inset-right))' }
+              : isBanner
+                ? { left: '50%', transform: 'translateX(-50%)' }
+                : { left: `${w.x}%` }),
+            top: isBottomTouchShift
+              ? `calc(${w.y}% - ${isMobile ? 102 : 114}px)`
+              : `${w.y}%`,
             zIndex: 5,
           };
 
@@ -411,6 +423,15 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
                 : boundLabelVal
               : w.label;
 
+          const baseFontSize = w.fontSize ?? 15;
+          const labelFontSize = isBanner
+            ? isMobile
+              ? 20
+              : (w.fontSize ?? 28)
+            : isRightMobileAnchor
+              ? Math.round(baseFontSize * 0.8)
+              : baseFontSize;
+
           return (
             <div
               key={w.id}
@@ -420,9 +441,17 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
                 borderRadius: 6,
                 background: w.color,
                 color: w.textColor,
-                fontSize: w.fontSize ?? 15,
+                fontSize: labelFontSize,
                 fontWeight: 700,
                 pointerEvents: 'none',
+                ...(isBanner
+                  ? {
+                      whiteSpace: 'nowrap',
+                      maxWidth: 'calc(100% - 24px)',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                    }
+                  : undefined),
               }}
             >
               {labelText}

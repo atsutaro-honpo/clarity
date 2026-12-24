@@ -3,6 +3,7 @@ import type { CameraMode } from '../engine';
 
 export interface MobileTouchControlsProps {
   onVirtualKey: (code: string, down: boolean) => void;
+  onVirtualAxis?: (name: string, value: number) => void;
   onClearAll: () => void;
   cameraMode?: CameraMode;
   hasVoxelBuilder?: boolean;
@@ -39,35 +40,64 @@ const HoldKeyButton: React.FC<HoldKeyButtonProps> = ({
 }) => {
   const [pressed, setPressed] = useState(false);
   const pointerIdRef = useRef<number | null>(null);
+  const onUpRef = useRef(onUp);
+  onUpRef.current = onUp;
 
   const release = useCallback((): void => {
     if (pointerIdRef.current === null) return;
     pointerIdRef.current = null;
     setPressed(false);
-    onUp();
-  }, [onUp]);
+    onUpRef.current();
+  }, []);
+
+  useEffect(() => {
+    const handleVisibility = (): void => {
+      if (document.hidden) release();
+    };
+    window.addEventListener('blur', release);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('blur', release);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      release();
+    };
+  }, [release]);
 
   return (
     <button
       type="button"
       aria-label={ariaLabel ?? label}
+      onContextMenu={(e) => e.preventDefault()}
       onPointerDown={(e) => {
+        e.preventDefault();
         e.stopPropagation();
         if (pointerIdRef.current !== null) return;
         pointerIdRef.current = e.pointerId;
-        e.currentTarget.setPointerCapture(e.pointerId);
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Pointer capture may fail on synthetic or interrupted touch pointers.
+        }
         setPressed(true);
         onDown();
       }}
       onPointerUp={(e) => {
         if (pointerIdRef.current !== e.pointerId) return;
         e.stopPropagation();
-        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-          e.currentTarget.releasePointerCapture(e.pointerId);
+        try {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+        } catch {
+          // Ignore release failures when capture was already lost.
         }
         release();
       }}
       onPointerCancel={(e) => {
+        if (pointerIdRef.current !== e.pointerId) return;
+        release();
+      }}
+      onLostPointerCapture={(e) => {
         if (pointerIdRef.current !== e.pointerId) return;
         release();
       }}
@@ -85,6 +115,8 @@ const HoldKeyButton: React.FC<HoldKeyButtonProps> = ({
         touchAction: 'none',
         userSelect: 'none',
         WebkitUserSelect: 'none',
+        WebkitTouchCallout: 'none',
+        WebkitTapHighlightColor: 'transparent',
         cursor: 'pointer',
         ...style,
         ...(pressed ? activeStyle : undefined),
@@ -92,6 +124,224 @@ const HoldKeyButton: React.FC<HoldKeyButtonProps> = ({
     >
       {label}
     </button>
+  );
+};
+
+interface KartSteeringHandleProps {
+  onSteer: (value: number) => void;
+  bottomStyle: string;
+}
+
+const KartSteeringHandle: React.FC<KartSteeringHandleProps> = ({ onSteer, bottomStyle }) => {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const pointerIdRef = useRef<number | null>(null);
+  const onSteerRef = useRef(onSteer);
+  onSteerRef.current = onSteer;
+  const [state, setState] = useState<{ steer: number; offsetX: number; active: boolean }>({
+    steer: 0,
+    offsetX: 0,
+    active: false,
+  });
+
+  const updateFromClientX = useCallback((clientX: number): void => {
+    const el = trackRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const centerX = rect.left + rect.width * 0.5;
+    const maxTravel = Math.max(1, rect.width * 0.5 - 29);
+    const raw = Math.max(-1, Math.min(1, (clientX - centerX) / maxTravel));
+    const deadzone = 0.07;
+    const absRaw = Math.abs(raw);
+    const steer =
+      absRaw <= deadzone ? 0 : Math.sign(raw) * ((absRaw - deadzone) / (1 - deadzone));
+    setState({ steer, offsetX: steer * maxTravel, active: true });
+    onSteerRef.current(steer);
+  }, []);
+
+  const release = useCallback((): void => {
+    if (pointerIdRef.current === null && !state.active) return;
+    pointerIdRef.current = null;
+    setState({ steer: 0, offsetX: 0, active: false });
+    onSteerRef.current(0);
+  }, [state.active]);
+
+  const releaseRef = useRef(release);
+  releaseRef.current = release;
+
+  useEffect(() => {
+    const forceRelease = (): void => {
+      if (pointerIdRef.current === null) return;
+      pointerIdRef.current = null;
+      setState({ steer: 0, offsetX: 0, active: false });
+      onSteerRef.current(0);
+    };
+    const handleVisibility = (): void => {
+      if (document.hidden) forceRelease();
+    };
+    window.addEventListener('blur', forceRelease);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('blur', forceRelease);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      pointerIdRef.current = null;
+      onSteerRef.current(0);
+    };
+  }, []);
+
+  const fillWidth = Math.abs(state.offsetX);
+
+  return (
+    <div
+      ref={trackRef}
+      role="slider"
+      aria-label="ハンドル操作"
+      aria-valuemin={-1}
+      aria-valuemax={1}
+      aria-valuenow={Number(state.steer.toFixed(2))}
+      onContextMenu={(e) => e.preventDefault()}
+      onPointerDown={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (pointerIdRef.current !== null) return;
+        pointerIdRef.current = e.pointerId;
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Pointer capture may fail on synthetic or interrupted touch pointers.
+        }
+        updateFromClientX(e.clientX);
+      }}
+      onPointerMove={(e) => {
+        if (pointerIdRef.current !== e.pointerId) return;
+        e.preventDefault();
+        e.stopPropagation();
+        updateFromClientX(e.clientX);
+      }}
+      onPointerUp={(e) => {
+        if (pointerIdRef.current !== e.pointerId) return;
+        e.stopPropagation();
+        try {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+        } catch {
+          // Ignore release failures when capture was already lost.
+        }
+        releaseRef.current();
+      }}
+      onPointerCancel={(e) => {
+        if (pointerIdRef.current !== e.pointerId) return;
+        releaseRef.current();
+      }}
+      onLostPointerCapture={(e) => {
+        if (pointerIdRef.current !== e.pointerId) return;
+        releaseRef.current();
+      }}
+      style={{
+        position: 'absolute',
+        left: 'max(14px, env(safe-area-inset-left))',
+        bottom: bottomStyle,
+        width: 'clamp(176px, 34vw, 232px)',
+        height: 76,
+        borderRadius: 38,
+        background: 'rgba(15, 23, 42, 0.56)',
+        border: `1.5px solid ${state.active ? 'rgba(56, 189, 248, 0.85)' : 'rgba(148, 163, 184, 0.55)'}`,
+        backdropFilter: 'blur(6px)',
+        boxShadow: '0 4px 18px rgba(0,0,0,0.35)',
+        zIndex: 9,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        touchAction: 'none',
+        userSelect: 'none',
+        WebkitUserSelect: 'none',
+        WebkitTouchCallout: 'none',
+        WebkitTapHighlightColor: 'transparent',
+        cursor: 'grab',
+      }}
+    >
+      {/* Active steer fill bar */}
+      {fillWidth > 1 && (
+        <div
+          style={{
+            position: 'absolute',
+            top: 24,
+            bottom: 24,
+            ...(state.offsetX >= 0
+              ? { left: '50%', width: fillWidth, borderRadius: '0 14px 14px 0' }
+              : { right: '50%', width: fillWidth, borderRadius: '14px 0 0 14px' }),
+            background: 'rgba(56, 189, 248, 0.34)',
+            pointerEvents: 'none',
+          }}
+        />
+      )}
+      {/* Center tick */}
+      <div
+        style={{
+          position: 'absolute',
+          left: '50%',
+          transform: 'translateX(-50%)',
+          width: 2,
+          height: 22,
+          borderRadius: 1,
+          background: 'rgba(226, 232, 240, 0.45)',
+          pointerEvents: 'none',
+        }}
+      />
+      <span
+        style={{
+          position: 'absolute',
+          left: 14,
+          fontSize: 18,
+          fontWeight: 800,
+          color: state.steer < -0.05 ? '#38bdf8' : 'rgba(226, 232, 240, 0.5)',
+          pointerEvents: 'none',
+        }}
+      >
+        ◀
+      </span>
+      <span
+        style={{
+          position: 'absolute',
+          right: 14,
+          fontSize: 18,
+          fontWeight: 800,
+          color: state.steer > 0.05 ? '#38bdf8' : 'rgba(226, 232, 240, 0.5)',
+          pointerEvents: 'none',
+        }}
+      >
+        ▶
+      </span>
+      {/* Sliding rotating steering wheel knob */}
+      <div
+        style={{
+          width: 58,
+          height: 58,
+          borderRadius: '50%',
+          background: state.active ? 'rgba(2, 132, 199, 0.72)' : 'rgba(56, 189, 248, 0.32)',
+          border: `2px solid ${state.active ? '#bae6fd' : 'rgba(125, 211, 252, 0.85)'}`,
+          boxShadow: '0 3px 12px rgba(0,0,0,0.4)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          transform: `translate3d(${state.offsetX}px, 0, 0) rotate(${state.steer * 50}deg)`,
+          pointerEvents: 'none',
+        }}
+      >
+        <svg
+          width="34"
+          height="34"
+          viewBox="0 0 36 36"
+          fill="none"
+          aria-hidden="true"
+        >
+          <circle cx="18" cy="18" r="13" stroke="#f8fafc" strokeWidth="3.2" />
+          <line x1="6" y1="16.5" x2="30" y2="16.5" stroke="#f8fafc" strokeWidth="2.8" strokeLinecap="round" />
+          <line x1="18" y1="18" x2="18" y2="30.5" stroke="#f8fafc" strokeWidth="2.8" strokeLinecap="round" />
+          <circle cx="18" cy="18" r="3.4" fill="#38bdf8" stroke="#f8fafc" strokeWidth="1.5" />
+        </svg>
+      </div>
+    </div>
   );
 };
 
@@ -130,6 +380,7 @@ const EXTRA_KEYS_ROW_3: ReadonlyArray<{ label: string; code: string }> = [
 export const MobileTouchControls: React.FC<MobileTouchControlsProps> = React.memo(
   ({
     onVirtualKey,
+    onVirtualAxis,
     onClearAll,
     cameraMode = '3d',
     hasVoxelBuilder = false,
@@ -141,9 +392,11 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = React.mem
     const [dir, setDir] = useState<PadDir>(ZERO_DIR);
     const [visible, setVisible] = useState(true);
     const [showKeypad, setShowKeypad] = useState(false);
+    const [autoAccel, setAutoAccel] = useState(true);
     const padRef = useRef<HTMLDivElement | null>(null);
     const activePointerRef = useRef<number | null>(null);
     const prevDirRef = useRef<PadDir>(ZERO_DIR);
+    const prevFallbackSteerRef = useRef<-1 | 0 | 1>(0);
 
     const isFpsVoxel = !isKartGame && (cameraMode === 'fps' || hasVoxelBuilder);
 
@@ -158,6 +411,24 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = React.mem
         setDir(next);
       },
       [onVirtualKey]
+    );
+
+    const handleSteer = useCallback(
+      (value: number): void => {
+        if (onVirtualAxis) {
+          onVirtualAxis('steer', value);
+          return;
+        }
+        const next: -1 | 0 | 1 = value < -0.15 ? -1 : value > 0.15 ? 1 : 0;
+        const prev = prevFallbackSteerRef.current;
+        if (prev === next) return;
+        if (prev === -1) onVirtualKey('KeyA', false);
+        if (prev === 1) onVirtualKey('KeyD', false);
+        if (next === -1) onVirtualKey('KeyA', true);
+        if (next === 1) onVirtualKey('KeyD', true);
+        prevFallbackSteerRef.current = next;
+      },
+      [onVirtualAxis, onVirtualKey]
     );
 
     const updateStickFromPoint = useCallback(
@@ -195,6 +466,25 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = React.mem
       setKnob({ x: 0, y: 0 });
       applyDir(ZERO_DIR);
     }, [applyDir]);
+
+    useEffect(() => {
+      const handleVisibility = (): void => {
+        if (document.hidden) releaseStick();
+      };
+      window.addEventListener('blur', releaseStick);
+      document.addEventListener('visibilitychange', handleVisibility);
+      return () => {
+        window.removeEventListener('blur', releaseStick);
+        document.removeEventListener('visibilitychange', handleVisibility);
+      };
+    }, [releaseStick]);
+
+    useEffect(() => {
+      onVirtualAxis?.('auto_accel', isKartGame && visible && autoAccel ? 1 : 0);
+      return () => {
+        onVirtualAxis?.('auto_accel', 0);
+      };
+    }, [onVirtualAxis, isKartGame, visible, autoAccel]);
 
     useEffect(() => {
       return () => {
@@ -310,66 +600,23 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = React.mem
           </div>
         )}
 
-        {/* Left Side: Kart Steering OR Virtual Stick */}
+        {/* Left Side: Analog Kart Steering Handle OR Virtual Stick */}
         {isKartGame ? (
-          <div
-            style={{
-              position: 'absolute',
-              left: 'max(14px, env(safe-area-inset-left))',
-              bottom: baseBottom,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 10,
-              zIndex: 9,
-              touchAction: 'none',
-            }}
-            aria-label="ハンドル操作"
-          >
-            <HoldKeyButton
-              label="◀"
-              ariaLabel="左に曲がる (A)"
-              onDown={() => onVirtualKey('KeyA', true)}
-              onUp={() => onVirtualKey('KeyA', false)}
-              style={{
-                width: 62,
-                height: 62,
-                borderRadius: '50%',
-                fontSize: 22,
-                background: 'rgba(15, 23, 42, 0.58)',
-                border: '1.5px solid rgba(148, 163, 184, 0.6)',
-              }}
-              activeStyle={{
-                borderColor: '#38bdf8',
-                background: 'rgba(2, 132, 199, 0.68)',
-              }}
-            />
-            <HoldKeyButton
-              label="▶"
-              ariaLabel="右に曲がる (D)"
-              onDown={() => onVirtualKey('KeyD', true)}
-              onUp={() => onVirtualKey('KeyD', false)}
-              style={{
-                width: 62,
-                height: 62,
-                borderRadius: '50%',
-                fontSize: 22,
-                background: 'rgba(15, 23, 42, 0.58)',
-                border: '1.5px solid rgba(148, 163, 184, 0.6)',
-              }}
-              activeStyle={{
-                borderColor: '#38bdf8',
-                background: 'rgba(2, 132, 199, 0.68)',
-              }}
-            />
-          </div>
+          <KartSteeringHandle onSteer={handleSteer} bottomStyle={baseBottom} />
         ) : (
           <div
             ref={padRef}
+            onContextMenu={(e) => e.preventDefault()}
             onPointerDown={(e) => {
+              e.preventDefault();
               e.stopPropagation();
               if (activePointerRef.current !== null) return;
               activePointerRef.current = e.pointerId;
-              e.currentTarget.setPointerCapture(e.pointerId);
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // Pointer capture may fail on synthetic or interrupted touch pointers.
+              }
               updateStickFromPoint(e.clientX, e.clientY);
             }}
             onPointerMove={(e) => {
@@ -380,8 +627,12 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = React.mem
             onPointerUp={(e) => {
               if (activePointerRef.current !== e.pointerId) return;
               e.stopPropagation();
-              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-                e.currentTarget.releasePointerCapture(e.pointerId);
+              try {
+                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                }
+              } catch {
+                // Ignore release failures when capture was already lost.
               }
               releaseStick();
             }}
@@ -410,6 +661,8 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = React.mem
               touchAction: 'none',
               userSelect: 'none',
               WebkitUserSelect: 'none',
+              WebkitTouchCallout: 'none',
+              WebkitTapHighlightColor: 'transparent',
             }}
             aria-label="移動パッド"
           >
@@ -486,10 +739,34 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = React.mem
             touchAction: 'none',
             userSelect: 'none',
             WebkitUserSelect: 'none',
+            WebkitTouchCallout: 'none',
           }}
         >
-          {/* Utility Row: Keypad toggle + Hide */}
+          {/* Utility Row: AUTO GO (Kart) + Keypad toggle + Hide */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {isKartGame && (
+              <button
+                type="button"
+                aria-pressed={autoAccel}
+                onClick={() => setAutoAccel((prev) => !prev)}
+                style={{
+                  height: 32,
+                  padding: '0 9px',
+                  borderRadius: 8,
+                  border: `1px solid ${autoAccel ? 'rgba(52, 211, 153, 0.85)' : 'rgba(148, 163, 184, 0.45)'}`,
+                  background: autoAccel ? 'rgba(16, 185, 129, 0.55)' : 'rgba(15, 23, 42, 0.65)',
+                  color: autoAccel ? '#ecfdf5' : '#cbd5e1',
+                  fontSize: 11,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  backdropFilter: 'blur(4px)',
+                  touchAction: 'manipulation',
+                }}
+                title="オートアクセルをON/OFF（カウントダウン中やブレーキ中は自動停止）"
+              >
+                {autoAccel ? 'AUTO: ON' : 'AUTO: OFF'}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setShowKeypad((prev) => !prev)}
@@ -550,7 +827,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = React.mem
                   ariaLabel="アイテム (E/F)"
                   onDown={() => onVirtualKey('KeyE', true)}
                   onUp={() => onVirtualKey('KeyE', false)}
-                  style={{ width: 48, height: 48, borderRadius: '50%', fontSize: 10.5 }}
+                  style={{ width: 50, height: 50, borderRadius: '50%', fontSize: 10.5 }}
                   activeStyle={{ borderColor: '#fbbf24', background: 'rgba(217, 119, 6, 0.75)' }}
                 />
                 <HoldKeyButton
@@ -558,7 +835,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = React.mem
                   ariaLabel="ホップ・ドリフト (Shift)"
                   onDown={() => onVirtualKey('ShiftLeft', true)}
                   onUp={() => onVirtualKey('ShiftLeft', false)}
-                  style={{ width: 52, height: 52, borderRadius: '50%', fontSize: 10.5 }}
+                  style={{ width: 58, height: 58, borderRadius: '50%', fontSize: 10.5 }}
                   activeStyle={{ borderColor: '#a78bfa', background: 'rgba(124, 58, 237, 0.72)' }}
                 />
               </div>
@@ -569,8 +846,8 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = React.mem
                   onDown={() => onVirtualKey('KeyS', true)}
                   onUp={() => onVirtualKey('KeyS', false)}
                   style={{
-                    width: 48,
-                    height: 48,
+                    width: 50,
+                    height: 50,
                     borderRadius: '50%',
                     borderColor: 'rgba(248, 113, 113, 0.75)',
                     background: 'rgba(185, 28, 28, 0.48)',
@@ -587,12 +864,12 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = React.mem
                   onDown={() => onVirtualKey('KeyW', true)}
                   onUp={() => onVirtualKey('KeyW', false)}
                   style={{
-                    width: 68,
-                    height: 68,
+                    width: 62,
+                    height: 62,
                     borderRadius: '50%',
                     border: '2px solid rgba(52, 211, 153, 0.9)',
                     background: 'rgba(16, 185, 129, 0.5)',
-                    fontSize: 16,
+                    fontSize: 15,
                     fontWeight: 800,
                   }}
                   activeStyle={{

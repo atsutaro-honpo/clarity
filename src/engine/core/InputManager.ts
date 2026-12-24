@@ -145,6 +145,7 @@ export class InputManager {
   }
 
   private readonly virtualKeysDown = new Set<string>();
+  private readonly virtualAxes = new Map<string, number>();
 
   setVirtualKey(code: string, down: boolean): void {
     if (down) {
@@ -164,10 +165,28 @@ export class InputManager {
     }
   }
 
+  setVirtualAxis(name: string, value: number): void {
+    if (!Number.isFinite(value)) {
+      this.virtualAxes.delete(name);
+      return;
+    }
+    const clamped = Math.max(-1, Math.min(1, value));
+    if (Math.abs(clamped) < 1e-4) {
+      this.virtualAxes.delete(name);
+    } else {
+      this.virtualAxes.set(name, clamped);
+    }
+  }
+
+  getAxis(name: string): number {
+    return this.virtualAxes.get(name) ?? 0;
+  }
+
   clearVirtualKeys(): void {
     for (const code of Array.from(this.virtualKeysDown)) {
       this.setVirtualKey(code, false);
     }
+    this.virtualAxes.clear();
   }
 
   endFrame(): void {
@@ -178,6 +197,7 @@ export class InputManager {
   reset(): void {
     this.keysDown.clear();
     this.virtualKeysDown.clear();
+    this.virtualAxes.clear();
     this.keysPressed.clear();
     this.keysReleased.clear();
   }

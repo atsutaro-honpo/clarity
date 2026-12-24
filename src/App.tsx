@@ -376,6 +376,10 @@ export const App: React.FC = () => {
     engineRef.current?.input.setVirtualKey(code, down);
   }, []);
 
+  const handleVirtualAxis = useCallback((name: string, value: number): void => {
+    engineRef.current?.input.setVirtualAxis(name, value);
+  }, []);
+
   const handleClearVirtualKeys = useCallback((): void => {
     engineRef.current?.input.clearVirtualKeys();
   }, []);
@@ -1348,6 +1352,7 @@ export const App: React.FC = () => {
           variables={variables}
           getScene={getScene}
           isMobile={isMobile}
+          hasTouchControls={isMobile || isTouch}
           onTriggerWidget={(id) => engineRef.current?.triggerUIWidget(id)}
           onSelectVoxelBlock={(preset) => engineRef.current?.setActiveVoxelBlock(preset)}
         />
@@ -1355,6 +1360,7 @@ export const App: React.FC = () => {
         {(isMobile || isTouch) && snapshot.mode === 'play' && hud.phase === 'playing' && (
           <MobileTouchControls
             onVirtualKey={handleVirtualKey}
+            onVirtualAxis={handleVirtualAxis}
             onClearAll={handleClearVirtualKeys}
             cameraMode={snapshot.cameraMode}
             hasVoxelBuilder={snapshot.entities.some((e) => Boolean(e.components?.voxelBuilder))}

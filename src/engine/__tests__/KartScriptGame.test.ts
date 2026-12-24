@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { SoundManager } from '../audio/SoundManager';
 import type { GameContext, HudState } from '../core/GameContext';
 import { InputManager } from '../core/InputManager';
+import { SplinePath } from '../core/Path';
 import { Scene } from '../core/Scene';
 import { preloadPythonRuntime } from '../core/ScriptRuntime';
 import { ParticleSystem } from '../fx/ParticleSystem';
@@ -17,17 +18,20 @@ function createKartTestContext(): {
   ctx: GameContext;
   press: (code: string) => void;
   release: (code: string) => void;
+  setAxis: (name: string, value: number) => void;
 } {
   const scene = new Scene();
   const keysDown = new Set<string>();
   const keysPressed = new Set<string>();
   const keysReleased = new Set<string>();
+  const axes = new Map<string, number>();
   const input = {
     isDown: (code: string) => keysDown.has(code),
     isAnyDown: (codes: readonly string[]) => codes.some((c) => keysDown.has(c)),
     wasPressed: (code: string) => keysPressed.has(code),
     wasAnyPressed: (codes: readonly string[]) => codes.some((c) => keysPressed.has(c)),
     wasReleased: (code: string) => keysReleased.has(code),
+    getAxis: (name: string) => axes.get(name) ?? 0,
     attach: () => {},
     detach: () => {},
     endFrame: () => {
@@ -38,6 +42,7 @@ function createKartTestContext(): {
       keysDown.clear();
       keysPressed.clear();
       keysReleased.clear();
+      axes.clear();
     },
   } as unknown as InputManager;
   const particles = new ParticleSystem();
@@ -75,6 +80,14 @@ function createKartTestContext(): {
       if (keysDown.has(code)) {
         keysDown.delete(code);
         keysReleased.add(code);
+      }
+    },
+    setAxis: (name: string, value: number) => {
+      const clamped = Math.max(-1, Math.min(1, value));
+      if (Math.abs(clamped) < 1e-4) {
+        axes.delete(name);
+      } else {
+        axes.set(name, clamped);
       }
     },
   };
@@ -159,6 +172,93 @@ describe('Blocka Kart GP (generic Script + SplinePath + Minimap)', () => {
 
     game.onRestart(ctx);
     expect(controller?.components.script.lastError).toBeUndefined();
+  });
+
+  it('projects offset points accurately on tight curves without stalling s', () => {
+    const json = createKartGrandPrixScene();
+    const road = json.entities.find((e) => e.name === 'GrandPrixTrack')!;
+    const cfg = road.renderable.splineRoad!;
+    const track = new SplinePath(cfg.controlPoints, {
+      closed: cfg.closed ?? true,
+      segments: 180,
+    });
+
+    // Find tightest curve position on the track
+    let minDot = 1;
+    let worstS = 0;
+    for (let s = 0; s < track.totalLength; s += 2) {
+      const a = track.sampleAt(s);
+      const b = track.sampleAt(s + 10);
+      const dot = a.tx * b.tx + a.tz * b.tz;
+      if (dot < minDot) {
+        minDot = dot;
+        worstS = s;
+      }
+    }
+
+    for (const expectedLat of [-6, 6]) {
+      let prevS = track.normalizeS(worstS - 12);
+      for (let step = 0; step < 12; step++) {
+        const targetS = track.normalizeS(worstS - 10 + step * 2);
+        const pt = track.samplePointOffset(targetS, expectedLat, 0.55);
+        const proj = track.projectPosition(pt.x, pt.y, pt.z, prevS);
+        expect(Math.abs(proj.lateral - expectedLat)).toBeLessThan(0.8);
+        expect(track.wrappedDeltaS(prevS, proj.s)).toBeGreaterThan(0);
+        prevS = proj.s;
+      }
+    }
+  });
+
+  it('starts on a straight section with auto_accel enabled and avoids stall or Lakitu recovery', () => {
+    const game = new KartSampleGame();
+    const { ctx, setAxis } = createKartTestContext();
+
+    game.init(ctx);
+    const controller = ctx.scene.getAll().find((e) => e.name === 'KartRaceController');
+    const player = ctx.scene.getAll().find((e) => e.tag === 'player')!;
+    const startX = player.transform.x;
+    const startZ = player.transform.z;
+
+    setAxis('auto_accel', 1);
+    let sawStall = false;
+    let sawLakitu = false;
+    for (let i = 0; i < 360; i++) {
+      const cols = stepPhysics(ctx.scene.getAll(), 1 / 60);
+      game.update(ctx, 1 / 60, cols);
+      ctx.input.endFrame();
+      const banner = String(ctx.getVariable('kart_banner') ?? '');
+      if (banner.includes('STALL')) sawStall = true;
+      if (banner.includes('ジュゲム')) sawLakitu = true;
+    }
+
+    expect(controller?.components.script.lastError).toBeUndefined();
+    expect(sawStall).toBe(false);
+    expect(sawLakitu).toBe(false);
+    const movedDist = Math.hypot(player.transform.x - startX, player.transform.z - startZ);
+    expect(movedDist).toBeGreaterThan(30);
+  });
+
+  it('steers smoothly with analog steer axis and keeps karts contained via ground guardrails', () => {
+    const game = new KartSampleGame();
+    const { ctx, setAxis } = createKartTestContext();
+
+    game.init(ctx);
+    const controller = ctx.scene.getAll().find((e) => e.name === 'KartRaceController');
+
+    setAxis('auto_accel', 1);
+    let sawLakitu = false;
+    // Wait through the 3s countdown (180 frames), then hold full right analog steer for 300 frames
+    for (let i = 0; i < 480; i++) {
+      setAxis('steer', i >= 180 ? 1.0 : 0.0);
+      const cols = stepPhysics(ctx.scene.getAll(), 1 / 60);
+      game.update(ctx, 1 / 60, cols);
+      ctx.input.endFrame();
+      const banner = String(ctx.getVariable('kart_banner') ?? '');
+      if (banner.includes('ジュゲム')) sawLakitu = true;
+    }
+
+    expect(controller?.components.script.lastError).toBeUndefined();
+    expect(sawLakitu).toBe(false);
   });
 
   it('drives a kart assembled purely from AssetCatalog (race_track + race_kart) with zero script errors', () => {

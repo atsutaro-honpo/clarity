@@ -116,12 +116,20 @@ def on_start(self, ctx, state):
     }
 
 def on_update(self, ctx, dt, collisions, state):
-    throttle = 1.0 if ctx.input.is_any_down(["KeyW", "ArrowUp"]) else 0.0
     brake = 1.0 if ctx.input.is_any_down(["KeyS", "ArrowDown"]) else 0.0
-    steer = (
-        (1.0 if ctx.input.is_any_down(["KeyD", "ArrowRight"]) else 0.0)
-        - (1.0 if ctx.input.is_any_down(["KeyA", "ArrowLeft"]) else 0.0)
+    manual_throttle = 1.0 if ctx.input.is_any_down(["KeyW", "ArrowUp"]) else 0.0
+    auto_throttle = 1.0 if ctx.input.get_axis("auto_accel") > 0.5 else 0.0
+    throttle = 0.0 if brake > 0.0 else max(manual_throttle, auto_throttle)
+    raw_steer = max(
+        -1.0,
+        min(
+            1.0,
+            (1.0 if ctx.input.is_any_down(["KeyD", "ArrowRight"]) else 0.0)
+            - (1.0 if ctx.input.is_any_down(["KeyA", "ArrowLeft"]) else 0.0)
+            + ctx.input.get_axis("steer"),
+        ),
     )
+    steer = (1.0 if raw_steer >= 0.0 else -1.0) * (abs(raw_steer) ** 1.25)
     drift_hold = ctx.input.is_down("Space")
 
     if state.boost_t > 0.0:
@@ -543,6 +551,11 @@ class _InputProxy:
         return bool(self._raw.wasAnyPressed(_to_js_val(list(codes))))
     def was_released(self, code):
         return bool(self._raw.wasReleased(code))
+    def get_axis(self, name):
+        fn = getattr(self._raw, "getAxis", None)
+        if fn is None:
+            return 0.0
+        return float(fn(name))
 
 class _SceneProxy:
     def __init__(self, raw):
@@ -1842,6 +1855,7 @@ export function createScriptDebugSession(options: {
       wasPressed: (code: string) => pressedNow.has(code),
       wasAnyPressed: (codes: readonly string[]) => codes.some((c) => pressedNow.has(c)),
       wasReleased: (code: string) => prevKeys.has(code) && !currentKeys.has(code),
+      getAxis: () => 0,
       attach: () => {},
       detach: () => {},
       endFrame: () => {},

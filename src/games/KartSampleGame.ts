@@ -16,9 +16,9 @@ import {
 const ROAD_HALF_WIDTH = 9.5;
 
 const KART_CONTROL_POINTS: readonly SplineControlPoint[] = [
-  { x: 0, y: 0, z: 32, bankDeg: 0, meta: { antiGravity: false } },
-  { x: 0, y: 0, z: -26, bankDeg: 0, meta: { antiGravity: false } },
-  { x: 24, y: 2.2, z: -72, bankDeg: 6, meta: { antiGravity: false } },
+  { x: 0, y: 0, z: -2, bankDeg: 0, meta: { antiGravity: false } },
+  { x: 0, y: 0, z: -38, bankDeg: 0, meta: { antiGravity: false } },
+  { x: 26, y: 2.2, z: -76, bankDeg: 6, meta: { antiGravity: false } },
   { x: 76, y: 4.5, z: -86, bankDeg: 10, meta: { antiGravity: false } },
   { x: 118, y: 3.0, z: -56, bankDeg: 4, meta: { antiGravity: false } },
   { x: 122, y: 5.5, z: -4, bankDeg: 16, meta: { antiGravity: true } },
@@ -28,10 +28,11 @@ const KART_CONTROL_POINTS: readonly SplineControlPoint[] = [
   { x: -74, y: 13.5, z: 62, bankDeg: 22, meta: { antiGravity: true } },
   { x: -112, y: 7.5, z: 22, bankDeg: 8, meta: { antiGravity: false } },
   { x: -102, y: 3.5, z: -28, bankDeg: 10, meta: { antiGravity: false } },
-  { x: -64, y: 1.5, z: -52, bankDeg: 6, meta: { antiGravity: false } },
-  { x: -34, y: 0.5, z: -26, bankDeg: 0, meta: { antiGravity: false } },
-  { x: -32, y: 0.2, z: 22, bankDeg: 0, meta: { antiGravity: false } },
-  { x: -16, y: 0.0, z: 54, bankDeg: 0, meta: { antiGravity: false } },
+  { x: -66, y: 1.5, z: -52, bankDeg: 6, meta: { antiGravity: false } },
+  { x: -42, y: 0.5, z: -20, bankDeg: 0, meta: { antiGravity: false } },
+  { x: -42, y: 0.2, z: 24, bankDeg: 0, meta: { antiGravity: false } },
+  { x: -24, y: 0.0, z: 54, bankDeg: 0, meta: { antiGravity: false } },
+  { x: -2, y: 0.0, z: 42, bankDeg: 0, meta: { antiGravity: false } },
 ];
 
 const RACER_DEFS = [
@@ -129,6 +130,9 @@ def get_fwd(k):
     pz = hz - dot * k.up_z
     length = math.hypot(px, py, pz) or 1.0
     return (px / length, py / length, pz / length)
+
+def wrap_angle(a):
+    return ((a + math.pi) % (math.pi * 2.0)) - math.pi
 
 def roll_item(rank):
     r = random.random()
@@ -254,7 +258,7 @@ def on_start(self, ctx, state):
             is_drifting=False, drift_dir=0, drift_charge=0.0, drift_level=0,
             boost_timer=0.0, boost_power=0.0, trick_timer=0.0, trick_ready=False,
             spin_timer=0.0, spin_cd=0.0, star_timer=0.0, spin_out_timer=0.0,
-            invuln_timer=0.0, stall_timer=0.0, lakitu_timer=0.0,
+            invuln_timer=0.0, stall_timer=0.0, lakitu_timer=0.0, lakitu_grace=0.0,
             lakitu_start={"x": pt.x, "y": pt.y, "z": pt.z}, lakitu_s=start_s,
             cd_throttle=0.0, cd_early=False, visual_spin=0.0,
             in_anti_grav=False, surface="road",
@@ -298,13 +302,22 @@ def on_update(self, ctx, dt, collisions, state):
         if state.banner_t == 0:
             state.banner = ""
 
+    brake = 1.0 if ctx.input.is_any_down(["KeyS", "ArrowDown"]) else 0.0
+    manual_throttle = 1.0 if ctx.input.is_any_down(["KeyW", "ArrowUp"]) else 0.0
+    auto_throttle = 1.0 if ctx.input.get_axis("auto_accel") > 0.5 else 0.0
+    race_throttle = 0.0 if brake > 0.0 else max(manual_throttle, auto_throttle)
+    digital_steer = (
+        (1.0 if ctx.input.is_any_down(["KeyD", "ArrowRight"]) else 0.0)
+        - (1.0 if ctx.input.is_any_down(["KeyA", "ArrowLeft"]) else 0.0)
+    )
+    raw_steer = max(-1.0, min(1.0, digital_steer + ctx.input.get_axis("steer")))
+    shaped_steer = (1.0 if raw_steer >= 0.0 else -1.0) * (abs(raw_steer) ** 1.3)
+
     p_input = State(
-        throttle=1.0 if ctx.input.is_any_down(["KeyW", "ArrowUp"]) else 0.0,
-        brake=1.0 if ctx.input.is_any_down(["KeyS", "ArrowDown"]) else 0.0,
-        steer=(
-            (1.0 if ctx.input.is_any_down(["KeyD", "ArrowRight"]) else 0.0)
-            - (1.0 if ctx.input.is_any_down(["KeyA", "ArrowLeft"]) else 0.0)
-        ),
+        throttle=race_throttle,
+        manual_throttle=manual_throttle,
+        brake=brake,
+        steer=shaped_steer,
         hop_held=ctx.input.is_any_down(["Space", "ShiftLeft", "ShiftRight"]),
         hop_pressed=(
             ctx.input.was_pressed("Space")
@@ -326,7 +339,7 @@ def on_update(self, ctx, dt, collisions, state):
         set_banner(state, str(sec) if sec >= 1 else "GO!!", 0.3)
 
         for k in state.karts:
-            th = p_input.throttle if k.is_player else (1.0 if state.countdown <= 1.2 and k.index % 3 != 0 else 0.0)
+            th = p_input.manual_throttle if k.is_player else (1.0 if state.countdown <= 1.2 and k.index % 3 != 0 else 0.0)
             if th > 0.25:
                 k.cd_throttle += dt
                 if state.countdown > 1.85:
@@ -339,7 +352,7 @@ def on_update(self, ctx, dt, collisions, state):
             ctx.sound.play_tone(880, 1046.5, 0.28, "square", 0.16)
             set_banner(state, "GO!!", 1.1)
             for k in state.karts:
-                th = p_input.throttle if k.is_player else (1.0 if k.index % 3 != 0 else 0.0)
+                th = p_input.manual_throttle if k.is_player else (1.0 if k.index % 3 != 0 else 0.0)
                 if k.cd_early and k.cd_throttle > 0.85:
                     k.stall_timer = 1.15
                     if k.is_player:
@@ -428,6 +441,7 @@ def on_update(self, ctx, dt, collisions, state):
             k.spin_out_timer = max(0.0, k.spin_out_timer - dt)
             k.invuln_timer = max(0.0, k.invuln_timer - dt)
             k.stall_timer = max(0.0, k.stall_timer - dt)
+            k.lakitu_grace = max(0.0, k.lakitu_grace - dt)
 
             if k.lakitu_timer > 0:
                 k.lakitu_timer = max(0.0, k.lakitu_timer - dt)
@@ -439,13 +453,14 @@ def on_update(self, ctx, dt, collisions, state):
                 k.z = st_pt["z"] + (dst.z - st_pt["z"]) * t
                 k.up_x, k.up_y, k.up_z = dst.sample.ux, dst.sample.uy, dst.sample.uz
                 k.yaw = math.atan2(-dst.sample.tx, -dst.sample.tz)
-                k.speed = 12.0 if k.lakitu_timer == 0 else 0.0
+                k.speed = 10.0 if k.lakitu_timer == 0 else 0.0
                 k.vert_off = 0.0
                 k.vert_vel = 0.0
                 k.s = k.lakitu_s
                 k.lat = 0.0
                 if k.lakitu_timer == 0:
-                    k.invuln_timer = 1.2
+                    k.invuln_timer = 1.5
+                    k.lakitu_grace = 1.5
                 continue
 
             prev_s = k.s
@@ -561,6 +576,28 @@ def on_update(self, ctx, dt, collisions, state):
             k.in_anti_grav = bool(meta and getattr(meta, "antiGravity", False))
 
             abs_lat = abs(proj.lateral)
+            track_yaw = math.atan2(-proj.sample.tx, -proj.sample.tz)
+            if k.lakitu_grace > 0.0:
+                wall_lim = CONFIG["road_half_width"] + 2.0
+            elif k.in_anti_grav and k.vert_off < 2.2:
+                wall_lim = 12.2
+            elif proj.sample.y < 4.5 and abs_lat <= 24.0:
+                wall_lim = 14.2
+            else:
+                wall_lim = None
+
+            if wall_lim is not None and abs_lat > wall_lim:
+                clamped_lat = wall_lim if proj.lateral > 0 else -wall_lim
+                delta_lat = clamped_lat - proj.lateral
+                k.x += proj.sample.rx * delta_lat
+                k.y += proj.sample.ry * delta_lat
+                k.z += proj.sample.rz * delta_lat
+                k.lat = clamped_lat
+                abs_lat = abs(clamped_lat)
+                k.yaw += wrap_angle(track_yaw - k.yaw) * min(1.0, dt * 7.0)
+                if k.speed > 14.0:
+                    k.speed *= max(0.82, 1.0 - dt * 2.2)
+
             if abs_lat > CONFIG["fall_half_width"]:
                 surf = "out"
             elif abs_lat > CONFIG["road_half_width"]:
@@ -582,11 +619,12 @@ def on_update(self, ctx, dt, collisions, state):
                             break
             k.surface = surf
 
-            base_pos = track.samplePointOffset(proj.s, proj.lateral, 0.55 + k.vert_off)
+            target_h = 0.55 + k.vert_off
+            h_err = target_h - proj.heightDiff
             sf = min(1.0, dt * 16.0)
-            k.x += (base_pos.x - k.x) * sf
-            k.y += (base_pos.y - k.y) * sf
-            k.z += (base_pos.z - k.z) * sf
+            k.x += proj.sample.ux * h_err * sf
+            k.y += proj.sample.uy * h_err * sf
+            k.z += proj.sample.uz * h_err * sf
             ul = min(1.0, dt * 10.0)
             ux = k.up_x + (proj.sample.ux - k.up_x) * ul
             uy = k.up_y + (proj.sample.uy - k.up_y) * ul

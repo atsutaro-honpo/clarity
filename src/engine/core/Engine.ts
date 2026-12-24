@@ -812,6 +812,7 @@ export class GameEngine {
     this.prePlayLevels = structuredClone(this.levels);
     this.prePlayCameraMode = this.renderer.getCameraMode();
     this.mode = 'play';
+    this.input.reset();
     this.isPaused = false;
     this.accumulator = 0;
     this.resetInterpolationState();
@@ -853,6 +854,7 @@ export class GameEngine {
     }
 
     this.mode = 'edit';
+    this.input.reset();
     this.isPaused = false;
     this.accumulator = 0;
     this.particles.clear();
@@ -913,6 +915,7 @@ export class GameEngine {
     if (!this.game) return;
 
     this.particles.clear();
+    this.input.reset();
     this.accumulator = 0;
     this.isPaused = false;
     this.resetInterpolationState();
