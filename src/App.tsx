@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   type AIBridgeStateSnapshot,
   ClarityAIBridgeClient,
@@ -43,12 +43,24 @@ import {
 } from './components/editor/editorStyles';
 import { HelpTooltipLayer } from './components/HelpTooltipLayer';
 import { ObjectBrowser } from './components/ObjectBrowser';
-import { CharacterStudioModal } from './components/CharacterStudioModal';
 import { AssetBrowserDrawer, type StampTarget } from './components/AssetBrowserDrawer';
 import { UIWidgetOverlay } from './components/UIWidgetOverlay';
 import { MobileTouchControls } from './components/MobileTouchControls';
-import { OnboardingOverlay, type OnboardingStep } from './components/OnboardingOverlay';
+import { SHOW_LEGACY_TUTORIALS, STAGE1_STORAGE_KEY } from './tutorials/tutorialConfig';
+import {
+  createBaseplateSceneJSON,
+  createStarterCoinOptions,
+  createStarterGoalOptions,
+  createStarterPlayerOptions,
+} from './tutorials/baseplateScene';
+import { Stage1Tutorial, type Stage1StepId } from './tutorials/Stage1Tutorial';
 import { useIsMobile } from './hooks/useIsMobile';
+
+const CharacterStudioModal = lazy(() =>
+  import('./components/CharacterStudioModal').then((m) => ({
+    default: m.CharacterStudioModal,
+  }))
+);
 import {
   INITIAL_HUD,
   INITIAL_SNAPSHOT,
@@ -207,7 +219,7 @@ export const App: React.FC = () => {
   const [activeGame, setActiveGame] = useState<GameKey>('sandbox');
   const [activePhysics, setActivePhysics] = useState<PhysicsKey>('aabb');
   const [activeTutorial, setActiveTutorial] = useState<TutorialDefinition | null>(
-    TUTORIAL_SCENES[0]
+    SHOW_LEGACY_TUTORIALS ? TUTORIAL_SCENES[0] : null
   );
   const { isMobile, isTouch } = useIsMobile();
   const [completedSteps, setCompletedSteps] = useState<Record<number, boolean>>({});
@@ -230,23 +242,23 @@ export const App: React.FC = () => {
     }
     return 'standard';
   });
-  const [onboardingStep, setOnboardingStep] = useState<OnboardingStep | null>(() => {
+  const [stage1Step, setStage1Step] = useState<Stage1StepId | null>(() => {
     try {
       if (typeof window !== 'undefined') {
-        if (window.localStorage.getItem('clarity_onboarding_done_v1') === '1') {
+        if (window.localStorage.getItem(STAGE1_STORAGE_KEY) === '1') {
           return null;
         }
       }
     } catch {
       // ignore storage errors
     }
-    return 'welcome';
+    return 'choose_mode';
   });
-  const markOnboardingDone = useCallback((): void => {
-    setOnboardingStep(null);
+  const markStage1Done = useCallback((): void => {
+    setStage1Step(null);
     try {
       if (typeof window !== 'undefined') {
-        window.localStorage.setItem('clarity_onboarding_done_v1', '1');
+        window.localStorage.setItem(STAGE1_STORAGE_KEY, '1');
       }
     } catch {
       // ignore storage errors
@@ -291,15 +303,9 @@ export const App: React.FC = () => {
         setShowObjectBrowser(false);
         setShowAssetBrowser(false);
       }
-    } else if (
-      prevModeRef.current === 'play' &&
-      snapshot.mode === 'edit' &&
-      onboardingStep === 'try_play'
-    ) {
-      setOnboardingStep('try_edit');
     }
     prevModeRef.current = snapshot.mode;
-  }, [snapshot.mode, isMobile, onboardingStep]);
+  }, [snapshot.mode, isMobile]);
 
   const handleToggleMobileSheet = useCallback(
     (sheet: 'hierarchy' | 'assets' | 'editor'): void => {
@@ -467,12 +473,17 @@ export const App: React.FC = () => {
         return;
       }
 
-      // 通常起動時は 3D アクション冒険マップチュートリアルを読み込む
-      const firstTutorial = TUTORIAL_SCENES[0];
-      if (firstTutorial.createSceneJSON) {
-        engine.importSceneJSON(JSON.stringify(firstTutorial.createSceneJSON()));
+      // 新カリキュラムモードではシンプルな広場1枚（Baseplate）から開始する
+      if (SHOW_LEGACY_TUTORIALS) {
+        const firstTutorial = TUTORIAL_SCENES[0];
+        if (firstTutorial.createSceneJSON) {
+          engine.importSceneJSON(JSON.stringify(firstTutorial.createSceneJSON()));
+        }
+        engine.setCameraMode(firstTutorial.cameraMode);
+      } else {
+        engine.importSceneJSON(JSON.stringify(createBaseplateSceneJSON()));
+        engine.setCameraMode('3d');
       }
-      engine.setCameraMode(firstTutorial.cameraMode);
 
       // 前回の自動保存データがあれば非ブロッキング復元バナーを表示
       const saved = loadAutosave();
@@ -1298,7 +1309,7 @@ export const App: React.FC = () => {
         )}
 
         {/* チュートリアル手順ガイドカード（ステップチェック＆前後チュートリアル切替付き） */}
-        {activeTutorial && onboardingStep === null && (
+        {SHOW_LEGACY_TUTORIALS && activeTutorial && stage1Step === null && (
           <div
             style={{
               position: 'absolute',
@@ -2096,71 +2107,80 @@ export const App: React.FC = () => {
       )}
 
       {characterStudioState.open && (
-        <CharacterStudioModal
-          initialName={studioTargetEntity?.name ?? 'Hero Character'}
-          initialAppearance={
-            studioTargetEntity?.renderable.character
-              ? normalizeCharacterAppearance(studioTargetEntity.renderable.character)
-              : DEFAULT_CHARACTER_APPEARANCE
-          }
-          targetEntityId={studioTargetEntity?.id ?? null}
-          onApplyToEntity={handleApplyCharacter}
-          onSpawnCharacter={handleSpawnCharacter}
-          onSavePrefab={handleSaveCharacterPrefab}
-          onClose={() => setCharacterStudioState({ open: false, targetEntityId: null })}
-        />
+        <Suspense fallback={null}>
+          <CharacterStudioModal
+            initialName={studioTargetEntity?.name ?? 'Hero Character'}
+            initialAppearance={
+              studioTargetEntity?.renderable.character
+                ? normalizeCharacterAppearance(studioTargetEntity.renderable.character)
+                : DEFAULT_CHARACTER_APPEARANCE
+            }
+            targetEntityId={studioTargetEntity?.id ?? null}
+            onApplyToEntity={handleApplyCharacter}
+            onSpawnCharacter={handleSpawnCharacter}
+            onSavePrefab={handleSaveCharacterPrefab}
+            onClose={() => setCharacterStudioState({ open: false, targetEntityId: null })}
+          />
+        </Suspense>
       )}
 
-      {!playOnlyMode && onboardingStep !== null && (
-        <OnboardingOverlay
-          step={onboardingStep}
+      {!playOnlyMode && stage1Step !== null && (
+        <Stage1Tutorial
+          step={stage1Step}
+          snapshot={snapshot}
           isMobile={isMobile}
-          mode={snapshot.mode}
-          initialDifficulty={uiMode}
-          onStartPlayStep={(choice) => {
-            if (choice) {
-              handleChangeUIMode(choice.difficulty);
-              if (choice.goal === 'sandbox') {
-                handleSelectGame('sandbox');
-                setShowEditorPanel(true);
-                markOnboardingDone();
-                return;
-              }
-              if (choice.goal !== 'adventure') {
-                const tut = TUTORIAL_SCENES.find((t) => t.id === choice.goal);
-                if (tut) {
-                  handleLoadTutorial(tut);
-                }
-              } else if (activeTutorial?.id !== TUTORIAL_SCENES[0]?.id && TUTORIAL_SCENES[0]) {
-                handleLoadTutorial(TUTORIAL_SCENES[0]);
-              }
+          onSelectDifficulty={(mode) => {
+            handleChangeUIMode(mode);
+            if (mode === 'beginner') {
+              setStage1Step('place_player');
+            } else {
+              // 標準 / エンジニアは空の広場ですぐ編集開始
+              setShowEditorPanel(true);
+              markStage1Done();
             }
-            setOnboardingStep('try_play');
+          }}
+          onPlacePlayer={() => {
+            const added = engineRef.current?.addEntity(createStarterPlayerOptions());
+            if (added) {
+              engineRef.current?.focusEntity(added.id);
+            }
+          }}
+          onStartPlay={() => {
             engineRef.current?.play();
           }}
-          onStopToEditStep={() => {
-            if (snapshot.mode === 'play') {
-              engineRef.current?.stopPlay();
-            }
-            setOnboardingStep('try_edit');
+          onStopPlay={() => {
+            engineRef.current?.stopPlay();
           }}
-          onOpenEditorStep={() => {
-            setShowEditorPanel(true);
-            setOnboardingStep('done');
+          onPlaceCoin={() => {
+            engineRef.current?.addEntity(createStarterCoinOptions());
           }}
-          onFinish={() => {
-            markOnboardingDone();
+          onPlaceGoal={() => {
+            engineRef.current?.addEntity(createStarterGoalOptions());
           }}
-          onSkip={() => {
-            markOnboardingDone();
+          onQuickTweakSpeed={() => {
+            const engine = engineRef.current;
+            if (!engine) return;
+            const player = snapshot.entities.find(
+              (e) => e.tag === 'player' || Boolean(e.components?.playerControl)
+            );
+            if (!player) return;
+            const pc = (player.components?.playerControl as Record<string, unknown> | undefined) ?? {};
+            const prevSpeed = typeof pc.moveSpeed === 'number' ? pc.moveSpeed : 7;
+            engine.setEntityComponent(player.id, 'playerControl', {
+              ...pc,
+              moveSpeed: prevSpeed + 4,
+            });
           }}
-          onLoadSample={(tutorialId) => {
-            const tut = TUTORIAL_SCENES.find((t) => t.id === tutorialId);
-            if (tut) {
-              handleLoadTutorial(tut);
-            }
-            markOnboardingDone();
+          onQuickTweakSunset={() => {
+            engineRef.current?.updateEnvironment({
+              skyPreset: 'sunset',
+              backgroundColor: '#fb923c',
+              fogColor: '#fed7aa',
+            });
           }}
+          onAdvance={(next) => setStage1Step(next)}
+          onFinish={() => markStage1Done()}
+          onSkip={() => markStage1Done()}
         />
       )}
 
