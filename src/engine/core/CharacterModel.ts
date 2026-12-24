@@ -28,7 +28,7 @@ export type CharacterAccessoryStyle =
 
 export type CharacterAnimPreviewMode = 'auto' | 'idle' | 'walk' | 'run' | 'jump';
 
-export type CharacterProportions = 'blocky' | 'heroic';
+export type CharacterProportions = 'blocky' | 'heroic' | 'beast';
 
 export interface CharacterAppearance {
   presetId?: string;
@@ -67,6 +67,7 @@ export interface CharacterRig {
   capePivot?: THREE.Group;
   leftWingPivot?: THREE.Group;
   rightWingPivot?: THREE.Group;
+  tailPivot?: THREE.Group;
   baseBodyY: number;
   textures: THREE.Texture[];
 }
@@ -253,6 +254,98 @@ export const CHARACTER_PRESETS: readonly CharacterPreset[] = [
       limbLength: 1.04,
     },
   },
+  {
+    id: 'trex',
+    label: 'ティラノ恐竜',
+    emoji: '🦖',
+    description: '大きな顎と鋭い牙・背びれ・しっぽを持つ迫力の恐竜ボス',
+    appearance: {
+      presetId: 'trex',
+      proportions: 'beast',
+      skinColor: '#fef08a',
+      shirtColor: '#15803d',
+      pantsColor: '#166534',
+      shoeColor: '#14532d',
+      accentColor: '#eab308',
+      hairColor: '#14532d',
+      eyeColor: '#facc15',
+      faceStyle: 'determined',
+      hatStyle: 'none',
+      accessory: 'none',
+      headScale: 1.05,
+      bodyWidth: 1.05,
+      limbLength: 1.0,
+    },
+  },
+  {
+    id: 'kaiju_lava',
+    label: '溶岩怪獣',
+    emoji: '🔥',
+    description: '燃える背びれと赤い眼・太いツノを持つ巨大怪獣ボス',
+    appearance: {
+      presetId: 'kaiju_lava',
+      proportions: 'beast',
+      skinColor: '#fb923c',
+      shirtColor: '#27272a',
+      pantsColor: '#18181b',
+      shoeColor: '#09090b',
+      accentColor: '#ef4444',
+      hairColor: '#450a0a',
+      eyeColor: '#ef4444',
+      faceStyle: 'determined',
+      hatStyle: 'ears',
+      accessory: 'none',
+      headScale: 1.0,
+      bodyWidth: 1.2,
+      limbLength: 1.0,
+    },
+  },
+  {
+    id: 'kaiju_neon',
+    label: '深海怪獣',
+    emoji: '⚡',
+    description: '蒼く発光する背びれを持つサイバー・深海系の巨大怪獣',
+    appearance: {
+      presetId: 'kaiju_neon',
+      proportions: 'beast',
+      skinColor: '#7dd3fc',
+      shirtColor: '#0f172a',
+      pantsColor: '#1e293b',
+      shoeColor: '#020617',
+      accentColor: '#22d3ee',
+      hairColor: '#0e7490',
+      eyeColor: '#38bdf8',
+      faceStyle: 'visor',
+      hatStyle: 'crown',
+      accessory: 'none',
+      headScale: 1.0,
+      bodyWidth: 1.15,
+      limbLength: 1.02,
+    },
+  },
+  {
+    id: 'dark_boss',
+    label: '闇の魔王獣',
+    emoji: '👹',
+    description: '大きな翼と角・光る眼を持つ空中ボス系エネミー',
+    appearance: {
+      presetId: 'dark_boss',
+      proportions: 'beast',
+      skinColor: '#d8b4fe',
+      shirtColor: '#3b0764',
+      pantsColor: '#2e1065',
+      shoeColor: '#1e1b4b',
+      accentColor: '#e879f9',
+      hairColor: '#581c87',
+      eyeColor: '#f43f5e',
+      faceStyle: 'determined',
+      hatStyle: 'wizard',
+      accessory: 'wings',
+      headScale: 1.02,
+      bodyWidth: 1.1,
+      limbLength: 1.05,
+    },
+  },
 ];
 
 function clampNum(v: unknown, min: number, max: number, fallback: number): number {
@@ -265,7 +358,11 @@ export function normalizeCharacterAppearance(
 ): CharacterAppearance {
   const base = DEFAULT_CHARACTER_APPEARANCE;
   const proportions: CharacterProportions =
-    input?.proportions === 'heroic' ? 'heroic' : 'blocky';
+    input?.proportions === 'heroic'
+      ? 'heroic'
+      : input?.proportions === 'beast'
+        ? 'beast'
+        : 'blocky';
   return {
     presetId: input?.presetId ?? base.presetId,
     proportions,
@@ -570,12 +667,276 @@ function tagMesh(mesh: THREE.Object3D, entityId?: string, castShadow = true, rec
   });
 }
 
+function buildBeastRig(
+  a: CharacterAppearance,
+  targetHeight: number,
+  options: { entityId?: string; castShadow?: boolean; receiveShadow?: boolean }
+): CharacterRig {
+  const castShadow = options.castShadow ?? true;
+  const receiveShadow = options.receiveShadow ?? true;
+  const entityId = options.entityId;
+  const textures: THREE.Texture[] = [];
+
+  const root = new THREE.Group();
+  if (entityId) root.userData.entityId = entityId;
+
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  const skinMat = makeMat(a.shirtColor, { roughness: 0.62, metalness: 0.08 });
+  const bellyMat = makeMat(a.skinColor, { roughness: 0.72, metalness: 0.04 });
+  const legMat = makeMat(a.pantsColor, { roughness: 0.68, metalness: 0.08 });
+  const footMat = makeMat(a.shoeColor, { roughness: 0.75, metalness: 0.05 });
+  const spineMat = makeMat(a.accentColor, {
+    emissive: a.accentColor,
+    emissiveIntensity: 0.48,
+    roughness: 0.35,
+    metalness: 0.2,
+  });
+  const eyeMat = makeMat(a.eyeColor, {
+    emissive: a.eyeColor,
+    emissiveIntensity: 0.9,
+    roughness: 0.15,
+    metalness: 0.1,
+  });
+  const toothMat = makeMat('#f8fafc', { roughness: 0.25, metalness: 0.05 });
+  const darkMat = makeMat(a.hairColor, { roughness: 0.65, metalness: 0.12 });
+
+  const bodyW = 0.78 * a.bodyWidth;
+  const legH = 0.66 * a.limbLength;
+  const torsoH = 0.84;
+  const torsoD = 0.72 * a.bodyWidth;
+  const hipY = legH;
+
+  // 胴体（少し前傾した恐竜/怪獣体型）
+  const torso = new THREE.Mesh(
+    new RoundedBoxGeometry(bodyW, torsoH, torsoD, 3, Math.min(bodyW, torsoD) * 0.28),
+    skinMat
+  );
+  torso.position.set(0, hipY + torsoH * 0.52, 0.04);
+  torso.rotation.x = 0.18;
+  bodyGroup.add(torso);
+
+  // 腹プレート
+  const belly = new THREE.Mesh(
+    new RoundedBoxGeometry(bodyW * 0.68, torsoH * 0.74, 0.16, 2, 0.06),
+    bellyMat
+  );
+  belly.position.set(0, hipY + torsoH * 0.46, torsoD * 0.46);
+  belly.rotation.x = 0.18;
+  bodyGroup.add(belly);
+
+  // 背びれ / 怪獣プレート（3枚）
+  for (let i = 0; i < 4; i++) {
+    const finSize = 0.18 + (i === 1 || i === 2 ? 0.07 : 0);
+    const fin = new THREE.Mesh(
+      new THREE.ConeGeometry(finSize * 0.48, finSize * 1.45, 5),
+      spineMat
+    );
+    fin.position.set(0, hipY + torsoH * (0.86 - i * 0.22), -torsoD * 0.34 - i * 0.04);
+    fin.rotation.x = -0.82;
+    bodyGroup.add(fin);
+  }
+
+  // 太いしっぽ（tailPivot で左右に振る）
+  const tailPivot = new THREE.Group();
+  tailPivot.position.set(0, hipY + 0.18, -torsoD * 0.42);
+  bodyGroup.add(tailPivot);
+
+  const tailSegs: ReadonlyArray<[number, number, number, number]> = [
+    [0.24, 0.44, -0.22, -0.02],
+    [0.18, 0.46, -0.58, -0.04],
+    [0.11, 0.48, -0.94, -0.02],
+  ];
+  tailSegs.forEach(([r, len, z, y], idx) => {
+    const seg = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.68, r, len, 8), skinMat);
+    seg.rotation.x = Math.PI * 0.5 + 0.06;
+    seg.position.set(0, y, z);
+    tailPivot.add(seg);
+
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.055 - idx * 0.01, 0.2 - idx * 0.03, 5), spineMat);
+    spike.position.set(0, y + r * 0.95, z);
+    spike.rotation.x = -0.35;
+    tailPivot.add(spike);
+  });
+
+  // 頭（顎・歯・目・角・鼻孔付き）
+  const headPivot = new THREE.Group();
+  headPivot.position.set(0, hipY + torsoH + 0.02, torsoD * 0.22);
+  bodyGroup.add(headPivot);
+
+  const hs = a.headScale;
+  const skull = new THREE.Mesh(
+    new RoundedBoxGeometry(0.56 * hs, 0.42 * hs, 0.54 * hs, 3, 0.1 * hs),
+    skinMat
+  );
+  skull.position.set(0, 0.22 * hs, 0.04 * hs);
+  headPivot.add(skull);
+
+  // 上顎（スナウト）
+  const snout = new THREE.Mesh(
+    new RoundedBoxGeometry(0.42 * hs, 0.22 * hs, 0.48 * hs, 2, 0.06 * hs),
+    skinMat
+  );
+  snout.position.set(0, 0.16 * hs, 0.42 * hs);
+  headPivot.add(snout);
+
+  // 下顎
+  const jaw = new THREE.Mesh(
+    new RoundedBoxGeometry(0.36 * hs, 0.11 * hs, 0.42 * hs, 2, 0.04 * hs),
+    bellyMat
+  );
+  jaw.position.set(0, -0.02 * hs, 0.36 * hs);
+  jaw.rotation.x = 0.24;
+  headPivot.add(jaw);
+
+  // 鋭い白い歯（上左右3本ずつ）
+  for (const side of [-1, 1]) {
+    for (let t = 0; t < 3; t++) {
+      const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.03 * hs, 0.095 * hs, 4), toothMat);
+      tooth.rotation.x = Math.PI;
+      tooth.position.set(side * 0.14 * hs, 0.02 * hs, (0.36 + t * 0.11) * hs);
+      headPivot.add(tooth);
+    }
+  }
+
+  // 光る目 & 眉ガード
+  for (const side of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.062 * hs, 10, 8), eyeMat);
+    eye.position.set(side * 0.22 * hs, 0.29 * hs, 0.27 * hs);
+    headPivot.add(eye);
+
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.16 * hs, 0.05 * hs, 0.12 * hs), darkMat);
+    brow.position.set(side * 0.21 * hs, 0.37 * hs, 0.27 * hs);
+    brow.rotation.z = side * -0.28;
+    headPivot.add(brow);
+  }
+
+  // ツノ / トサカ（hatStyle で変化）
+  if (a.hatStyle === 'ears' || a.hatStyle === 'wizard' || a.hatStyle === 'crown') {
+    for (const side of [-1, 1]) {
+      const hornH = a.hatStyle === 'wizard' ? 0.42 * hs : 0.28 * hs;
+      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.065 * hs, hornH, 6), spineMat);
+      horn.position.set(side * 0.2 * hs, 0.52 * hs, -0.04 * hs);
+      horn.rotation.z = side * -0.35;
+      horn.rotation.x = -0.3;
+      headPivot.add(horn);
+    }
+    if (a.hatStyle === 'crown') {
+      const centerCrest = new THREE.Mesh(new THREE.ConeGeometry(0.08 * hs, 0.36 * hs, 5), spineMat);
+      centerCrest.position.set(0, 0.58 * hs, 0.06 * hs);
+      centerCrest.rotation.x = -0.2;
+      headPivot.add(centerCrest);
+    }
+  } else if (a.hatStyle === 'helmet' || a.hatStyle === 'antenna' || a.hatStyle === 'cap') {
+    const crest = new THREE.Mesh(new THREE.ConeGeometry(0.09 * hs, 0.3 * hs, 4), spineMat);
+    crest.position.set(0, 0.52 * hs, 0.08 * hs);
+    crest.rotation.x = -0.38;
+    headPivot.add(crest);
+  }
+
+  // 腕（前向きでツメ付き）
+  const createBeastArm = (side: -1 | 1): THREE.Group => {
+    const pivot = new THREE.Group();
+    pivot.position.set(side * (bodyW * 0.5 + 0.08), hipY + torsoH * 0.68, torsoD * 0.28);
+    const arm = new THREE.Mesh(new RoundedBoxGeometry(0.16, 0.34 * a.limbLength, 0.16, 2, 0.05), legMat);
+    arm.position.set(0, -0.14 * a.limbLength, 0.12);
+    arm.rotation.x = -0.78;
+    pivot.add(arm);
+    for (const c of [-0.045, 0.045]) {
+      const claw = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.09, 4), toothMat);
+      claw.position.set(c, -0.24 * a.limbLength, 0.3);
+      claw.rotation.x = Math.PI * 0.6;
+      pivot.add(claw);
+    }
+    bodyGroup.add(pivot);
+    return pivot;
+  };
+  const leftArmPivot = createBeastArm(-1);
+  const rightArmPivot = createBeastArm(1);
+
+  // 太い脚 & 3本ツメの足
+  const createBeastLeg = (side: -1 | 1): THREE.Group => {
+    const pivot = new THREE.Group();
+    pivot.position.set(side * (bodyW * 0.32), hipY, 0);
+    const thigh = new THREE.Mesh(new RoundedBoxGeometry(0.28, legH * 0.72, 0.34, 2, 0.09), legMat);
+    thigh.position.set(0, -legH * 0.32, 0);
+    pivot.add(thigh);
+
+    const foot = new THREE.Mesh(new RoundedBoxGeometry(0.3, 0.18, 0.44, 2, 0.06), footMat);
+    foot.position.set(0, -legH + 0.09, 0.1);
+    pivot.add(foot);
+
+    for (const cx of [-0.09, 0, 0.09]) {
+      const claw = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.12, 4), toothMat);
+      claw.rotation.x = Math.PI * 0.52;
+      claw.position.set(cx, -legH + 0.06, 0.36);
+      pivot.add(claw);
+    }
+    bodyGroup.add(pivot);
+    return pivot;
+  };
+  const leftLegPivot = createBeastLeg(-1);
+  const rightLegPivot = createBeastLeg(1);
+
+  // オプション：怪獣・ドラゴンの翼
+  let leftWingPivot: THREE.Group | undefined;
+  let rightWingPivot: THREE.Group | undefined;
+  if (a.accessory === 'wings') {
+    const wingMat = makeMat(a.accentColor, {
+      emissive: a.accentColor,
+      emissiveIntensity: 0.25,
+      roughness: 0.45,
+      metalness: 0.15,
+    });
+    const makeWing = (side: -1 | 1): THREE.Group => {
+      const wp = new THREE.Group();
+      wp.position.set(side * bodyW * 0.38, hipY + torsoH * 0.76, -torsoD * 0.28);
+      const blade = new THREE.Mesh(new RoundedBoxGeometry(0.75, 0.48, 0.06, 2, 0.03), wingMat);
+      blade.position.set(side * 0.38, 0.16, -0.04);
+      blade.rotation.z = side * 0.28;
+      wp.add(blade);
+      bodyGroup.add(wp);
+      return wp;
+    };
+    leftWingPivot = makeWing(-1);
+    rightWingPivot = makeWing(1);
+  }
+
+  // 足元を y = 0 に揃えて targetHeight に正規化
+  const box = new THREE.Box3().setFromObject(root);
+  const rawH = Math.max(0.2, box.max.y - box.min.y);
+  const scale = targetHeight / rawH;
+  root.scale.setScalar(scale);
+  bodyGroup.position.y = -box.min.y;
+
+  tagMesh(root, entityId, castShadow, receiveShadow);
+
+  return {
+    root,
+    bodyGroup,
+    headPivot,
+    leftArmPivot,
+    rightArmPivot,
+    leftLegPivot,
+    rightLegPivot,
+    leftWingPivot,
+    rightWingPivot,
+    tailPivot,
+    baseBodyY: bodyGroup.position.y,
+    textures,
+  };
+}
+
 export function buildCharacterRig(
   input: Partial<CharacterAppearance> | undefined,
   targetHeight = 1.8,
   options: { entityId?: string; castShadow?: boolean; receiveShadow?: boolean } = {}
 ): CharacterRig {
   const a = normalizeCharacterAppearance(input);
+  if (a.proportions === 'beast') {
+    return buildBeastRig(a, targetHeight, options);
+  }
   const castShadow = options.castShadow ?? true;
   const receiveShadow = options.receiveShadow ?? true;
   const entityId = options.entityId;
@@ -1097,6 +1458,10 @@ export function animateCharacterRig(
       rig.leftWingPivot.rotation.y = 0.35 + flap;
       rig.rightWingPivot.rotation.y = -0.35 - flap;
     }
+    if (rig.tailPivot) {
+      rig.tailPivot.rotation.y = Math.sin(time * 10) * 0.25;
+      rig.tailPivot.rotation.x = -0.25;
+    }
     return;
   }
 
@@ -1122,6 +1487,10 @@ export function animateCharacterRig(
       rig.leftWingPivot.rotation.y = 0.25 + flap;
       rig.rightWingPivot.rotation.y = -0.25 - flap;
     }
+    if (rig.tailPivot) {
+      rig.tailPivot.rotation.y = Math.sin(phase) * (isRun ? 0.38 : 0.26);
+      rig.tailPivot.rotation.x = isRun ? 0.1 : 0;
+    }
     return;
   }
 
@@ -1141,6 +1510,10 @@ export function animateCharacterRig(
     const flap = Math.sin(time * 3.5) * 0.12;
     rig.leftWingPivot.rotation.y = 0.15 + flap;
     rig.rightWingPivot.rotation.y = -0.15 - flap;
+  }
+  if (rig.tailPivot) {
+    rig.tailPivot.rotation.y = Math.sin(time * 2.2) * 0.18;
+    rig.tailPivot.rotation.x = 0;
   }
 }
 

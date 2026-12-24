@@ -595,10 +595,13 @@ export const App: React.FC = () => {
     const engine = engineRef.current;
     if (!engine) return;
     const jitterX = Number(((Math.random() - 0.5) * 3).toFixed(2));
+    const isBeast = appearance.proportions === 'beast';
     const added = engine.addEntity({
       name,
       tag: role === 'player' ? 'player' : 'enemy',
-      transform: { x: jitterX, y: 1.5, z: 0, width: 0.9, height: 1.8, depth: 0.75 },
+      transform: isBeast
+        ? { x: jitterX, y: 1.8, z: 0, width: 1.4, height: 2.5, depth: 1.8 }
+        : { x: jitterX, y: 1.5, z: 0, width: 0.9, height: 1.8, depth: 0.75 },
       renderable: {
         type: 'character3d',
         color: appearance.shirtColor,
