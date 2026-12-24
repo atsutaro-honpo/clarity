@@ -44,9 +44,32 @@ describe('TUTORIAL_SCENES integrity', () => {
           expect(targets.length).toBeGreaterThanOrEqual(5);
           expect(targets.every((t) => Boolean(t.components.health))).toBe(true);
         }
+        if (tut.id === 'native-blockacraft') {
+          expect(scene.findByTag('voxel').length).toBeGreaterThanOrEqual(1000);
+          const animals = scene.findByTag('animal');
+          expect(animals.length).toBeGreaterThanOrEqual(5);
+          expect(
+            animals.every(
+              (a) =>
+                a.renderable.type === 'character3d' &&
+                a.renderable.character?.proportions === 'animal'
+            )
+          ).toBe(true);
+        }
         if (tut.id === 'br-battle-royale') {
-          expect(scene.findByTag('enemy')).toHaveLength(3);
-          expect(scene.findByComponent('safeZone')).toHaveLength(1);
+          const enemies = scene.findByTag('enemy');
+          expect(enemies).toHaveLength(3);
+          expect(
+            enemies.every(
+              (e) =>
+                e.renderable.type === 'character3d' &&
+                e.renderable.character?.proportions === 'heroic'
+            )
+          ).toBe(true);
+          const zones = scene.findByComponent('safeZone');
+          expect(zones).toHaveLength(1);
+          expect((zones[0].components.safeZone as { visualColor?: string }).visualColor).toBe('#9333ea');
+          expect(scene.getAll().length).toBeGreaterThanOrEqual(60);
           expect(scene.getUIWidgets().some((w) => w.type === 'minimap')).toBe(true);
           expect(scene.getUIWidgets().some((w) => w.type === 'hotbar' && w.hotbarMode === 'build')).toBe(true);
         }

@@ -83,6 +83,22 @@ describe('CharacterModel & ObjectBrowser helpers', () => {
         disposeCharacterRig(rig);
       }
     }
+
+    for (const animalId of ['sheep_white', 'sheep_pink', 'mountain_goat'] as const) {
+      const preset = CHARACTER_PRESETS.find((p) => p.id === animalId)!;
+      expect(preset.appearance.proportions).toBe('animal');
+      const rig = buildCharacterRig(preset.appearance, 1.15, { entityId: `a_${animalId}` });
+      expect(rig.tailPivot).toBeDefined();
+      let meshCount = 0;
+      rig.root.traverse((child) => {
+        if (child instanceof THREE.Mesh) meshCount++;
+      });
+      expect(meshCount).toBeGreaterThan(12);
+      animateCharacterRig(rig, 0.5, 2.2, 0, true, 'walk');
+      expect(Math.abs(rig.leftArmPivot.rotation.x)).toBeGreaterThan(0.05);
+      expect(rig.leftArmPivot.rotation.x).toBeCloseTo(rig.rightLegPivot.rotation.x, 4);
+      disposeCharacterRig(rig);
+    }
   });
 
   it('preserves smooth primitive types and roundness across Scene JSON round-trip', () => {

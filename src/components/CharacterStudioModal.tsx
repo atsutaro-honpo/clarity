@@ -437,12 +437,13 @@ export const CharacterStudioModal: React.FC<CharacterStudioModalProps> = ({
               <div style={{ fontSize: 12.5, fontWeight: 700, color: '#94a3b8', marginBottom: 6 }}>
                 体型（プロポーション）
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(105px, 1fr))', gap: 6 }}>
                 {(
                   [
                     ['blocky', '🧱 ブロック調'],
                     ['heroic', '⚔️ 8頭身'],
                     ['beast', '🦖 怪獣・恐竜'],
+                    ['animal', '🐑 動物'],
                   ] as const
                 ).map(([val, label]) => (
                   <button

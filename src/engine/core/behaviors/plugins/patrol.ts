@@ -41,6 +41,15 @@ export function createPatrolPlugin(): BehaviorPlugin {
           if (patrol.axis === 'x') ent.vx = dir * patrol.speed;
           else if (patrol.axis === 'y') ent.vy = dir * patrol.speed;
           else ent.vz = dir * patrol.speed;
+          if (
+            ent.renderable.type === 'character3d' &&
+            (patrol.axis === 'x' || patrol.axis === 'z')
+          ) {
+            ent.transform.rotationY = Math.atan2(
+              patrol.axis === 'x' ? dir : 0,
+              patrol.axis === 'z' ? dir : 0
+            );
+          }
           ctx.scene.propagateParentDelta(
             ent.id,
             patrol.axis === 'x' ? ent.vx * dt : 0,

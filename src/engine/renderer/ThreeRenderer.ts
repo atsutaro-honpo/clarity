@@ -243,16 +243,26 @@ export class ThreeRenderer implements IRenderer {
   );
   private readonly buildGridHelper = new THREE.GridHelper(32, 8, '#38bdf8', '#1e3a5f');
   private buildGridHelperCellSize = 4;
-  // SafeZone 半透明ストーム円柱（再利用・シーン非汚染）
+  // SafeZone 半透明ストーム円柱＋発光グラウンドリング（再利用・シーン非汚染）
   private readonly safeZoneGeo = new THREE.CylinderGeometry(1, 1, 1, 48, 1, true);
+  private safeZoneTex: THREE.CanvasTexture | null = null;
   private readonly safeZoneMat = new THREE.MeshBasicMaterial({
-    color: '#38bdf8',
+    color: '#9333ea',
     transparent: true,
-    opacity: 0.18,
+    opacity: 0.34,
     side: THREE.DoubleSide,
     depthWrite: false,
   });
   private readonly safeZoneMesh = new THREE.Mesh(this.safeZoneGeo, this.safeZoneMat);
+  private readonly safeZoneRingGeo = new THREE.RingGeometry(0.985, 1.018, 64);
+  private readonly safeZoneRingMat = new THREE.MeshBasicMaterial({
+    color: '#d8b4fe',
+    transparent: true,
+    opacity: 0.88,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  private readonly safeZoneRingMesh = new THREE.Mesh(this.safeZoneRingGeo, this.safeZoneRingMat);
   // BotAI 頭上思考バッジ（状態別 CanvasTexture キャッシュ + 10Hz 間引き更新）
   private readonly botBubbleGroup = new THREE.Group();
   private readonly botBubbleMaterials = new Map<BotAIState, THREE.SpriteMaterial>();
@@ -483,8 +493,43 @@ export class ThreeRenderer implements IRenderer {
     }
     this.threeScene.add(this.buildGhostGroup);
     this.threeScene.add(this.buildGridHelper);
+    if (typeof document !== 'undefined' && !this.safeZoneTex) {
+      const c = document.createElement('canvas');
+      c.width = 128;
+      c.height = 128;
+      const g = c.getContext('2d');
+      if (g) {
+        const grad = g.createLinearGradient(0, 0, 0, 128);
+        grad.addColorStop(0, 'rgba(255,255,255,0.22)');
+        grad.addColorStop(0.5, 'rgba(255,255,255,0.72)');
+        grad.addColorStop(1, 'rgba(255,255,255,0.95)');
+        g.fillStyle = grad;
+        g.fillRect(0, 0, 128, 128);
+        g.strokeStyle = 'rgba(255,255,255,0.55)';
+        g.lineWidth = 4;
+        for (let i = -128; i < 256; i += 24) {
+          g.beginPath();
+          g.moveTo(i, 0);
+          g.lineTo(i + 56, 128);
+          g.stroke();
+        }
+        g.fillStyle = 'rgba(255,255,255,0.32)';
+        g.fillRect(0, 108, 128, 10);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(24, 3);
+      tex.needsUpdate = true;
+      this.safeZoneTex = tex;
+      this.safeZoneMat.map = tex;
+      this.safeZoneMat.needsUpdate = true;
+    }
     this.safeZoneMesh.visible = false;
     this.threeScene.add(this.safeZoneMesh);
+    this.safeZoneRingMesh.rotation.x = -Math.PI / 2;
+    this.safeZoneRingMesh.visible = false;
+    this.threeScene.add(this.safeZoneRingMesh);
     this.threeScene.add(this.botBubbleGroup);
     this.xrayVectorGeo.setAttribute(
       'position',
@@ -2139,7 +2184,7 @@ export class ThreeRenderer implements IRenderer {
     }
   }
 
-  private syncSafeZoneVisual(scene: Scene): void {
+  private syncSafeZoneVisual(scene: Scene, dt: number): void {
     const zones = scene.findByComponent('safeZone');
     let activeZone: SafeZoneBehavior | null = null;
     for (const z of zones) {
@@ -2152,14 +2197,25 @@ export class ThreeRenderer implements IRenderer {
 
     if (!activeZone) {
       this.safeZoneMesh.visible = false;
+      this.safeZoneRingMesh.visible = false;
       return;
     }
 
     const radius = Math.max(0.5, activeZone.currentRadius ?? activeZone.startRadius ?? 80);
+    const stormColor = activeZone.visualColor || '#9333ea';
     this.safeZoneMesh.visible = true;
-    this.safeZoneMesh.position.set(activeZone.centerX, 28, activeZone.centerZ);
+    this.safeZoneMesh.position.set(activeZone.centerX, 30, activeZone.centerZ);
     this.safeZoneMesh.scale.set(radius, 64, radius);
-    this.safeZoneMat.color.set(activeZone.visualColor || '#38bdf8');
+    this.safeZoneMat.color.set(stormColor);
+    if (this.safeZoneTex) {
+      this.safeZoneTex.offset.x = (this.safeZoneTex.offset.x + dt * 0.25) % 1;
+      this.safeZoneTex.offset.y = (this.safeZoneTex.offset.y + dt * 0.08) % 1;
+    }
+
+    this.safeZoneRingMesh.visible = true;
+    this.safeZoneRingMesh.position.set(activeZone.centerX, 0.18, activeZone.centerZ);
+    this.safeZoneRingMesh.scale.set(radius, radius, 1);
+    this.safeZoneRingMat.color.set(stormColor);
   }
 
   private getOrCreateBotBubbleMaterial(state: BotAIState): THREE.SpriteMaterial {
@@ -3225,7 +3281,7 @@ export class ThreeRenderer implements IRenderer {
     const shakeOffset = this.syncCamera(dt, interpolation);
     this.syncWorldHpBars(scene);
     this.syncBuildPreview(scene);
-    this.syncSafeZoneVisual(scene);
+    this.syncSafeZoneVisual(scene, dt);
     this.syncBotThoughtBubbles(scene, dt);
     this.syncXRayOverlay(scene, dt);
     if (this.skyDomeAssets) {
@@ -3342,6 +3398,13 @@ export class ThreeRenderer implements IRenderer {
     this.threeScene.remove(this.safeZoneMesh);
     this.safeZoneGeo.dispose();
     this.safeZoneMat.dispose();
+    if (this.safeZoneTex) {
+      this.safeZoneTex.dispose();
+      this.safeZoneTex = null;
+    }
+    this.threeScene.remove(this.safeZoneRingMesh);
+    this.safeZoneRingGeo.dispose();
+    this.safeZoneRingMat.dispose();
     this.threeScene.remove(this.botBubbleGroup);
     this.botBubbleMap.clear();
     for (const mat of this.botBubbleMaterials.values()) {

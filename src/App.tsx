@@ -86,6 +86,11 @@ const BackgroundStudioModal = lazy(() =>
     default: m.BackgroundStudioModal,
   }))
 );
+const SampleGalleryModal = lazy(() =>
+  import('./components/SampleGalleryModal').then((m) => ({
+    default: m.SampleGalleryModal,
+  }))
+);
 import {
   INITIAL_HUD,
   INITIAL_SNAPSHOT,
@@ -199,6 +204,7 @@ export const App: React.FC = () => {
   const [showVfxStudio, setShowVfxStudio] = useState(false);
   const [showObjectStudio, setShowObjectStudio] = useState(false);
   const [showBackgroundStudio, setShowBackgroundStudio] = useState(false);
+  const [showSampleGallery, setShowSampleGallery] = useState(false);
   const [playOnlyMode, setPlayOnlyMode] = useState(false);
   const [voxelIcons] = useState<Record<VoxelBlockPreset, string>>(() => getVoxelBlockIcons());
   const [pendingAutosave, setPendingAutosave] = useState<AutosaveRecord | null>(null);
@@ -507,33 +513,36 @@ export const App: React.FC = () => {
     engineRef.current?.setGame(createGameByKey(key));
   };
 
-  const applyPhysicsByKey = (key: PhysicsKey): void => {
+  const applyPhysicsByKey = (key: PhysicsKey): Promise<void> => {
     const engine = engineRef.current;
-    if (!engine) return;
+    if (!engine) return Promise.resolve();
     setActivePhysics(key);
     if (key === 'rapier') {
-      void import('./engine/physics/RapierPhysics')
+      return import('./engine/physics/RapierPhysics')
         .then(({ RapierPhysics }) => engine.setPhysicsEngine(new RapierPhysics()))
         .catch((err) => {
           console.error('Failed to load RapierPhysics:', err);
           setActivePhysics('aabb');
-          void engine.setPhysicsEngine(new SimpleAABBPhysics());
+          return engine.setPhysicsEngine(new SimpleAABBPhysics());
         });
-    } else {
-      void engine.setPhysicsEngine(new SimpleAABBPhysics());
     }
+    return engine.setPhysicsEngine(new SimpleAABBPhysics());
   };
 
-  const handleLoadTutorial = (tutorial: TutorialDefinition): void => {
+  const handleLoadTutorial = (
+    tutorial: TutorialDefinition,
+    options?: { autoPlay?: boolean }
+  ): void => {
     const engine = engineRef.current;
     if (!engine) return;
+    setShowSampleGallery(false);
     setActiveTutorial(tutorial);
     setCompletedSteps({});
-    setShowTutorialGuide(true);
+    setShowTutorialGuide(!options?.autoPlay);
 
-    if (tutorial.recommendedPhysics) {
-      applyPhysicsByKey(tutorial.recommendedPhysics);
-    }
+    const physicsReady = tutorial.recommendedPhysics
+      ? applyPhysicsByKey(tutorial.recommendedPhysics)
+      : Promise.resolve();
 
     if (tutorial.createCustomGame) {
       const custom = tutorial.createCustomGame();
@@ -549,10 +558,23 @@ export const App: React.FC = () => {
       engine.importSceneJSON(JSON.stringify(tutorial.createSceneJSON()));
     }
     engine.setCameraMode(tutorial.cameraMode);
+
+    if (options?.autoPlay) {
+      setShowEditorPanel(false);
+      setShowObjectBrowser(false);
+      setShowAssetBrowser(false);
+      if (tutorial.recommendedPhysics === 'rapier') {
+        void physicsReady.then(() => {
+          engineRef.current?.play();
+        });
+      } else {
+        engine.play();
+      }
+    }
   };
 
   const handleSelectPhysics = (key: PhysicsKey): void => {
-    applyPhysicsByKey(key);
+    void applyPhysicsByKey(key);
   };
 
   const handleSpawnPreset = (preset: PartPresetKey, voxelType?: VoxelBlockPreset): void => {
@@ -596,12 +618,15 @@ export const App: React.FC = () => {
     if (!engine) return;
     const jitterX = Number(((Math.random() - 0.5) * 3).toFixed(2));
     const isBeast = appearance.proportions === 'beast';
+    const isAnimal = appearance.proportions === 'animal';
     const added = engine.addEntity({
       name,
-      tag: role === 'player' ? 'player' : 'enemy',
+      tag: role === 'player' ? 'player' : isAnimal ? 'animal' : 'enemy',
       transform: isBeast
         ? { x: jitterX, y: 1.8, z: 0, width: 1.4, height: 2.5, depth: 1.8 }
-        : { x: jitterX, y: 1.5, z: 0, width: 0.9, height: 1.8, depth: 0.75 },
+        : isAnimal
+          ? { x: jitterX, y: 1.0, z: 0, width: 0.9, height: 1.15, depth: 1.25 }
+          : { x: jitterX, y: 1.5, z: 0, width: 0.9, height: 1.8, depth: 0.75 },
       renderable: {
         type: 'character3d',
         color: appearance.shirtColor,
@@ -779,27 +804,47 @@ export const App: React.FC = () => {
                   Edit
                 </button>
               ) : snapshot.mode === 'edit' ? (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    engineRef.current?.play();
-                  }}
-                  style={{
-                    minHeight: 38,
-                    padding: '0 14px',
-                    borderRadius: 9,
-                    border: '1px solid #10b981',
-                    background: '#047857',
-                    color: '#ffffff',
-                    fontSize: 13,
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  ▶ PLAY
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setShowSampleGallery(true)}
+                    style={{
+                      minHeight: 38,
+                      padding: '0 10px',
+                      borderRadius: 9,
+                      border: '1px solid #818cf8',
+                      background: 'rgba(49, 46, 129, 0.82)',
+                      color: '#e0e7ff',
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    🎮 サンプル
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      engineRef.current?.play();
+                    }}
+                    style={{
+                      minHeight: 38,
+                      padding: '0 14px',
+                      borderRadius: 9,
+                      border: '1px solid #10b981',
+                      background: '#047857',
+                      color: '#ffffff',
+                      fontSize: 13,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    ▶ PLAY
+                  </button>
+                </>
               ) : (
                 <>
                   <button
@@ -931,6 +976,8 @@ export const App: React.FC = () => {
             style={{
               display: 'flex',
               alignItems: 'center',
+              flexWrap: 'wrap',
+              justifyContent: 'flex-end',
               gap: 6,
               pointerEvents: 'auto',
             }}
@@ -954,6 +1001,7 @@ export const App: React.FC = () => {
                   fontSize: 14,
                   fontWeight: 700,
                   cursor: 'pointer',
+                  whiteSpace: 'nowrap',
                 }}
               >
                 🛠️ Edit / Remix
@@ -978,6 +1026,7 @@ export const App: React.FC = () => {
                       fontSize: 14,
                       fontWeight: 700,
                       cursor: 'pointer',
+                      whiteSpace: 'nowrap',
                     }}
                   >
                     ▶ PLAY
@@ -998,6 +1047,7 @@ export const App: React.FC = () => {
                         fontSize: 13.5,
                         fontWeight: 700,
                         cursor: 'pointer',
+                        whiteSpace: 'nowrap',
                       }}
                     >
                       ■ STOP
@@ -1019,6 +1069,7 @@ export const App: React.FC = () => {
                         fontSize: 13,
                         fontWeight: 700,
                         cursor: 'pointer',
+                        whiteSpace: 'nowrap',
                       }}
                     >
                       {snapshot.isPaused ? '▶ 再開' : '⏸ 停止'}
@@ -1040,6 +1091,7 @@ export const App: React.FC = () => {
                         fontSize: 12.5,
                         fontWeight: 700,
                         cursor: 'pointer',
+                        whiteSpace: 'nowrap',
                       }}
                     >
                       ⏭ 1f
@@ -1087,6 +1139,7 @@ export const App: React.FC = () => {
                       fontSize: 13,
                       fontWeight: 600,
                       cursor: 'pointer',
+                      whiteSpace: 'nowrap',
                     }}
                   >
                     🦴 X-Ray
@@ -1094,6 +1147,25 @@ export const App: React.FC = () => {
                 )}
                 {!(isTouch && snapshot.mode === 'play') && (
                   <>
+                <button
+                  type="button"
+                  data-help-title="ゲーム・サンプル一覧"
+                  data-help="マイクラ風・フォートナイト風・カートレースなど全 24 種のサンプルを開いて、すぐ遊ぶか編集できます。"
+                  onClick={() => setShowSampleGallery(true)}
+                  style={{
+                    padding: '7px 11px',
+                    borderRadius: 8,
+                    border: '1px solid #818cf8',
+                    background: 'rgba(49, 46, 129, 0.78)',
+                    color: '#e0e7ff',
+                    fontSize: 13.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  🎮 サンプル
+                </button>
                 <button
                   type="button"
                   data-help-title="Hierarchy（オブジェクトブラウザ）"
@@ -1108,6 +1180,7 @@ export const App: React.FC = () => {
                     fontSize: 13.5,
                     fontWeight: 600,
                     cursor: 'pointer',
+                    whiteSpace: 'nowrap',
                   }}
                 >
                   🌳 Hierarchy
@@ -1126,6 +1199,7 @@ export const App: React.FC = () => {
                     fontSize: 13.5,
                     fontWeight: 600,
                     cursor: 'pointer',
+                    whiteSpace: 'nowrap',
                   }}
                 >
                   📦 Assets
@@ -1153,6 +1227,7 @@ export const App: React.FC = () => {
                     fontSize: 13.5,
                     fontWeight: 600,
                     cursor: 'pointer',
+                    whiteSpace: 'nowrap',
                   }}
                 >
                   🧑 Character
@@ -1171,6 +1246,7 @@ export const App: React.FC = () => {
                     fontSize: 13.5,
                     fontWeight: 600,
                     cursor: 'pointer',
+                    whiteSpace: 'nowrap',
                   }}
                 >
                   ✨ VFX
@@ -1189,6 +1265,7 @@ export const App: React.FC = () => {
                     fontSize: 13.5,
                     fontWeight: 600,
                     cursor: 'pointer',
+                    whiteSpace: 'nowrap',
                   }}
                 >
                   🧊 Object
@@ -1207,6 +1284,7 @@ export const App: React.FC = () => {
                     fontSize: 13.5,
                     fontWeight: 600,
                     cursor: 'pointer',
+                    whiteSpace: 'nowrap',
                   }}
                 >
                   🌄 背景
@@ -1261,6 +1339,7 @@ export const App: React.FC = () => {
                     fontSize: 14,
                     fontWeight: 600,
                     cursor: 'pointer',
+                    whiteSpace: 'nowrap',
                   }}
                 >
                   {showEditorPanel ? 'Editor ▶' : '◀ Editor'}
@@ -1977,11 +2056,9 @@ export const App: React.FC = () => {
             uiMode={uiMode}
             activeGame={activeGame}
             activePhysics={activePhysics}
-            activeTutorialId={activeTutorial?.id ?? null}
           onSelectGame={handleSelectGame}
           onSelectPhysics={handleSelectPhysics}
           onLoadWorldPreset={handleLoadWorldPreset}
-          onLoadTutorial={handleLoadTutorial}
           onPlay={() => {
             if (isTouch) {
               setShowEditorPanel(false);
@@ -2273,6 +2350,16 @@ export const App: React.FC = () => {
             }}
             onLoadWorldPreset={handleLoadWorldPreset}
             onClose={() => setShowBackgroundStudio(false)}
+          />
+        </Suspense>
+      )}
+
+      {showSampleGallery && (
+        <Suspense fallback={null}>
+          <SampleGalleryModal
+            activeTutorialId={activeTutorial?.id ?? null}
+            onLoadTutorial={handleLoadTutorial}
+            onClose={() => setShowSampleGallery(false)}
           />
         </Suspense>
       )}

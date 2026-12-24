@@ -482,7 +482,17 @@ export class GameEngine {
 
     if (payload.action === 'break') {
       if (!vb.allowBreak) return;
-      if (hitEntity.tag === 'player') return;
+      if (
+        hitEntity.tag === 'player' ||
+        hitEntity.tag === 'animal' ||
+        hitEntity.tag === 'npc' ||
+        hitEntity.tag === 'terrain' ||
+        hitEntity.tag === 'water' ||
+        hitEntity.tag === 'decor' ||
+        hitEntity.renderable.type === 'character3d'
+      ) {
+        return;
+      }
       const preset = hitEntity.renderable.blockPreset;
       if (preset && VOXEL_BLOCK_META[preset].unbreakable) return;
 
@@ -507,6 +517,15 @@ export class GameEngine {
     }
 
     if (payload.action === 'place' && vb.allowPlace) {
+      if (
+        hitEntity.renderable.type === 'character3d' ||
+        hitEntity.tag === 'animal' ||
+        hitEntity.tag === 'water' ||
+        hitEntity.transform.width > 1.5 ||
+        hitEntity.transform.depth > 1.5
+      ) {
+        return;
+      }
       const nx = hitEntity.transform.x + payload.normalX * hitEntity.transform.width;
       const ny = hitEntity.transform.y + payload.normalY * hitEntity.transform.height;
       const nz = hitEntity.transform.z + payload.normalZ * hitEntity.transform.depth;

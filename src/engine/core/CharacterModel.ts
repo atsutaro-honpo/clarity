@@ -28,7 +28,7 @@ export type CharacterAccessoryStyle =
 
 export type CharacterAnimPreviewMode = 'auto' | 'idle' | 'walk' | 'run' | 'jump';
 
-export type CharacterProportions = 'blocky' | 'heroic' | 'beast';
+export type CharacterProportions = 'blocky' | 'heroic' | 'beast' | 'animal';
 
 export interface CharacterAppearance {
   presetId?: string;
@@ -346,6 +346,75 @@ export const CHARACTER_PRESETS: readonly CharacterPreset[] = [
       limbLength: 1.05,
     },
   },
+  {
+    id: 'sheep_white',
+    label: 'ひつじ（白）',
+    emoji: '🐑',
+    description: 'もこもこ羊毛の可愛らしい牧場の羊',
+    appearance: {
+      presetId: 'sheep_white',
+      proportions: 'animal',
+      skinColor: '#e7d3b8',
+      shirtColor: '#f8fafc',
+      pantsColor: '#d6c3a8',
+      shoeColor: '#334155',
+      accentColor: '#f1f5f9',
+      hairColor: '#f8fafc',
+      eyeColor: '#0f172a',
+      faceStyle: 'cute',
+      hatStyle: 'ears',
+      accessory: 'none',
+      headScale: 1.0,
+      bodyWidth: 1.05,
+      limbLength: 1.0,
+    },
+  },
+  {
+    id: 'sheep_pink',
+    label: 'レアピンクひつじ',
+    emoji: '🐑',
+    description: '見つけたらラッキーなピンク色の羊毛の羊',
+    appearance: {
+      presetId: 'sheep_pink',
+      proportions: 'animal',
+      skinColor: '#f5d0c5',
+      shirtColor: '#f9a8d4',
+      pantsColor: '#f472b6',
+      shoeColor: '#475569',
+      accentColor: '#fbcfe8',
+      hairColor: '#f9a8d4',
+      eyeColor: '#0f172a',
+      faceStyle: 'cute',
+      hatStyle: 'ears',
+      accessory: 'none',
+      headScale: 1.0,
+      bodyWidth: 1.05,
+      limbLength: 1.0,
+    },
+  },
+  {
+    id: 'mountain_goat',
+    label: '山ヤギ',
+    emoji: '🐐',
+    description: '湾曲したツノとあごヒゲが自慢の元気な山ヤギ',
+    appearance: {
+      presetId: 'mountain_goat',
+      proportions: 'animal',
+      skinColor: '#e2e8f0',
+      shirtColor: '#f1f5f9',
+      pantsColor: '#cbd5e1',
+      shoeColor: '#3f3f46',
+      accentColor: '#78716c',
+      hairColor: '#a8a29e',
+      eyeColor: '#eab308',
+      faceStyle: 'determined',
+      hatStyle: 'antenna',
+      accessory: 'none',
+      headScale: 1.0,
+      bodyWidth: 0.96,
+      limbLength: 1.08,
+    },
+  },
 ];
 
 function clampNum(v: unknown, min: number, max: number, fallback: number): number {
@@ -362,7 +431,9 @@ export function normalizeCharacterAppearance(
       ? 'heroic'
       : input?.proportions === 'beast'
         ? 'beast'
-        : 'blocky';
+        : input?.proportions === 'animal'
+          ? 'animal'
+          : 'blocky';
   return {
     presetId: input?.presetId ?? base.presetId,
     proportions,
@@ -928,6 +999,297 @@ function buildBeastRig(
   };
 }
 
+function buildAnimalRig(
+  a: CharacterAppearance,
+  targetHeight: number,
+  options: { entityId?: string; castShadow?: boolean; receiveShadow?: boolean }
+): CharacterRig {
+  const castShadow = options.castShadow ?? true;
+  const receiveShadow = options.receiveShadow ?? true;
+  const entityId = options.entityId;
+  const textures: THREE.Texture[] = [];
+
+  const isGoat =
+    a.hatStyle === 'antenna' ||
+    a.hatStyle === 'crown' ||
+    (a.presetId?.includes('goat') ?? false);
+
+  const root = new THREE.Group();
+  if (entityId) root.userData.entityId = entityId;
+
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  const woolMat = makeMat(a.shirtColor, { roughness: 0.92, metalness: 0.0 });
+  const skinMat = makeMat(a.skinColor, { roughness: 0.78, metalness: 0.02 });
+  const legMat = makeMat(a.pantsColor, { roughness: 0.8, metalness: 0.02 });
+  const hoofMat = makeMat(a.shoeColor, { roughness: 0.72, metalness: 0.08 });
+  const hornMat = makeMat(a.accentColor, { roughness: 0.65, metalness: 0.1 });
+  const beardMat = makeMat(a.hairColor, { roughness: 0.88, metalness: 0.0 });
+  const eyeWhiteMat = makeMat('#f8fafc', { roughness: 0.2, metalness: 0.0 });
+  const pupilMat = makeMat('#0f172a', { roughness: 0.15, metalness: 0.05 });
+  const goatEyeMat = makeMat(a.eyeColor || '#eab308', { roughness: 0.2, metalness: 0.05 });
+  const noseMat = makeMat('#f4a6b8', { roughness: 0.65, metalness: 0.0 });
+
+  const bw = a.bodyWidth;
+  const legLen = (isGoat ? 0.5 : 0.44) * a.limbLength;
+  const torsoW = (isGoat ? 0.48 : 0.62) * bw;
+  const torsoH = isGoat ? 0.46 : 0.56;
+  const torsoD = (isGoat ? 0.84 : 0.86) * bw;
+  const bodyCenterY = legLen + torsoH * 0.5;
+
+  // Main torso
+  const torso = new THREE.Mesh(
+    new RoundedBoxGeometry(torsoW, torsoH, torsoD, 2, isGoat ? 0.05 : 0.1),
+    woolMat
+  );
+  torso.position.set(0, bodyCenterY, 0);
+  bodyGroup.add(torso);
+
+  if (!isGoat) {
+    // Fluffy layered wool tufts for unmistakably puffy sheep silhouette
+    const tuftTop = new THREE.Mesh(
+      new RoundedBoxGeometry(torsoW * 0.86, 0.12, torsoD * 0.82, 2, 0.05),
+      woolMat
+    );
+    tuftTop.position.set(0, bodyCenterY + torsoH * 0.48, -0.02);
+    bodyGroup.add(tuftTop);
+
+    for (const side of [-1, 1] as const) {
+      const tuftSide = new THREE.Mesh(
+        new RoundedBoxGeometry(0.11, torsoH * 0.78, torsoD * 0.74, 2, 0.04),
+        woolMat
+      );
+      tuftSide.position.set(side * (torsoW * 0.48), bodyCenterY + 0.01, 0);
+      bodyGroup.add(tuftSide);
+    }
+
+    const chestWool = new THREE.Mesh(
+      new RoundedBoxGeometry(torsoW * 0.8, torsoH * 0.72, 0.12, 2, 0.04),
+      woolMat
+    );
+    chestWool.position.set(0, bodyCenterY, torsoD * 0.48);
+    bodyGroup.add(chestWool);
+  } else {
+    // Sturdy mountain goat chest fluff
+    const chest = new THREE.Mesh(
+      new RoundedBoxGeometry(torsoW * 0.72, torsoH * 0.7, 0.18, 2, 0.05),
+      skinMat
+    );
+    chest.position.set(0, bodyCenterY - 0.02, torsoD * 0.43);
+    bodyGroup.add(chest);
+  }
+
+  // Head pivot
+  const headPivot = new THREE.Group();
+  headPivot.position.set(0, bodyCenterY + (isGoat ? 0.2 : 0.1), torsoD * 0.48);
+  bodyGroup.add(headPivot);
+
+  const hs = a.headScale;
+  if (isGoat) {
+    // Elongated blocky goat head + snout + goatee + amber eyes + curved horns
+    const neck = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24 * hs, 0.22 * hs, 0.22 * hs),
+      woolMat
+    );
+    neck.position.set(0, 0.02 * hs, 0.06 * hs);
+    neck.rotation.x = 0.28;
+    headPivot.add(neck);
+
+    const skull = new THREE.Mesh(
+      new RoundedBoxGeometry(0.32 * hs, 0.3 * hs, 0.42 * hs, 2, 0.04),
+      skinMat
+    );
+    skull.position.set(0, 0.16 * hs, 0.22 * hs);
+    headPivot.add(skull);
+
+    const muzzle = new THREE.Mesh(
+      new RoundedBoxGeometry(0.22 * hs, 0.17 * hs, 0.16 * hs, 2, 0.03),
+      beardMat
+    );
+    muzzle.position.set(0, 0.1 * hs, 0.45 * hs);
+    headPivot.add(muzzle);
+
+    // Goatee beard
+    const beard = new THREE.Mesh(
+      new THREE.BoxGeometry(0.1 * hs, 0.16 * hs, 0.08 * hs),
+      beardMat
+    );
+    beard.position.set(0, -0.02 * hs, 0.38 * hs);
+    beard.rotation.x = 0.18;
+    headPivot.add(beard);
+
+    // Horizontal rectangular goat pupils
+    for (const side of [-1, 1] as const) {
+      const iris = new THREE.Mesh(
+        new THREE.BoxGeometry(0.08 * hs, 0.065 * hs, 0.03 * hs),
+        goatEyeMat
+      );
+      iris.position.set(side * 0.115 * hs, 0.2 * hs, 0.425 * hs);
+      headPivot.add(iris);
+
+      const pupil = new THREE.Mesh(
+        new THREE.BoxGeometry(0.065 * hs, 0.024 * hs, 0.036 * hs),
+        pupilMat
+      );
+      pupil.position.set(side * 0.115 * hs, 0.2 * hs, 0.43 * hs);
+      headPivot.add(pupil);
+
+      // Upright ears
+      const ear = new THREE.Mesh(
+        new THREE.BoxGeometry(0.14 * hs, 0.075 * hs, 0.07 * hs),
+        skinMat
+      );
+      ear.position.set(side * 0.2 * hs, 0.26 * hs, 0.12 * hs);
+      ear.rotation.z = side * 0.28;
+      headPivot.add(ear);
+
+      // Twin curved backward horns (2 segments each)
+      const hornBase = new THREE.Mesh(
+        new THREE.BoxGeometry(0.065 * hs, 0.22 * hs, 0.065 * hs),
+        hornMat
+      );
+      hornBase.position.set(side * 0.095 * hs, 0.38 * hs, 0.1 * hs);
+      hornBase.rotation.x = -0.5;
+      hornBase.rotation.z = side * -0.14;
+      headPivot.add(hornBase);
+
+      const hornTip = new THREE.Mesh(
+        new THREE.BoxGeometry(0.05 * hs, 0.18 * hs, 0.05 * hs),
+        hornMat
+      );
+      hornTip.position.set(side * 0.115 * hs, 0.47 * hs, -0.02 * hs);
+      hornTip.rotation.x = -1.05;
+      hornTip.rotation.z = side * -0.16;
+      headPivot.add(hornTip);
+    }
+  } else {
+    // Classic cute Minecraft-inspired fluffy sheep head
+    const skull = new THREE.Mesh(
+      new RoundedBoxGeometry(0.38 * hs, 0.34 * hs, 0.42 * hs, 2, 0.04),
+      skinMat
+    );
+    skull.position.set(0, 0.08 * hs, 0.18 * hs);
+    headPivot.add(skull);
+
+    // Woolly crown cap on forehead
+    const woolCap = new THREE.Mesh(
+      new RoundedBoxGeometry(0.42 * hs, 0.18 * hs, 0.3 * hs, 2, 0.05),
+      woolMat
+    );
+    woolCap.position.set(0, 0.2 * hs, 0.1 * hs);
+    headPivot.add(woolCap);
+
+    // Cute pink nose/snout
+    const snout = new THREE.Mesh(
+      new THREE.BoxGeometry(0.16 * hs, 0.09 * hs, 0.05 * hs),
+      noseMat
+    );
+    snout.position.set(0, -0.01 * hs, 0.39 * hs);
+    headPivot.add(snout);
+
+    for (const side of [-1, 1] as const) {
+      // Wide-set Minecraft-style sheep eyes
+      const sclera = new THREE.Mesh(
+        new THREE.BoxGeometry(0.095 * hs, 0.07 * hs, 0.03 * hs),
+        eyeWhiteMat
+      );
+      sclera.position.set(side * 0.11 * hs, 0.09 * hs, 0.385 * hs);
+      headPivot.add(sclera);
+
+      const pupil = new THREE.Mesh(
+        new THREE.BoxGeometry(0.048 * hs, 0.056 * hs, 0.036 * hs),
+        pupilMat
+      );
+      pupil.position.set(side * 0.132 * hs, 0.09 * hs, 0.39 * hs);
+      headPivot.add(pupil);
+
+      // Soft floppy ears
+      const ear = new THREE.Mesh(
+        new THREE.BoxGeometry(0.12 * hs, 0.08 * hs, 0.06 * hs),
+        skinMat
+      );
+      ear.position.set(side * 0.22 * hs, 0.11 * hs, 0.12 * hs);
+      ear.rotation.z = side * -0.45;
+      headPivot.add(ear);
+    }
+  }
+
+  // Quadruped legs mapped so animateCharacterRig walks in natural diagonal pairs
+  const legW = isGoat ? 0.12 : 0.145;
+  const legOffX = torsoW * 0.3;
+  const frontZ = torsoD * 0.32;
+  const backZ = -torsoD * 0.32;
+
+  const makeQuadLeg = (x: number, z: number): THREE.Group => {
+    const pivot = new THREE.Group();
+    pivot.position.set(x, legLen, z);
+    if (!isGoat) {
+      const cuff = new THREE.Mesh(
+        new RoundedBoxGeometry(legW * 1.18, legLen * 0.42, legW * 1.18, 2, 0.03),
+        woolMat
+      );
+      cuff.position.y = -legLen * 0.2;
+      pivot.add(cuff);
+    }
+    const shin = new THREE.Mesh(
+      new THREE.BoxGeometry(legW, legLen * 0.84, legW),
+      legMat
+    );
+    shin.position.y = -legLen * 0.42;
+    pivot.add(shin);
+
+    const hoof = new THREE.Mesh(
+      new THREE.BoxGeometry(legW * 1.06, legLen * 0.18, legW * 1.12),
+      hoofMat
+    );
+    hoof.position.y = -legLen * 0.91;
+    pivot.add(hoof);
+
+    bodyGroup.add(pivot);
+    return pivot;
+  };
+
+  const leftArmPivot = makeQuadLeg(-legOffX, frontZ);
+  const rightArmPivot = makeQuadLeg(legOffX, frontZ);
+  const leftLegPivot = makeQuadLeg(-legOffX, backZ);
+  const rightLegPivot = makeQuadLeg(legOffX, backZ);
+
+  // Tail pivot
+  const tailPivot = new THREE.Group();
+  tailPivot.position.set(0, bodyCenterY + (isGoat ? 0.14 : 0.06), -torsoD * 0.49);
+  bodyGroup.add(tailPivot);
+
+  const tail = new THREE.Mesh(
+    new RoundedBoxGeometry(isGoat ? 0.09 : 0.16, isGoat ? 0.18 : 0.16, 0.14, 2, 0.04),
+    isGoat ? beardMat : woolMat
+  );
+  tail.position.set(0, isGoat ? 0.06 : -0.02, -0.06);
+  if (isGoat) tail.rotation.x = 0.55;
+  tailPivot.add(tail);
+
+  // Fit total height cleanly to targetHeight with hooves at -targetHeight / 2
+  const rawHeight = legLen + torsoH + (isGoat ? 0.48 : 0.24) * hs;
+  const scale = Math.max(0.25, targetHeight) / Math.max(0.5, rawHeight);
+  bodyGroup.scale.setScalar(scale);
+  bodyGroup.position.y = -targetHeight * 0.5;
+
+  tagMesh(root, entityId, castShadow, receiveShadow);
+
+  return {
+    root,
+    bodyGroup,
+    headPivot,
+    leftArmPivot,
+    rightArmPivot,
+    leftLegPivot,
+    rightLegPivot,
+    tailPivot,
+    baseBodyY: bodyGroup.position.y,
+    textures,
+  };
+}
+
 export function buildCharacterRig(
   input: Partial<CharacterAppearance> | undefined,
   targetHeight = 1.8,
@@ -936,6 +1298,9 @@ export function buildCharacterRig(
   const a = normalizeCharacterAppearance(input);
   if (a.proportions === 'beast') {
     return buildBeastRig(a, targetHeight, options);
+  }
+  if (a.proportions === 'animal') {
+    return buildAnimalRig(a, targetHeight, options);
   }
   const castShadow = options.castShadow ?? true;
   const receiveShadow = options.receiveShadow ?? true;

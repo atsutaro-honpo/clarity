@@ -123,7 +123,7 @@ function moveBotToward(
   const nz = dz / len;
   bot.vx = nx * speed;
   bot.vz = nz * speed;
-  bot.transform.rotationY = Math.atan2(-nx, -nz);
+  bot.transform.rotationY = Math.atan2(nx, nz);
 
   // 壁・障害物で止まっていたらジャンプで乗り越える
   const moved = Math.hypot(bot.transform.x - rt.lastPos.x, bot.transform.z - rt.lastPos.z);
@@ -257,7 +257,7 @@ export function createBotAIPlugin(rng: () => number = Math.random): BehaviorPlug
             const dirX = dx / dist;
             const dirZ = dz / dist;
 
-            bot.transform.rotationY = Math.atan2(-dirX, -dirZ);
+            bot.transform.rotationY = Math.atan2(dirX, dirZ);
 
             // 適度な距離を保ちつつ横移動ストレイフ
             const radial =

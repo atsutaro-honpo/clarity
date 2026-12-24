@@ -20,7 +20,6 @@ import {
   type WaterShaderLabParams,
   type WorldEnvironment,
 } from '../engine';
-import type { TutorialDefinition } from '../games/TutorialScenes';
 import type { TimeOfDayKey, WorldBiomeKey } from '../games/WorldPresets';
 import { ObjectBrowser } from './ObjectBrowser';
 const ScriptEditorModal = React.lazy(() =>
@@ -42,9 +41,6 @@ import {
   sectionStyle,
   sectionTitleStyle,
 } from './editor/editorStyles';
-const GamesTab = React.lazy(() =>
-  import('./editor/GamesTab').then((m) => ({ default: m.GamesTab }))
-);
 import { InspectorPanel } from './editor/InspectorPanel';
 import { UITab } from './editor/UITab';
 const WorldTab = React.lazy(() =>
@@ -62,11 +58,9 @@ export interface DebugPanelProps {
   uiMode?: UIExperienceMode;
   activeGame: GameKey;
   activePhysics: PhysicsKey;
-  activeTutorialId: string | null;
   onSelectGame: (game: GameKey) => void;
   onSelectPhysics: (physics: PhysicsKey) => void;
   onLoadWorldPreset: (biome: WorldBiomeKey, timeOfDay: TimeOfDayKey) => void;
-  onLoadTutorial: (tutorial: TutorialDefinition) => void;
   onPlay: () => void;
   onStopPlay: () => void;
   onTogglePause: () => void;
@@ -134,11 +128,9 @@ export const DebugPanel: React.FC<DebugPanelProps> = React.memo(({
   uiMode = 'standard',
   activeGame,
   activePhysics,
-  activeTutorialId,
   onSelectGame,
   onSelectPhysics,
   onLoadWorldPreset,
-  onLoadTutorial,
   onPlay,
   onStopPlay,
   onTogglePause,
@@ -450,8 +442,8 @@ export const DebugPanel: React.FC<DebugPanelProps> = React.memo(({
         </button>
       </div>
 
-      {/* Tabs: Scene / UI / World / Tutorial */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 6 }}>
+      {/* Tabs: Scene / UI / World */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6 }}>
         {(
           [
             [
@@ -471,12 +463,6 @@ export const DebugPanel: React.FC<DebugPanelProps> = React.memo(({
               'World',
               'World タブ',
               'マルチステージ管理、物理エンジン切替、空・霧・BGM、変数、Prefab、保存/HTML書き出しを行います。',
-            ],
-            [
-              'tutorial',
-              'Games',
-              'Games / Tutorials タブ',
-              '3Dカートレース・マイクラ建築・広大ワールド入門・体験チュートリアル 24 種を STEP 順に切り替えられます。',
             ],
           ] as const
         ).map(([tab, label, helpTitle, helpText]) => (
@@ -925,22 +911,6 @@ export const DebugPanel: React.FC<DebugPanelProps> = React.memo(({
           onGetHistoryTimeline={onGetHistoryTimeline}
           onPreviewHistorySnapshot={onPreviewHistorySnapshot}
         />
-        </React.Suspense>
-      )}
-
-      {/* ==================== TAB 4: GAMES & TUTORIALS ==================== */}
-      {activeTab === 'tutorial' && (
-        <React.Suspense
-          fallback={
-            <div style={{ padding: 12, fontSize: 12.5, color: '#94a3b8' }}>
-              ゲーム一覧を読み込み中...
-            </div>
-          }
-        >
-          <GamesTab
-            activeTutorialId={activeTutorialId}
-            onLoadTutorial={onLoadTutorial}
-          />
         </React.Suspense>
       )}
 

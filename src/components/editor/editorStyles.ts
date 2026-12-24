@@ -60,7 +60,7 @@ export type PartPresetKey =
   | 'voxelGlass'
   | 'voxelGlow';
 
-export type EditorTab = 'scene' | 'ui' | 'world' | 'tutorial';
+export type EditorTab = 'scene' | 'ui' | 'world';
 
 export const PRIMITIVE_PRESETS: ReadonlyArray<readonly [PartPresetKey, string, string]> = [
   ['floor', '+ Floor', '動かない地面・足場ブロック（Static）を配置します。'],
