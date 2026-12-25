@@ -363,4 +363,48 @@ describe('Blocka Kart GP (generic Script + SplinePath + Minimap)', () => {
     // 通常最高速 115 km/h を大きく上回るブースト（44 m/s ≈ 158 km/h）が出ること
     expect(maxSpeedKmh).toBeGreaterThan(150);
   });
+
+  it('keeps all 12 karts strictly aligned with finite transforms throughout the 3s countdown', () => {
+    const game = new KartSampleGame();
+    const { ctx } = createKartTestContext();
+
+    game.init(ctx);
+    const controller = ctx.scene.getAll().find((e) => e.name === 'KartRaceController');
+    const karts = ctx.scene.getAll().filter((e) => e.tag === 'player' || e.tag === 'ai_kart');
+    expect(karts).toHaveLength(12);
+
+    game.update(ctx, 1 / 60, []);
+    ctx.input.endFrame();
+    const baseline = karts.map((k) => ({
+      name: k.name,
+      x: k.transform.x,
+      y: k.transform.y,
+      z: k.transform.z,
+      rx: k.transform.rotationX,
+      ry: k.transform.rotationY,
+      rz: k.transform.rotationZ,
+    }));
+
+    for (let i = 0; i < 160; i++) {
+      game.update(ctx, 1 / 60, []);
+      ctx.input.endFrame();
+    }
+
+    expect(controller?.components.script.lastError).toBeUndefined();
+    karts.forEach((k, idx) => {
+      const b = baseline[idx];
+      expect(Number.isFinite(k.transform.x)).toBe(true);
+      expect(Number.isFinite(k.transform.y)).toBe(true);
+      expect(Number.isFinite(k.transform.z)).toBe(true);
+      expect(Number.isFinite(k.transform.rotationX)).toBe(true);
+      expect(Number.isFinite(k.transform.rotationY)).toBe(true);
+      expect(Number.isFinite(k.transform.rotationZ)).toBe(true);
+      expect(Math.abs(k.transform.x - b.x)).toBeLessThan(1e-4);
+      expect(Math.abs(k.transform.y - b.y)).toBeLessThan(1e-4);
+      expect(Math.abs(k.transform.z - b.z)).toBeLessThan(1e-4);
+      expect(Math.abs(k.transform.rotationX - b.rx)).toBeLessThan(1e-4);
+      expect(Math.abs(k.transform.rotationY - b.ry)).toBeLessThan(1e-4);
+      expect(Math.abs(k.transform.rotationZ - b.rz)).toBeLessThan(1e-4);
+    });
+  });
 });

@@ -301,9 +301,13 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
           const isBanner = isKartBanner || isRoyaleBanner;
           const isCenteredPill = isBanner || isWeaponHud;
           const isRankTouch = hasTouchControls && mode === 'play' && w.bindVariable === 'kart_rank';
+          const isMobileKartStatus = isMobile && w.bindVariable === 'kart_status';
+          const isMobileKartGuard = isMobile && w.bindVariable === 'kart_guard';
+          const effX = isMobileKartStatus || isMobileKartGuard ? 2 : w.x;
+          const effY = isMobileKartStatus ? 67 : isMobileKartGuard ? 24 : w.y;
           const isBottomTouchShift =
-            hasTouchControls && mode === 'play' && w.y >= 70 && !isRankTouch && !isWeaponHud;
-          const isRightMobileAnchor = isMobile && mode === 'play' && !isCenteredPill && !isRankTouch && w.x >= 75;
+            hasTouchControls && mode === 'play' && (effY >= 70 || isMobileKartStatus) && !isRankTouch && !isWeaponHud;
+          const isRightMobileAnchor = isMobile && mode === 'play' && !isCenteredPill && !isRankTouch && effX >= 75;
 
           const basePos: React.CSSProperties = {
             position: 'absolute',
@@ -317,10 +321,10 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
                     ? { right: 'max(10px, env(safe-area-inset-right))' }
                     : isCenteredPill
                       ? { left: '50%', transform: 'translateX(-50%)' }
-                      : { left: `${w.x}%` }),
+                      : { left: `${effX}%` }),
                   top: isBottomTouchShift
-                    ? `calc(${w.y}% - ${isMobile ? 102 : 114}px)`
-                    : `${w.y}%`,
+                    ? `calc(${effY}% - ${isMobile ? 102 : 114}px)`
+                    : `${effY}%`,
                 }),
             zIndex: 5,
           };

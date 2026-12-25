@@ -181,7 +181,7 @@ def drop_coins(k, count, state):
         state.next_id += 1
         if state.ctx_ref is not None:
             state.ctx_ref.scene.add(ent)
-        state.coins.append(State(entity=ent, x=pos.x, y=pos.y, z=pos.z, respawn=0.0, dropped=True))
+        state.coins.append(State(entity=ent, x=pos.x, y=pos.y, z=pos.z, rot_y=0.0, respawn=0.0, dropped=True))
 
 def spin_out(k, dur, state):
     if k.star_timer > 0 or k.invuln_timer > 0 or k.lakitu_timer > 0:
@@ -215,11 +215,11 @@ def on_start(self, ctx, state):
     by_name = {e.name: e for e in ctx.scene.get_all()}
 
     state.item_boxes = [
-        State(entity=e, x=e.transform.x, y=e.transform.y, z=e.transform.z, respawn=0.0)
+        State(entity=e, x=e.transform.x, y=e.transform.y, z=e.transform.z, rot_x=0.0, rot_y=0.0, respawn=0.0)
         for e in ctx.scene.find_by_tag("itembox")
     ]
     state.coins = [
-        State(entity=e, x=e.transform.x, y=e.transform.y, z=e.transform.z, respawn=0.0, dropped=False)
+        State(entity=e, x=e.transform.x, y=e.transform.y, z=e.transform.z, rot_y=0.0, respawn=0.0, dropped=False)
         for e in ctx.scene.find_by_tag("coin")
     ]
     state.projectiles = []
@@ -294,6 +294,9 @@ def on_start(self, ctx, state):
     ctx.sound.set_bgm_tempo(1.0, 1.0)
 
 def on_update(self, ctx, dt, collisions, state):
+    dt = float(dt)
+    if not math.isfinite(dt) or dt < 0.0 or dt > 0.1:
+        dt = 1.0 / 60.0
     state.ctx_ref = ctx
     track = state.track
     player = state.karts[-1]
@@ -783,10 +786,14 @@ def on_update(self, ctx, dt, collisions, state):
                 box.respawn = max(0.0, box.respawn - dt)
                 box.entity.renderable.visible = False
                 continue
-            box.entity.renderable.visible = True
-            box.entity.transform.rotationY += dt * 2.4
-            box.entity.transform.rotationX += dt * 1.4
-            box.entity.renderable.emissive = f"hsl({round(state.hue)}, 85%, 60%)"
+            box.rot_y = (box.rot_y + dt * 2.4) % (math.pi * 2.0)
+            box.rot_x = (box.rot_x + dt * 1.4) % (math.pi * 2.0)
+            b_tr = box.entity.transform
+            b_rd = box.entity.renderable
+            b_rd.visible = True
+            b_tr.rotationY = box.rot_y
+            b_tr.rotationX = box.rot_x
+            b_rd.emissive = f"hsl({round(state.hue)}, 85%, 60%)"
             for k in karts:
                 if k.lakitu_timer > 0:
                     continue
@@ -807,8 +814,9 @@ def on_update(self, ctx, dt, collisions, state):
                 c.respawn = max(0.0, c.respawn - dt)
                 c.entity.renderable.visible = False
                 continue
+            c.rot_y = (c.rot_y + dt * 4.0) % (math.pi * 2.0)
             c.entity.renderable.visible = True
-            c.entity.transform.rotationY += dt * 4.0
+            c.entity.transform.rotationY = c.rot_y
             for k in karts:
                 if k.lakitu_timer > 0:
                     continue
@@ -1060,25 +1068,31 @@ def on_update(self, ctx, dt, collisions, state):
         vrz = nfx * k.up_y - nfy * k.up_x
         vrl = math.hypot(vrx, vry, vrz) or 1.0
         eul = basis_to_euler_xyz(vrx / vrl, vry / vrl, vrz / vrl, k.up_x, k.up_y, k.up_z, nfx, nfy, nfz)
+        eul_rx = eul.rotation_x if math.isfinite(eul.rotation_x) else 0.0
+        eul_ry = eul.rotation_y if math.isfinite(eul.rotation_y) else k.yaw
+        eul_rz = eul.rotation_z if math.isfinite(eul.rotation_z) else 0.0
 
         if k.body is not None:
-            k.body.transform.x = k.x
-            k.body.transform.y = k.y
-            k.body.transform.z = k.z
-            k.body.transform.rotationX = eul.rotation_x
-            k.body.transform.rotationY = eul.rotation_y
-            k.body.transform.rotationZ = eul.rotation_z
+            bt = k.body.transform
+            bt.x = k.x
+            bt.y = k.y
+            bt.z = k.z
+            bt.rotationX = eul_rx
+            bt.rotationY = eul_ry
+            bt.rotationZ = eul_rz
+            br = k.body.renderable
             if k.star_timer > 0:
-                k.body.renderable.emissive = f"hsl({round((state.hue + k.index * 30) % 360)}, 95%, 60%)"
-                k.body.renderable.emissiveIntensity = 2.0
+                br.emissive = f"hsl({round((state.hue + k.index * 30) % 360)}, 95%, 60%)"
+                br.emissiveIntensity = 2.0
             else:
-                k.body.renderable.emissive = k.accent
-                k.body.renderable.emissiveIntensity = 0.25
+                br.emissive = k.accent
+                br.emissiveIntensity = 0.25
         if k.helmet is not None:
-            k.helmet.transform.x = k.x + k.up_x * 0.65
-            k.helmet.transform.y = k.y + k.up_y * 0.65
-            k.helmet.transform.z = k.z + k.up_z * 0.65
-            k.helmet.transform.rotationY = eul.rotation_y
+            ht = k.helmet.transform
+            ht.x = k.x + k.up_x * 0.65
+            ht.y = k.y + k.up_y * 0.65
+            ht.z = k.z + k.up_z * 0.65
+            ht.rotationY = eul_ry
         s_col = (
             "#c084fc" if k.drift_level == 3 else
             ("#fb923c" if k.drift_level == 2 else
@@ -1088,38 +1102,46 @@ def on_update(self, ctx, dt, collisions, state):
         for spk, side in ((k.spark_l, -1.0), (k.spark_r, 1.0)):
             if spk is None:
                 continue
-            spk.renderable.visible = show_spk
+            sr = spk.renderable
+            sr.visible = show_spk
             if show_spk:
-                spk.transform.x = k.x - fx * 1.1 + rx * side * 0.85
-                spk.transform.y = k.y - fy * 1.1 + ry * side * 0.85 - 0.1
-                spk.transform.z = k.z - fz * 1.1 + rz * side * 0.85
-                spk.renderable.color = s_col
-                spk.renderable.emissive = s_col
-                spk.renderable.emissiveIntensity = 2.5 if k.drift_level > 0 else 1.0
+                st = spk.transform
+                st.x = k.x - fx * 1.1 + rx * side * 0.85
+                st.y = k.y - fy * 1.1 + ry * side * 0.85 - 0.1
+                st.z = k.z - fz * 1.1 + rz * side * 0.85
+                sr.color = s_col
+                sr.emissive = s_col
+                sr.emissiveIntensity = 2.5 if k.drift_level > 0 else 1.0
         if k.glow is not None:
-            k.glow.renderable.visible = k.in_anti_grav
+            gr = k.glow.renderable
+            gr.visible = k.in_anti_grav
             if k.in_anti_grav:
-                k.glow.transform.x = k.x - k.up_x * 0.28
-                k.glow.transform.y = k.y - k.up_y * 0.28
-                k.glow.transform.z = k.z - k.up_z * 0.28
-                k.glow.transform.rotationX = eul.rotation_x
-                k.glow.transform.rotationY = eul.rotation_y
-                k.glow.transform.rotationZ = eul.rotation_z
+                gt = k.glow.transform
+                gt.x = k.x - k.up_x * 0.28
+                gt.y = k.y - k.up_y * 0.28
+                gt.z = k.z - k.up_z * 0.28
+                gt.rotationX = eul_rx
+                gt.rotationY = eul_ry
+                gt.rotationZ = eul_rz
         if k.held_ent is not None:
-            k.held_ent.renderable.visible = k.held_item is not None
+            hr = k.held_ent.renderable
+            hr.visible = k.held_item is not None
             if k.held_item is not None:
-                k.held_ent.transform.x = k.x - fx * 1.85
-                k.held_ent.transform.y = k.y - fy * 1.85 + 0.15
-                k.held_ent.transform.z = k.z - fz * 1.85
+                het = k.held_ent.transform
+                het.x = k.x - fx * 1.85
+                het.y = k.y - fy * 1.85 + 0.15
+                het.z = k.z - fz * 1.85
                 hc = ITEM_META[k.held_item]["color"]
-                k.held_ent.renderable.color = hc
-                k.held_ent.renderable.emissive = hc
+                hr.color = hc
+                hr.emissive = hc
         if k.cloud is not None:
-            k.cloud.renderable.visible = k.lakitu_timer > 0
+            cr = k.cloud.renderable
+            cr.visible = k.lakitu_timer > 0
             if k.lakitu_timer > 0:
-                k.cloud.transform.x = k.x
-                k.cloud.transform.y = k.y + 2.2
-                k.cloud.transform.z = k.z
+                ct = k.cloud.transform
+                ct.x = k.x
+                ct.y = k.y + 2.2
+                ct.z = k.z
         if k.is_player and show_spk and k.drift_level > 0 and random.random() < 0.45:
             ctx.particles.emit({
                 "x": k.x - fx * 1.1, "y": k.y - fy * 1.1, "z": k.z - fz * 1.1,

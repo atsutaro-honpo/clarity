@@ -506,4 +506,136 @@ def on_start(self, ctx, state):
     expect(lineCheck.lastError).toContain('ZeroDivisionError');
     expect(lineCheck.lastError).toContain('(line 4)');
   });
+
+  it('preserves exact IEEE-754 doubles across the JS-Python bridge and matches TS SplinePath & basisToEulerXYZ', async () => {
+    const { basisToEulerXYZ, SplinePath } = await import('../core/Path');
+    const { ctx } = createPythonTestCtx();
+    const runtime = new ScriptRuntime();
+
+    const road = ctx.scene.add(
+      createEntity({
+        name: 'TestSplineRoad',
+        tag: 'road',
+        renderable: {
+          type: 'splineRoad3d',
+          color: '#334155',
+          splineRoad: {
+            controlPoints: [
+              { x: 0, y: 0, z: 0, bankDeg: 0, meta: { antiGravity: false } },
+              { x: 0, y: 2, z: -20, bankDeg: 12, meta: { antiGravity: true } },
+              { x: 20, y: 4, z: -20, bankDeg: 24, meta: { antiGravity: true } },
+              { x: 20, y: 0, z: 0, bankDeg: 0, meta: { antiGravity: false } },
+            ],
+            closed: true,
+            segments: 64,
+            roadWidth: 16,
+          },
+        },
+      })
+    );
+
+    const trickyVal = 1 / 3;
+    const actor = ctx.scene.add(
+      createEntity({
+        name: 'FloatTester',
+        tag: 'player',
+        transform: { x: trickyVal, y: 67.3, z: 2147483648.5, rotationY: -0.123456789 },
+      })
+    );
+    ctx.setVariable('tricky_num', 67.3);
+
+    const script: ScriptBehavior = {
+      enabled: true,
+      language: 'python',
+      code: `
+import json, math
+from clarity import SplinePath, basis_to_euler_xyz
+
+def on_update(self, ctx, dt, collisions, state):
+    road = ctx.scene.find_one_by_tag("road")
+    cfg = road.renderable.splineRoad
+    track = SplinePath(cfg.controlPoints, closed=cfg.closed is not False, segments=cfg.segments)
+    pt = track.samplePointOffset(track.totalLength * 0.35, 3.25, 0.55)
+    proj = track.projectPosition(pt.x, pt.y, pt.z, pt.sample.s)
+    meta = getattr(proj.sample, "meta", None)
+    eul = basis_to_euler_xyz(
+        proj.sample.rx, proj.sample.ry, proj.sample.rz,
+        proj.sample.ux, proj.sample.uy, proj.sample.uz,
+        proj.sample.tx, proj.sample.ty, proj.sample.tz,
+    )
+    out = {
+        "dt": dt,
+        "tx": self.transform.x,
+        "ty": self.transform.y,
+        "tz": self.transform.z,
+        "ry": self.transform.rotationY,
+        "var": ctx.get_variable("tricky_num"),
+        "totalLength": track.totalLength,
+        "proj_s": proj.s,
+        "proj_lat": proj.lateral,
+        "proj_h": proj.heightDiff,
+        "anti_grav": bool(meta and getattr(meta, "antiGravity", False)),
+        "eul": [eul.rotation_x, eul.rotation_y, eul.rotation_z],
+    }
+    self.transform.x = dt
+    self.transform.rotationY = eul.rotation_y
+    ctx.set_variable("bridge_check", json.dumps(out))
+`,
+    };
+
+    const testDt = 1 / 60;
+    runtime.stepEntity(actor, script, ctx, testDt, [], []);
+    expect(script.lastError).toBeUndefined();
+
+    const parsed = JSON.parse(String(ctx.getVariable('bridge_check'))) as {
+      dt: number;
+      tx: number;
+      ty: number;
+      tz: number;
+      ry: number;
+      var: number;
+      totalLength: number;
+      proj_s: number;
+      proj_lat: number;
+      proj_h: number;
+      anti_grav: boolean;
+      eul: [number, number, number];
+    };
+
+    expect(parsed.dt).toBeCloseTo(testDt, 12);
+    expect(parsed.tx).toBeCloseTo(trickyVal, 12);
+    expect(parsed.ty).toBeCloseTo(67.3, 12);
+    expect(parsed.tz).toBeCloseTo(2147483648.5, 6);
+    expect(parsed.ry).toBeCloseTo(-0.123456789, 12);
+    expect(parsed.var).toBeCloseTo(67.3, 12);
+    expect(actor.transform.x).toBeCloseTo(testDt, 12);
+
+    const tsTrack = new SplinePath(road.renderable.splineRoad!.controlPoints, {
+      closed: true,
+      segments: 64,
+    });
+    const tsPt = tsTrack.samplePointOffset(tsTrack.totalLength * 0.35, 3.25, 0.55);
+    const tsProj = tsTrack.projectPosition(tsPt.x, tsPt.y, tsPt.z, tsPt.sample.s);
+    const tsEul = basisToEulerXYZ(
+      tsProj.sample.rx,
+      tsProj.sample.ry,
+      tsProj.sample.rz,
+      tsProj.sample.ux,
+      tsProj.sample.uy,
+      tsProj.sample.uz,
+      tsProj.sample.tx,
+      tsProj.sample.ty,
+      tsProj.sample.tz
+    );
+
+    expect(parsed.totalLength).toBeCloseTo(tsTrack.totalLength, 6);
+    expect(parsed.proj_s).toBeCloseTo(tsProj.s, 4);
+    expect(parsed.proj_lat).toBeCloseTo(tsProj.lateral, 4);
+    expect(parsed.proj_h).toBeCloseTo(tsProj.heightDiff, 4);
+    expect(parsed.anti_grav).toBe(Boolean(tsProj.sample.meta?.antiGravity));
+    expect(parsed.eul[0]).toBeCloseTo(tsEul.rotationX, 6);
+    expect(parsed.eul[1]).toBeCloseTo(tsEul.rotationY, 6);
+    expect(parsed.eul[2]).toBeCloseTo(tsEul.rotationZ, 6);
+    expect(actor.transform.rotationY).toBeCloseTo(tsEul.rotationY, 6);
+  });
 });

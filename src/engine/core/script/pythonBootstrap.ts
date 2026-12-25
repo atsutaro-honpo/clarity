@@ -1,25 +1,179 @@
 export const CLARITY_PYTHON_BOOTSTRAP = `
 import ast
 import json
+import math
 import sys
 import types
 import traceback
-from pyodide.ffi import to_js, JsProxy
+from pyodide.ffi import to_js, JsProxy, jsnull
 import js
 
+_NUM_INT_PREFIX = "\\x00__INT__:"
+_NUM_FLT_PREFIX = "\\x00__FLT__:"
+_PROP_MISSING = "\\x00__MISSING__"
+
+def _is_js_nil(v):
+    return v is None or v is jsnull
+
+def _sanitize_json_val(v):
+    if isinstance(v, float):
+        return v if math.isfinite(v) else 0.0
+    if isinstance(v, _SafeJsProxy):
+        return None
+    if isinstance(v, dict):
+        return {str(k): _sanitize_json_val(val) for k, val in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_sanitize_json_val(item) for item in v]
+    return v
+
+def _safe_json_dumps(v):
+    try:
+        return json.dumps(v, allow_nan=False)
+    except (ValueError, TypeError):
+        return json.dumps(_sanitize_json_val(v), allow_nan=False)
+
+def _unwrap_js(val):
+    if isinstance(val, _SafeJsProxy):
+        return val._raw
+    return val
+
 def _to_js_val(val):
-    if val is None or isinstance(val, (bool, int, float, str, JsProxy)):
+    if isinstance(val, _SafeJsProxy):
+        return val._raw
+    if val is None or isinstance(val, (bool, str, JsProxy)):
         return val
-    return to_js(val, dict_converter=js.Object.fromEntries)
+    if isinstance(val, (int, float)):
+        return val
+    try:
+        return _js_parse_json(_safe_json_dumps(val))
+    except Exception:
+        return to_js(val, dict_converter=js.Object.fromEntries)
 
 def _to_py_dict(val):
-    if val is None:
+    if _is_js_nil(val):
         return None
     if isinstance(val, dict):
         return val
+    if isinstance(val, _SafeJsProxy):
+        val = val._raw
     if isinstance(val, JsProxy):
+        raw_json = _js_stringify_val(val)
+        if isinstance(raw_json, str):
+            return json.loads(raw_json)
         return val.to_py()
     return dict(val)
+
+def _decode_safe_val(val):
+    if _is_js_nil(val):
+        return None
+    if isinstance(val, str):
+        if val and val[0] == "\\x00":
+            if val.startswith(_NUM_INT_PREFIX):
+                return int(val[len(_NUM_INT_PREFIX):])
+            if val.startswith(_NUM_FLT_PREFIX):
+                return float(val[len(_NUM_FLT_PREFIX):])
+        return val
+    if isinstance(val, _SafeJsProxy):
+        return val
+    if isinstance(val, JsProxy) and not callable(val):
+        return _SafeJsProxy(val)
+    return val
+
+def _wrap_js_list(arr):
+    if _is_js_nil(arr):
+        return []
+    n = int(_js_get_len_str(_unwrap_js(arr)))
+    raw = _unwrap_js(arr)
+    return [_decode_safe_val(_js_get_index_safe(raw, str(i))) for i in range(n)]
+
+class _SafeJsProxy:
+    """iOS/iPadOS/macOS Safari WebKit の Wasm externref 数値破損 (pyodide#6651) を回避する JS オブジェクトプロキシ。
+    数値は常に文字列/JSON 経由で受け渡し、bare JS double が Wasm externref 境界を通過しないようにする。"""
+    __slots__ = ("_raw",)
+
+    def __init__(self, raw):
+        object.__setattr__(self, "_raw", raw)
+
+    def __getattr__(self, name):
+        raw = object.__getattribute__(self, "_raw")
+        val = _js_get_prop_safe(raw, name)
+        if val == _PROP_MISSING:
+            raise AttributeError(name)
+        return _decode_safe_val(val)
+
+    def __setattr__(self, name, value):
+        if name == "_raw":
+            object.__setattr__(self, name, value)
+            return
+        raw = object.__getattribute__(self, "_raw")
+        if isinstance(value, bool) or value is None or isinstance(value, str):
+            _js_set_prop_safe(raw, name, value)
+        elif isinstance(value, (int, float)):
+            _js_set_num_str(raw, name, repr(value))
+        elif isinstance(value, _SafeJsProxy):
+            _js_set_prop_safe(raw, name, object.__getattribute__(value, "_raw"))
+        else:
+            _js_set_prop_safe(raw, name, _to_js_val(value))
+
+    def __len__(self):
+        raw = object.__getattribute__(self, "_raw")
+        return int(_js_get_len_str(raw))
+
+    def __getitem__(self, key):
+        raw = object.__getattribute__(self, "_raw")
+        if isinstance(key, int):
+            n = int(_js_get_len_str(raw))
+            idx = key + n if key < 0 else key
+            if idx < 0 or idx >= n:
+                raise IndexError(key)
+            val = _js_get_index_safe(raw, str(idx))
+        else:
+            val = _js_get_prop_safe(raw, str(key))
+            if val == _PROP_MISSING:
+                raise KeyError(key)
+        return _decode_safe_val(val)
+
+    def __setitem__(self, key, value):
+        raw = object.__getattribute__(self, "_raw")
+        k = str(key)
+        if isinstance(value, bool) or value is None or isinstance(value, str):
+            _js_set_prop_safe(raw, k, value)
+        elif isinstance(value, (int, float)):
+            _js_set_num_str(raw, k, repr(value))
+        elif isinstance(value, _SafeJsProxy):
+            _js_set_prop_safe(raw, k, object.__getattribute__(value, "_raw"))
+        else:
+            _js_set_prop_safe(raw, k, _to_js_val(value))
+
+    def __iter__(self):
+        raw = object.__getattribute__(self, "_raw")
+        n = int(_js_get_len_str(raw))
+        for i in range(n):
+            yield _decode_safe_val(_js_get_index_safe(raw, str(i)))
+
+    def __eq__(self, other):
+        raw = object.__getattribute__(self, "_raw")
+        if isinstance(other, _SafeJsProxy):
+            return raw == object.__getattribute__(other, "_raw")
+        return raw == other
+
+    def __bool__(self):
+        raw = object.__getattribute__(self, "_raw")
+        return bool(raw)
+
+    def __repr__(self):
+        raw = object.__getattribute__(self, "_raw")
+        try:
+            return repr(raw)
+        except Exception:
+            return "<JsObject>"
+
+    def to_py(self):
+        raw = object.__getattribute__(self, "_raw")
+        raw_json = _js_stringify_val(raw)
+        if isinstance(raw_json, str):
+            return json.loads(raw_json)
+        return raw.to_py()
 
 def _fmt_args(args):
     parts = []
@@ -64,53 +218,72 @@ class _InputProxy:
     def was_released(self, code):
         return bool(self._raw.wasReleased(code))
     def get_axis(self, name):
-        fn = getattr(self._raw, "getAxis", None)
-        if fn is None:
-            return 0.0
-        return float(fn(name))
+        return float(_js_input_get_axis_str(self._raw, str(name)))
 
 class _SceneProxy:
     def __init__(self, raw):
         self._raw = raw
     def get_all(self):
-        return list(self._raw.getAll())
+        return _wrap_js_list(self._raw.getAll())
     def find_by_tag(self, tag):
-        return list(self._raw.findByTag(tag))
+        return _wrap_js_list(self._raw.findByTag(str(tag)))
     def find_one_by_tag(self, tag):
-        return self._raw.findOneByTag(tag)
+        res = self._raw.findOneByTag(str(tag))
+        return _decode_safe_val(res)
     def find_by_component(self, key):
-        return list(self._raw.findByComponent(key))
+        return _wrap_js_list(self._raw.findByComponent(str(key)))
     def get(self, entity_id):
-        return self._raw.get(entity_id)
+        res = self._raw.get(str(entity_id))
+        return _decode_safe_val(res)
     def has(self, entity_id):
-        return bool(self._raw.has(entity_id))
+        return bool(self._raw.has(str(entity_id)))
     def add(self, entity):
-        return self._raw.add(entity)
+        res = self._raw.add(_unwrap_js(entity))
+        return _decode_safe_val(res)
     def remove(self, entity_id):
-        return bool(self._raw.remove(entity_id))
+        return bool(self._raw.remove(str(entity_id)))
     def get_children(self, parent_id):
-        return list(self._raw.getChildren(parent_id))
+        return _wrap_js_list(self._raw.getChildren(str(parent_id)))
     def get_descendants(self, parent_id):
-        return list(self._raw.getDescendants(parent_id))
+        return _wrap_js_list(self._raw.getDescendants(str(parent_id)))
     def get_variable(self, name):
-        return self._raw.getVariable(name)
+        raw_json = _js_get_variable_json(self._raw, str(name))
+        if not isinstance(raw_json, str):
+            return None
+        return json.loads(raw_json)
     def set_variable(self, name, value):
-        self._raw.setVariable(name, _to_js_val(value))
+        _js_set_variable_json(self._raw, str(name), _safe_json_dumps(value))
 
 class _ParticlesProxy:
     def __init__(self, raw):
         self._raw = raw
     def emit(self, options):
-        self._raw.emit(_to_js_val(options))
+        _js_particles_emit_json(self._raw, _safe_json_dumps(options))
 
 class _SoundProxy:
     def __init__(self, raw):
         self._raw = raw
     def play_tone(self, freq_start, freq_end, duration, wave_type="sine", volume=0.14, delay=0.0, pan=0.0):
-        self._raw.playTone(freq_start, freq_end, duration, wave_type, volume, delay, pan)
+        _js_sound_play_tone_json(
+            self._raw,
+            _safe_json_dumps([
+                float(freq_start),
+                float(freq_end),
+                float(duration),
+                str(wave_type),
+                float(volume),
+                float(delay),
+                float(pan),
+            ]),
+        )
     def play_spatial_tone(self, source_pos, listener_pos, options=None):
-        opts = _to_js_val(options) if options is not None else None
-        self._raw.playSpatialTone(_to_js_val(source_pos), _to_js_val(listener_pos), opts)
+        opts_json = _safe_json_dumps(options) if options is not None else ""
+        _js_sound_play_spatial_tone_json(
+            self._raw,
+            _safe_json_dumps(source_pos),
+            _safe_json_dumps(listener_pos),
+            opts_json,
+        )
     def play_coin(self):
         self._raw.playCoin()
     def play_jump(self):
@@ -122,17 +295,17 @@ class _SoundProxy:
     def play_game_over(self):
         self._raw.playGameOver()
     def set_bgm_tempo(self, tempo, pitch=1.0):
-        self._raw.setBgmTempo(tempo, pitch)
+        _js_sound_set_bgm_tempo_json(self._raw, _safe_json_dumps([float(tempo), float(pitch)]))
     def get_bgm_tempo(self):
-        return float(self._raw.getBgmTempo())
+        return float(_js_sound_get_bgm_tempo_str(self._raw))
     def start_bgm(self, preset):
-        self._raw.startBgm(preset)
+        self._raw.startBgm(str(preset))
     def stop_bgm(self):
         self._raw.stopBgm()
     def set_muted(self, muted):
         self._raw.setMuted(bool(muted))
     def set_master_volume(self, volume):
-        self._raw.setMasterVolume(float(volume))
+        _js_sound_set_master_volume_str(self._raw, repr(float(volume)))
 
 class _ContextProxy:
     def __init__(self, raw):
@@ -142,59 +315,278 @@ class _ContextProxy:
         self.particles = _ParticlesProxy(raw.particles)
         self.sound = _SoundProxy(raw.sound)
     def set_hud(self, partial):
-        self._raw.setHud(_to_js_val(partial))
+        _js_ctx_set_hud_json(self._raw, _safe_json_dumps(partial))
     def get_hud(self):
-        return _to_py_dict(self._raw.getHud())
+        raw_json = _js_ctx_get_hud_json(self._raw)
+        return json.loads(raw_json) if isinstance(raw_json, str) else {}
     def shake_camera(self, intensity, duration=0.2):
-        self._raw.shakeCamera(float(intensity), float(duration))
+        _js_ctx_shake_camera_json(self._raw, _safe_json_dumps([float(intensity), float(duration)]))
     def set_camera_target(self, x, y, z=0.0):
-        self._raw.setCameraTarget(float(x), float(y), float(z))
+        _js_ctx_set_camera_target_json(self._raw, _safe_json_dumps([float(x), float(y), float(z)]))
     def set_camera_pose(self, pose):
-        fn = getattr(self._raw, "setCameraPose", None)
-        if fn is not None:
-            fn(_to_js_val(pose))
+        _js_ctx_set_camera_pose_json(self._raw, _safe_json_dumps(pose))
     def set_camera_mode(self, mode):
-        self._raw.setCameraMode(mode)
+        self._raw.setCameraMode(str(mode))
     def get_camera_yaw(self):
-        return float(self._raw.getCameraYaw())
+        return float(_js_ctx_get_camera_yaw_str(self._raw))
     def get_camera_aim_ray(self):
-        fn = getattr(self._raw, "getCameraAimRay", None)
-        if fn is None:
-            return None
-        res = fn()
-        return _to_py_dict(res) if res is not None else None
+        raw_json = _js_ctx_get_camera_aim_ray_json(self._raw)
+        return json.loads(raw_json) if isinstance(raw_json, str) else None
     def get_variable(self, name):
-        return self._raw.getVariable(name)
+        raw_json = _js_get_variable_json(self._raw, str(name))
+        if not isinstance(raw_json, str):
+            return None
+        return json.loads(raw_json)
     def set_variable(self, name, value):
-        self._raw.setVariable(name, _to_js_val(value))
+        _js_set_variable_json(self._raw, str(name), _safe_json_dumps(value))
     def load_level(self, name_or_id):
-        return bool(self._raw.loadLevel(name_or_id))
+        return bool(self._raw.loadLevel(str(name_or_id)))
     def record_history(self):
         self._raw.recordHistory()
     def raycast(self, origin, direction, options=None):
-        fn = getattr(self._raw, "raycast", None)
-        if fn is None:
+        opts_json = _safe_json_dumps(options) if options is not None else ""
+        res = _js_ctx_raycast_json(
+            self._raw,
+            _safe_json_dumps(origin),
+            _safe_json_dumps(direction),
+            opts_json,
+        )
+        if _is_js_nil(res):
             return None
-        if options is None:
-            return fn(_to_js_val(origin), _to_js_val(direction))
-        return fn(_to_js_val(origin), _to_js_val(direction), _to_js_val(options))
+        meta = json.loads(res.metaJson)
+        return State(
+            entity=_decode_safe_val(res.entity),
+            point=State(**meta["point"]),
+            normal=State(**meta["normal"]),
+            distance=float(meta["distance"]),
+        )
     def log(self, message, level="info", source="Script", entity_id=None):
         fn = getattr(self._raw, "log", None)
         if fn is not None:
-            fn(str(message), level, source, entity_id)
+            fn(str(message), str(level), str(source), entity_id)
 
 def _clarity_create_entity(options=None):
     if options is None:
-        return _js_create_entity()
-    return _js_create_entity(_to_js_val(options))
+        return _decode_safe_val(_js_create_entity_json(""))
+    return _decode_safe_val(_js_create_entity_json(_safe_json_dumps(options)))
 
 def _clarity_apply_damage(target, amount, attacker_team, ctx, options=None):
-    raw_ctx = ctx._raw if isinstance(ctx, _ContextProxy) else ctx
-    if options is None:
-        res = _js_apply_damage(target, float(amount), str(attacker_team), raw_ctx)
-    else:
-        res = _js_apply_damage(target, float(amount), str(attacker_team), raw_ctx, _to_js_val(options))
-    return _to_py_dict(res)
+    raw_ctx = ctx._raw if isinstance(ctx, _ContextProxy) else _unwrap_js(ctx)
+    opts_json = _safe_json_dumps(options) if options is not None else ""
+    res_json = _js_apply_damage_json(
+        _unwrap_js(target),
+        repr(float(amount)),
+        str(attacker_team),
+        raw_ctx,
+        opts_json,
+    )
+    return json.loads(res_json) if isinstance(res_json, str) else {}
+
+def _py_normalize3(x, y, z):
+    length = math.hypot(x, y, z)
+    if length < 1e-8:
+        return (0.0, 1.0, 0.0)
+    return (x / length, y / length, z / length)
+
+def _py_cross3(ax, ay, az, bx, by, bz):
+    return (ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx)
+
+class _PySplinePath:
+    """JS SplinePath からサンプル列を JSON 文字列で 1 回だけ受け取り、
+    以降は純粋 Python で演算する高速・Safari externref 安全なスプラインパス。"""
+    def __init__(self, data):
+        self.closed = bool(data.get("closed", True))
+        self.totalLength = float(data.get("totalLength", 1.0))
+        self.total_length = self.totalLength
+        samples = []
+        for s in data.get("samples", []):
+            meta = s.get("meta")
+            if isinstance(meta, dict):
+                meta = State(**meta)
+            samples.append(State(
+                s=float(s["s"]),
+                x=float(s["x"]),
+                y=float(s["y"]),
+                z=float(s["z"]),
+                tx=float(s["tx"]),
+                ty=float(s["ty"]),
+                tz=float(s["tz"]),
+                rx=float(s["rx"]),
+                ry=float(s["ry"]),
+                rz=float(s["rz"]),
+                ux=float(s["ux"]),
+                uy=float(s["uy"]),
+                uz=float(s["uz"]),
+                bankRad=float(s["bankRad"]),
+                meta=meta,
+            ))
+        self.samples = samples
+
+    def normalizeS(self, s):
+        s = float(s)
+        if not math.isfinite(s):
+            return 0.0
+        L = self.totalLength
+        if not self.closed:
+            return max(0.0, min(L, s))
+        res = s % L
+        return 0.0 if res >= L else res
+
+    normalize_s = normalizeS
+
+    def wrappedDeltaS(self, from_s, to_s):
+        if not self.closed:
+            return self.normalizeS(to_s) - self.normalizeS(from_s)
+        L = self.totalLength
+        d = self.normalizeS(to_s) - self.normalizeS(from_s)
+        if d > L * 0.5:
+            d -= L
+        if d < -L * 0.5:
+            d += L
+        return d
+
+    wrapped_delta_s = wrappedDeltaS
+
+    def sampleAt(self, s):
+        norm_s = self.normalizeS(s)
+        samples = self.samples
+        n = len(samples)
+        if n <= 1:
+            return samples[0]
+        step = self.totalLength / (n if self.closed else (n - 1))
+        f_idx = norm_s / step
+        fl = math.floor(f_idx)
+        if self.closed:
+            i0 = fl % n
+            i1 = (i0 + 1) % n
+        else:
+            i0 = min(n - 2, max(0, fl))
+            i1 = min(n - 1, i0 + 1)
+        alpha = max(0.0, min(1.0, f_idx - fl))
+        a = samples[i0]
+        b = samples[i1]
+        tx, ty, tz = _py_normalize3(
+            a.tx + (b.tx - a.tx) * alpha,
+            a.ty + (b.ty - a.ty) * alpha,
+            a.tz + (b.tz - a.tz) * alpha,
+        )
+        ux, uy, uz = _py_normalize3(
+            a.ux + (b.ux - a.ux) * alpha,
+            a.uy + (b.uy - a.uy) * alpha,
+            a.uz + (b.uz - a.uz) * alpha,
+        )
+        cx, cy, cz = _py_cross3(tx, ty, tz, ux, uy, uz)
+        rx, ry, rz = _py_normalize3(cx, cy, cz)
+        return State(
+            s=norm_s,
+            x=a.x + (b.x - a.x) * alpha,
+            y=a.y + (b.y - a.y) * alpha,
+            z=a.z + (b.z - a.z) * alpha,
+            tx=tx, ty=ty, tz=tz,
+            rx=rx, ry=ry, rz=rz,
+            ux=ux, uy=uy, uz=uz,
+            bankRad=a.bankRad + (b.bankRad - a.bankRad) * alpha,
+            meta=a.meta if alpha < 0.5 else b.meta,
+        )
+
+    sample_at = sampleAt
+
+    def samplePointOffset(self, s, lateral=0.0, height=0.0):
+        lat = float(lateral)
+        h = float(height)
+        sample = self.sampleAt(s)
+        return State(
+            x=sample.x + sample.rx * lat + sample.ux * h,
+            y=sample.y + sample.ry * lat + sample.uy * h,
+            z=sample.z + sample.rz * lat + sample.uz * h,
+            sample=sample,
+        )
+
+    sample_point_offset = samplePointOffset
+
+    def projectPosition(self, x, y, z, hint_s=None):
+        x = float(x)
+        y = float(y)
+        z = float(z)
+        samples = self.samples
+        n = len(samples)
+        if n <= 1:
+            return State(sample=samples[0], s=0.0, lateral=0.0, heightDiff=0.0)
+        step = self.totalLength / (n if self.closed else max(1, n - 1))
+        best_idx = 0
+        best_dist_sq = float("inf")
+
+        if hint_s is not None and math.isfinite(float(hint_s)):
+            center_idx = int(math.floor(self.normalizeS(hint_s) / step)) % n
+            for off in range(-14, 15):
+                if self.closed:
+                    idx = (center_idx + off) % n
+                else:
+                    idx = max(0, min(n - 1, center_idx + off))
+                smp = samples[idx]
+                dx = x - smp.x
+                dy = y - smp.y
+                dz = z - smp.z
+                d_sq = dx * dx + dy * dy + dz * dz
+                if d_sq < best_dist_sq:
+                    best_dist_sq = d_sq
+                    best_idx = idx
+
+        if best_dist_sq > 900.0:
+            best_dist_sq = float("inf")
+            for idx in range(n):
+                smp = samples[idx]
+                dx = x - smp.x
+                dy = y - smp.y
+                dz = z - smp.z
+                d_sq = dx * dx + dy * dy + dz * dz
+                if d_sq < best_dist_sq:
+                    best_dist_sq = d_sq
+                    best_idx = idx
+
+        refined_s = samples[best_idx].s
+        refined_dist_sq = float("inf")
+        for off in range(-2, 2):
+            if self.closed:
+                i0 = (best_idx + off) % n
+                i1 = (i0 + 1) % n
+            else:
+                i0 = best_idx + off
+                if i0 < 0 or i0 >= n - 1:
+                    continue
+                i1 = i0 + 1
+            a = samples[i0]
+            b = samples[i1]
+            vx = b.x - a.x
+            vy = b.y - a.y
+            vz = b.z - a.z
+            len_sq = vx * vx + vy * vy + vz * vz
+            if len_sq > 1e-8:
+                alpha = max(0.0, min(1.0, ((x - a.x) * vx + (y - a.y) * vy + (z - a.z) * vz) / len_sq))
+            else:
+                alpha = 0.0
+            dx = x - (a.x + vx * alpha)
+            dy = y - (a.y + vy * alpha)
+            dz = z - (a.z + vz * alpha)
+            d_sq = dx * dx + dy * dy + dz * dz
+            if d_sq < refined_dist_sq:
+                refined_dist_sq = d_sq
+                refined_s = self.normalizeS(a.s + alpha * step)
+
+        sample = self.sampleAt(refined_s)
+        rx = x - sample.x
+        ry = y - sample.y
+        rz = z - sample.z
+        lateral = rx * sample.rx + ry * sample.ry + rz * sample.rz
+        height_diff = rx * sample.ux + ry * sample.uy + rz * sample.uz
+        return State(
+            sample=sample,
+            s=refined_s,
+            lateral=lateral,
+            heightDiff=height_diff,
+        )
+
+    project_position = projectPosition
 
 def _clarity_spline_path(points, options=None, **kwargs):
     opts = {}
@@ -202,13 +594,33 @@ def _clarity_spline_path(points, options=None, **kwargs):
         opts.update(_to_py_dict(options) or {})
     if kwargs:
         opts.update(kwargs)
-    return _js_create_spline_path(_to_js_val(list(points)), _to_js_val(opts))
+    opts_json = _safe_json_dumps(opts)
+    if isinstance(points, (_SafeJsProxy, JsProxy)):
+        raw_json = _js_create_spline_path_json_from_js(_unwrap_js(points), opts_json)
+    else:
+        raw_json = _js_create_spline_path_json(_safe_json_dumps(list(points)), opts_json)
+    return _PySplinePath(json.loads(raw_json))
 
 def _clarity_basis_to_euler_xyz(rx, ry, rz, ux, uy, uz, fx, fy, fz):
-    res = _js_basis_to_euler_xyz(rx, ry, rz, ux, uy, uz, fx, fy, fz)
-    rx_o = float(res.rotationX)
-    ry_o = float(res.rotationY)
-    rz_o = float(res.rotationZ)
+    """Path.ts の basisToEulerXYZ と完全同一の純粋 Python 実装（FFI ゼロ・Safari 安全）。"""
+    rx = float(rx)
+    ux = float(ux)
+    uy = float(uy)
+    uz = float(uz)
+    bx = -float(fx)
+    by = -float(fy)
+    bz = -float(fz)
+
+    sy = max(-1.0, min(1.0, bx))
+    ry_o = math.asin(sy)
+
+    if abs(bx) < 0.999999:
+        rx_o = math.atan2(-by, bz)
+        rz_o = math.atan2(-ux, rx)
+    else:
+        rx_o = math.atan2(uz, uy)
+        rz_o = 0.0
+
     return State(
         rotation_x=rx_o,
         rotation_y=ry_o,
@@ -317,6 +729,18 @@ def _create_state():
 def _wrap_context(raw_ctx):
     return _ContextProxy(raw_ctx)
 
+def _call_on_start(fn, entity, py_ctx, state_obj):
+    _reset_loop_guard()
+    fn(_decode_safe_val(entity), py_ctx, state_obj)
+
+def _call_on_update(fn, entity, py_ctx, dt_str, collisions, state_obj):
+    _reset_loop_guard()
+    fn(_decode_safe_val(entity), py_ctx, float(dt_str), _wrap_js_list(collisions), state_obj)
+
+def _call_on_collide(fn, entity, other, py_ctx, state_obj):
+    _reset_loop_guard()
+    fn(_decode_safe_val(entity), _decode_safe_val(other), py_ctx, state_obj)
+
 def _state_safe_obj(state_obj):
     def _safe(v, depth=0):
         if depth > 4:
@@ -348,29 +772,30 @@ def _safe_repr(val, depth=0):
     if isinstance(val, str):
         s = repr(val)
         return s if len(s) <= 80 else s[:77] + "..."
-    if isinstance(val, JsProxy):
+    if isinstance(val, (_SafeJsProxy, JsProxy)):
+        wrapped = _decode_safe_val(val)
         try:
-            name = getattr(val, "name", None)
-            tr = getattr(val, "transform", None)
+            name = getattr(wrapped, "name", None)
+            tr = getattr(wrapped, "transform", None)
             if name is not None and tr is not None:
                 return f"<Entity {name} ({round(float(tr.x), 2)}, {round(float(tr.y), 2)}, {round(float(tr.z), 2)})>"
         except Exception:
             pass
         try:
-            arr_len = getattr(val, "length", None)
-            if isinstance(arr_len, int) and not isinstance(val, str):
+            arr_len = getattr(wrapped, "length", None)
+            if isinstance(arr_len, int) and not isinstance(wrapped, str):
                 if arr_len == 0:
                     return "[]"
                 if depth >= 1:
                     return f"<list len={arr_len}>"
-                items = list(val)[:8]
+                items = list(wrapped)[:8]
                 inner = ", ".join(_safe_repr(item, depth + 1) for item in items)
                 suffix = ", ..." if arr_len > 8 else ""
                 return "[" + inner + suffix + "]"
         except Exception:
             pass
         try:
-            s = str(val)
+            s = str(wrapped)
             return s if len(s) <= 80 else s[:77] + "..."
         except Exception:
             return "<JsProxy>"
@@ -422,7 +847,8 @@ def _snapshot_locals(frame_locals):
 
 def _snapshot_entity_kinematics(entity):
     try:
-        t = entity.transform
+        ent = _decode_safe_val(entity)
+        t = ent.transform
         return (
             {
                 "x": round(float(t.x), 3),
@@ -433,9 +859,9 @@ def _snapshot_entity_kinematics(entity):
                 "rotationZ": round(float(t.rotationZ), 3),
             },
             {
-                "vx": round(float(entity.vx), 3),
-                "vy": round(float(entity.vy), 3),
-                "vz": round(float(entity.vz), 3),
+                "vx": round(float(ent.vx), 3),
+                "vy": round(float(ent.vy), 3),
+                "vz": round(float(ent.vz), 3),
             },
         )
     except Exception:
@@ -449,23 +875,26 @@ def _run_with_trace(
     hook_kind,
     entity,
     py_ctx,
-    dt_or_other,
+    dt_str_or_other,
     collisions,
     state_obj,
-    frame_number,
-    max_events,
-    event_offset,
-    call_id_offset,
-    get_log_count,
+    frame_number_str,
+    max_events_str,
+    event_offset_str,
+    call_id_offset_str,
+    get_log_count_str,
 ):
     events = []
     call_history = []
     active_frames = []
     truncated = False
-    next_call_id = int(call_id_offset)
+    frame_number = int(frame_number_str)
+    event_offset = int(event_offset_str)
+    next_call_id = int(call_id_offset_str)
     error_msg = None
     error_line = None
-    max_ev = max(1, int(max_events))
+    max_ev = max(1, int(max_events_str))
+    safe_entity = _decode_safe_val(entity)
 
     def _build_stack(curr_frame):
         frames = []
@@ -486,18 +915,18 @@ def _run_with_trace(
         if len(events) >= max_ev:
             truncated = True
             return None
-        tr, vel = _snapshot_entity_kinematics(entity)
+        tr, vel = _snapshot_entity_kinematics(safe_entity)
         try:
             st = _state_safe_obj(state_obj)
         except Exception:
             st = {}
         try:
-            log_cnt = int(get_log_count())
+            log_cnt = int(get_log_count_str())
         except Exception:
             log_cnt = 0
         ev = {
-            "seq": int(event_offset) + len(events),
-            "frameNumber": int(frame_number),
+            "seq": event_offset + len(events),
+            "frameNumber": frame_number,
             "kind": kind,
             "func": frame.f_code.co_name,
             "line": int(frame.f_lineno),
@@ -510,7 +939,7 @@ def _run_with_trace(
         }
         if extra:
             ev.update(extra)
-        idx = int(event_offset) + len(events)
+        idx = event_offset + len(events)
         events.append(ev)
         return idx
 
@@ -536,7 +965,7 @@ def _run_with_trace(
                 return None
             entry = {
                 "id": next_call_id,
-                "frameNumber": int(frame_number),
+                "frameNumber": frame_number,
                 "depth": depth,
                 "func": frame.f_code.co_name,
                 "line": int(frame.f_lineno),
@@ -586,11 +1015,11 @@ def _run_with_trace(
     sys.settrace(_tracer)
     try:
         if hook_kind == "on_start":
-            fn(entity, py_ctx, state_obj)
+            fn(safe_entity, py_ctx, state_obj)
         elif hook_kind == "on_update":
-            fn(entity, py_ctx, dt_or_other, collisions, state_obj)
+            fn(safe_entity, py_ctx, float(dt_str_or_other), _wrap_js_list(collisions), state_obj)
         elif hook_kind == "on_collide":
-            fn(entity, dt_or_other, py_ctx, state_obj)
+            fn(safe_entity, _decode_safe_val(dt_str_or_other), py_ctx, state_obj)
     except Exception as e:
         tb_lines = traceback.extract_tb(e.__traceback__)
         for tb in reversed(tb_lines):

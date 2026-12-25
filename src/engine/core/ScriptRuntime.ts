@@ -6,7 +6,7 @@ import { cloneEntity, createEntity, type Entity, type EntityComponentData } from
 import { applyDamage } from './behaviors/health';
 import type { ConsoleLogEntry, ConsoleLogLevel, GameContext } from './GameContext';
 import { InputManager } from './InputManager';
-import { basisToEulerXYZ, SplinePath } from './Path';
+import { SplinePath } from './Path';
 import { Scene, type VariableValue } from './Scene';
 import { CLARITY_PYTHON_BOOTSTRAP } from './script/pythonBootstrap';
 import { SCRIPT_TEMPLATES, type ScriptTemplateItem } from './script/scriptTemplates';
@@ -133,19 +133,35 @@ interface PyBootstrapApi {
   create_state: () => { destroy?: () => void };
   wrap_context: (rawCtx: GameContext) => { destroy?: () => void };
   state_to_json: (stateObj: unknown) => string;
+  call_on_start: (fn: unknown, entity: Entity, pyCtx: unknown, stateObj: unknown) => void;
+  call_on_update: (
+    fn: unknown,
+    entity: Entity,
+    pyCtx: unknown,
+    dtStr: string,
+    collisions: CollisionEvent[],
+    stateObj: unknown
+  ) => void;
+  call_on_collide: (
+    fn: unknown,
+    entity: Entity,
+    other: Entity,
+    pyCtx: unknown,
+    stateObj: unknown
+  ) => void;
   run_with_trace: (
     fn: unknown,
     hookKind: 'on_start' | 'on_update' | 'on_collide',
     entity: Entity,
     pyCtx: unknown,
-    dtOrOther: unknown,
+    dtStrOrOther: unknown,
     collisions: CollisionEvent[] | null,
     stateObj: unknown,
-    frameNumber: number,
-    maxEvents: number,
-    eventOffset: number,
-    callIdOffset: number,
-    getLogCount: () => number
+    frameNumberStr: string,
+    maxEventsStr: string,
+    eventOffsetStr: string,
+    callIdOffsetStr: string,
+    getLogCountStr: () => string
   ) => string;
   validate_syntax: (code: string) => string;
   validate_safety: (code: string) => string;
@@ -212,27 +228,240 @@ export async function preloadPythonRuntime(): Promise<void> {
         : { indexURL: customIndexURL ?? './pyodide/' };
 
       const py = (await pyodideMod.loadPyodide(loadOptions)) as unknown as PyodideInstance;
-      py.globals.set('_js_create_entity', (opts?: Parameters<typeof createEntity>[0]) =>
-        createEntity(opts)
+      const NUM_INT_PREFIX = '\x00__INT__:';
+      const NUM_FLT_PREFIX = '\x00__FLT__:';
+      const PROP_MISSING = '\x00__MISSING__';
+
+      const encodeSafeJsVal = (val: unknown): unknown => {
+        if (typeof val === 'number') {
+          if (Number.isSafeInteger(val) && !Object.is(val, -0)) {
+            return `${NUM_INT_PREFIX}${val}`;
+          }
+          return `${NUM_FLT_PREFIX}${Object.is(val, -0) ? '-0' : String(val)}`;
+        }
+        return val;
+      };
+
+      const serializeSplinePath = (
+        points: ConstructorParameters<typeof SplinePath>[0],
+        opts?: ConstructorParameters<typeof SplinePath>[1]
+      ): string => {
+        const sp = new SplinePath(points, opts);
+        return JSON.stringify({
+          closed: sp.closed,
+          totalLength: sp.totalLength,
+          samples: sp.samples,
+        });
+      };
+
+      py.globals.set('_js_parse_json', (jsonStr: string): unknown => JSON.parse(jsonStr));
+      py.globals.set('_js_stringify_val', (val: unknown): string | undefined => {
+        try {
+          const out = JSON.stringify(val);
+          return out === undefined ? undefined : out;
+        } catch {
+          return undefined;
+        }
+      });
+      py.globals.set('_js_get_len_str', (arr: { length?: number } | null | undefined): string =>
+        String(arr && typeof arr.length === 'number' ? arr.length : 0)
+      );
+      py.globals.set('_js_get_index_safe', (arr: Record<number, unknown>, idxStr: string): unknown =>
+        encodeSafeJsVal(arr[Number(idxStr)])
       );
       py.globals.set(
-        '_js_apply_damage',
+        '_js_get_prop_safe',
+        (obj: Record<string, unknown> | null | undefined, key: string): unknown => {
+          if (obj === null || obj === undefined) return PROP_MISSING;
+          const val = obj[key];
+          if (val === undefined && !(key in obj)) return PROP_MISSING;
+          if (typeof val === 'function') {
+            return (val as (...args: unknown[]) => unknown).bind(obj);
+          }
+          return encodeSafeJsVal(val);
+        }
+      );
+      py.globals.set(
+        '_js_set_prop_safe',
+        (obj: Record<string, unknown>, key: string, val: unknown): void => {
+          obj[key] = val;
+        }
+      );
+      py.globals.set(
+        '_js_set_num_str',
+        (obj: Record<string, unknown>, key: string, numStr: string): void => {
+          obj[key] = Number(numStr);
+        }
+      );
+      py.globals.set(
+        '_js_input_get_axis_str',
+        (rawInput: { getAxis?: (name: string) => number }, name: string): string => {
+          const v = typeof rawInput?.getAxis === 'function' ? rawInput.getAxis(name) : 0;
+          return String(Number.isFinite(v) ? v : 0);
+        }
+      );
+      py.globals.set(
+        '_js_get_variable_json',
+        (
+          rawOwner: { getVariable: (name: string) => VariableValue | undefined },
+          name: string
+        ): string | undefined => {
+          const v = rawOwner.getVariable(name);
+          return v === undefined ? undefined : JSON.stringify(v);
+        }
+      );
+      py.globals.set(
+        '_js_set_variable_json',
+        (rawOwner: { setVariable: (name: string, value: VariableValue) => void }, name: string, valJson: string): void => {
+          rawOwner.setVariable(name, JSON.parse(valJson) as VariableValue);
+        }
+      );
+      py.globals.set(
+        '_js_particles_emit_json',
+        (rawParticles: ParticleSystem, optsJson: string): void => {
+          rawParticles.emit(JSON.parse(optsJson) as Parameters<ParticleSystem['emit']>[0]);
+        }
+      );
+      py.globals.set(
+        '_js_sound_play_tone_json',
+        (rawSound: SoundManager, argsJson: string): void => {
+          const [freqStart, freqEnd, duration, waveType, volume, delay, pan] = JSON.parse(
+            argsJson
+          ) as Parameters<SoundManager['playTone']>;
+          rawSound.playTone(freqStart, freqEnd, duration, waveType, volume, delay, pan);
+        }
+      );
+      py.globals.set(
+        '_js_sound_play_spatial_tone_json',
+        (rawSound: SoundManager, srcJson: string, listenerJson: string, optsJson: string): void => {
+          const src = JSON.parse(srcJson) as Parameters<SoundManager['playSpatialTone']>[0];
+          const listener = JSON.parse(listenerJson) as Parameters<SoundManager['playSpatialTone']>[1];
+          const opts = optsJson
+            ? (JSON.parse(optsJson) as Parameters<SoundManager['playSpatialTone']>[2])
+            : undefined;
+          rawSound.playSpatialTone(src, listener, opts);
+        }
+      );
+      py.globals.set(
+        '_js_sound_set_bgm_tempo_json',
+        (rawSound: SoundManager, argsJson: string): void => {
+          const [tempo, pitch] = JSON.parse(argsJson) as [number, number];
+          rawSound.setBgmTempo(tempo, pitch);
+        }
+      );
+      py.globals.set('_js_sound_get_bgm_tempo_str', (rawSound: SoundManager): string =>
+        String(rawSound.getBgmTempo())
+      );
+      py.globals.set(
+        '_js_sound_set_master_volume_str',
+        (rawSound: SoundManager, volStr: string): void => {
+          rawSound.setMasterVolume(Number(volStr));
+        }
+      );
+      py.globals.set('_js_ctx_set_hud_json', (rawCtx: GameContext, partialJson: string): void => {
+        rawCtx.setHud(JSON.parse(partialJson) as Parameters<GameContext['setHud']>[0]);
+      });
+      py.globals.set('_js_ctx_get_hud_json', (rawCtx: GameContext): string =>
+        JSON.stringify(rawCtx.getHud())
+      );
+      py.globals.set(
+        '_js_ctx_shake_camera_json',
+        (rawCtx: GameContext, argsJson: string): void => {
+          const [intensity, duration] = JSON.parse(argsJson) as [number, number];
+          rawCtx.shakeCamera(intensity, duration);
+        }
+      );
+      py.globals.set(
+        '_js_ctx_set_camera_target_json',
+        (rawCtx: GameContext, argsJson: string): void => {
+          const [x, y, z] = JSON.parse(argsJson) as [number, number, number];
+          rawCtx.setCameraTarget(x, y, z);
+        }
+      );
+      py.globals.set(
+        '_js_ctx_set_camera_pose_json',
+        (rawCtx: GameContext, poseJson: string): void => {
+          rawCtx.setCameraPose?.(
+            JSON.parse(poseJson) as Parameters<NonNullable<GameContext['setCameraPose']>>[0]
+          );
+        }
+      );
+      py.globals.set('_js_ctx_get_camera_yaw_str', (rawCtx: GameContext): string =>
+        String(rawCtx.getCameraYaw())
+      );
+      py.globals.set(
+        '_js_ctx_get_camera_aim_ray_json',
+        (rawCtx: GameContext): string | undefined => {
+          const res = rawCtx.getCameraAimRay?.();
+          return res ? JSON.stringify(res) : undefined;
+        }
+      );
+      py.globals.set(
+        '_js_ctx_raycast_json',
+        (
+          rawCtx: GameContext,
+          originJson: string,
+          dirJson: string,
+          optsJson: string
+        ): { entity: Entity; metaJson: string } | undefined => {
+          if (!rawCtx.raycast) return undefined;
+          const origin = JSON.parse(originJson) as Parameters<NonNullable<GameContext['raycast']>>[0];
+          const dir = JSON.parse(dirJson) as Parameters<NonNullable<GameContext['raycast']>>[1];
+          const opts = optsJson
+            ? (JSON.parse(optsJson) as Parameters<NonNullable<GameContext['raycast']>>[2])
+            : undefined;
+          const hit = rawCtx.raycast(origin, dir, opts);
+          if (!hit) return undefined;
+          return {
+            entity: hit.entity,
+            metaJson: JSON.stringify({
+              point: hit.point,
+              normal: hit.normal,
+              distance: hit.distance,
+            }),
+          };
+        }
+      );
+      py.globals.set('_js_create_entity_json', (optsJson: string): Entity =>
+        optsJson
+          ? createEntity(JSON.parse(optsJson) as Parameters<typeof createEntity>[0])
+          : createEntity()
+      );
+      py.globals.set(
+        '_js_apply_damage_json',
         (
           target: Entity,
-          amount: number,
+          amountStr: string,
           attackerTeam: string,
           ctx: GameContext,
-          opts?: Parameters<typeof applyDamage>[4]
-        ) => applyDamage(target, amount, attackerTeam, ctx, opts)
+          optsJson: string
+        ): string => {
+          const opts = optsJson
+            ? (JSON.parse(optsJson) as Parameters<typeof applyDamage>[4])
+            : undefined;
+          return JSON.stringify(applyDamage(target, Number(amountStr), attackerTeam, ctx, opts));
+        }
       );
       py.globals.set(
-        '_js_create_spline_path',
-        (
-          points: ConstructorParameters<typeof SplinePath>[0],
-          opts?: ConstructorParameters<typeof SplinePath>[1]
-        ) => new SplinePath(points, opts)
+        '_js_create_spline_path_json',
+        (pointsJson: string, optsJson: string): string =>
+          serializeSplinePath(
+            JSON.parse(pointsJson) as ConstructorParameters<typeof SplinePath>[0],
+            optsJson
+              ? (JSON.parse(optsJson) as ConstructorParameters<typeof SplinePath>[1])
+              : undefined
+          )
       );
-      py.globals.set('_js_basis_to_euler_xyz', basisToEulerXYZ);
+      py.globals.set(
+        '_js_create_spline_path_json_from_js',
+        (points: ConstructorParameters<typeof SplinePath>[0], optsJson: string): string =>
+          serializeSplinePath(
+            points,
+            optsJson
+              ? (JSON.parse(optsJson) as ConstructorParameters<typeof SplinePath>[1])
+              : undefined
+          )
+      );
 
       py.runPython(CLARITY_PYTHON_BOOTSTRAP);
 
@@ -243,6 +472,9 @@ export async function preloadPythonRuntime(): Promise<void> {
         create_state: py.globals.get('_create_state') as PyBootstrapApi['create_state'],
         wrap_context: py.globals.get('_wrap_context') as PyBootstrapApi['wrap_context'],
         state_to_json: py.globals.get('_state_to_json') as PyBootstrapApi['state_to_json'],
+        call_on_start: py.globals.get('_call_on_start') as PyBootstrapApi['call_on_start'],
+        call_on_update: py.globals.get('_call_on_update') as PyBootstrapApi['call_on_update'],
+        call_on_collide: py.globals.get('_call_on_collide') as PyBootstrapApi['call_on_collide'],
         run_with_trace: py.globals.get('_run_with_trace') as PyBootstrapApi['run_with_trace'],
         validate_syntax: py.globals.get('_validate_syntax') as PyBootstrapApi['validate_syntax'],
         validate_safety: py.globals.get('_validate_safety') as PyBootstrapApi['validate_safety'],
@@ -565,24 +797,19 @@ export class ScriptRuntime {
       ): boolean => {
         if (!fn) return true;
         if (!traceOptions || !mergedTrace) {
-          bootstrapApi!.reset_loop_guard();
           if (hookKind === 'on_start') {
-            (fn as (s: Entity, c: unknown, st: unknown) => void)(entity, pyCtx, inst!.state);
+            bootstrapApi!.call_on_start(fn, entity, pyCtx, inst!.state);
           } else if (hookKind === 'on_update') {
-            (fn as (s: Entity, c: unknown, d: number, col: CollisionEvent[], st: unknown) => void)(
+            bootstrapApi!.call_on_update(
+              fn,
               entity,
               pyCtx,
-              dtOrOther as number,
+              String(dtOrOther as number),
               colsArg ?? [],
               inst!.state
             );
           } else {
-            (fn as (s: Entity, o: Entity, c: unknown, st: unknown) => void)(
-              entity,
-              dtOrOther as Entity,
-              pyCtx,
-              inst!.state
-            );
+            bootstrapApi!.call_on_collide(fn, entity, dtOrOther as Entity, pyCtx, inst!.state);
           }
           return true;
         }
@@ -592,19 +819,20 @@ export class ScriptRuntime {
           mergedTrace.truncated = true;
           return true;
         }
+        const getLogCountFn = traceOptions.getLogCount ?? (() => 0);
         const rawJson = bootstrapApi!.run_with_trace(
           fn,
           hookKind,
           entity,
           pyCtx,
-          dtOrOther,
+          hookKind === 'on_update' ? String(dtOrOther as number) : dtOrOther,
           colsArg,
           inst!.state,
-          traceOptions.frameNumber,
-          remaining,
-          mergedTrace.events.length,
-          mergedTrace.callHistory.length + 1,
-          traceOptions.getLogCount ?? (() => 0)
+          String(traceOptions.frameNumber),
+          String(remaining),
+          String(mergedTrace.events.length),
+          String(mergedTrace.callHistory.length + 1),
+          () => String(getLogCountFn())
         );
         const parsed = JSON.parse(rawJson) as PythonFrameTrace;
         mergedTrace.events.push(...parsed.events);
