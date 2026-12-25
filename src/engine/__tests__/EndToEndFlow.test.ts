@@ -176,10 +176,10 @@ describe('End-to-End editor, audio, refactor, and distribution flow', () => {
     // Shortest angle wrap-around interpolation
     expect(lerpAngle(Math.PI - 0.1, -Math.PI + 0.1, 0.5)).toBeCloseTo(Math.PI, 1);
 
-    expect(getSkyDirectionalLightConfig('morning').intensity).toBe(1.35);
+    expect(getSkyDirectionalLightConfig('morning').intensity).toBe(1.52);
     expect(getSkyDirectionalLightConfig('sunset').color).toBe('#fb923c');
-    expect(getSkyDirectionalLightConfig('night').intensity).toBe(0.55);
-    expect(getSkyDirectionalLightConfig('day').color).toBe('#ffffff');
+    expect(getSkyDirectionalLightConfig('night').intensity).toBe(0.68);
+    expect(getSkyDirectionalLightConfig('day').color).toBe('#fff6d6');
 
     const sound = new SoundManager();
     sound.setCustomBgmUrl('https://example.com/music.mp3');

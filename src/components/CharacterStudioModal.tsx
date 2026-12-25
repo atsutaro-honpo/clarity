@@ -180,16 +180,19 @@ export const CharacterStudioModal: React.FC<CharacterStudioModalProps> = ({
     const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 50);
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
     renderer.setSize(width, height);
     mount.innerHTML = '';
     mount.appendChild(renderer.domElement);
 
-    const amb = new THREE.AmbientLight('#cbd5e1', 0.9);
-    const keyLight = new THREE.DirectionalLight('#ffffff', 1.45);
-    keyLight.position.set(3.5, 5, 4);
-    const rimLight = new THREE.DirectionalLight('#38bdf8', 0.7);
-    rimLight.position.set(-4, 2, -3);
-    scene.add(amb, keyLight, rimLight);
+    const amb = new THREE.AmbientLight('#e0f2fe', 0.65);
+    const hemi = new THREE.HemisphereLight('#bae6fd', '#86efac', 0.68);
+    const keyLight = new THREE.DirectionalLight('#fff6d6', 1.75);
+    keyLight.position.set(3.5, 5.5, 4.2);
+    const rimLight = new THREE.DirectionalLight('#38bdf8', 0.85);
+    rimLight.position.set(-4, 2.5, -3.5);
+    scene.add(amb, hemi, keyLight, rimLight);
 
     const pedestal = new THREE.Mesh(
       new THREE.CylinderGeometry(1.15, 1.25, 0.14, 28),

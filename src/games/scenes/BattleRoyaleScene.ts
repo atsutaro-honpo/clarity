@@ -723,10 +723,23 @@ export function createMiniBattleRoyaleScene(): SceneJSON {
     emissive: '#06b6d4',
     emissiveIntensity: 0.35,
   });
+  // ピニャータ風フリンジ帯（静的・非発光のため StaticBatch に自動集約）
+  part('Llama Fringe Upper', 'decor', lx, 1.88, lz, 1.42, 0.24, 1.9, '#7e22ce', { isTrigger: true });
+  part('Llama Fringe Mid', 'decor', lx, 1.42, lz, 1.46, 0.24, 1.92, '#c026d3', { isTrigger: true });
+  part('Llama Fringe Lower', 'decor', lx, 1.05, lz, 1.48, 0.22, 1.94, '#38bdf8', { isTrigger: true });
+  part('Llama Saddle Trim F', 'decor', lx, 1.98, lz - 0.05, 1.54, 0.14, 0.98, '#facc15', { isTrigger: true });
+  part('Llama Saddle Trim B', 'decor', lx, 1.24, lz - 0.05, 1.54, 0.12, 0.98, '#facc15', { isTrigger: true });
   part('Llama Neck', 'decor', lx, 2.55, lz + 0.65, 0.65, 1.25, 0.65, '#c026d3', { isTrigger: true });
+  part('Llama Neck Fringe', 'decor', lx, 2.68, lz + 0.65, 0.74, 0.22, 0.74, '#38bdf8', { isTrigger: true });
   part('Llama Head', 'decor', lx, 3.15, lz + 0.95, 0.72, 0.62, 1.05, '#a855f7', { isTrigger: true });
+  part('Llama Snout', 'decor', lx, 3.04, lz + 1.52, 0.48, 0.36, 0.34, '#e9d5ff', { isTrigger: true });
+  part('Llama Nose', 'decor', lx, 3.12, lz + 1.7, 0.2, 0.12, 0.08, '#1e293b', { isTrigger: true });
   for (const earX of [-0.22, 0.22]) {
     part('Llama Ear', 'decor', lx + earX, 3.65, lz + 0.72, 0.16, 0.52, 0.22, '#f0abfc', { isTrigger: true });
+  }
+  for (const eyeSide of [-1, 1] as const) {
+    part('Llama Eye White', 'decor', lx + eyeSide * 0.37, 3.24, lz + 1.16, 0.06, 0.22, 0.22, '#f8fafc', { isTrigger: true });
+    part('Llama Eye Pupil', 'decor', lx + eyeSide * 0.4, 3.23, lz + 1.2, 0.04, 0.13, 0.13, '#0f172a', { isTrigger: true });
   }
   for (const legX of [-0.42, 0.42]) {
     for (const legZ of [-0.58, 0.58]) {
@@ -1053,6 +1066,23 @@ export function createMiniBattleRoyaleScene(): SceneJSON {
   player.transform.y = 24.9;
   player.transform.z = 14;
   player.gravityScale = 0;
+  player.renderable.character = {
+    presetId: 'br_hero',
+    proportions: 'heroic',
+    skinColor: '#f5c7a3',
+    shirtColor: '#2563eb',
+    pantsColor: '#1e293b',
+    shoeColor: '#f8fafc',
+    accentColor: '#38bdf8',
+    hairColor: '#f59e0b',
+    eyeColor: '#0f172a',
+    faceStyle: 'determined',
+    hatStyle: 'back_cap',
+    accessory: 'backpack',
+    headScale: 1.0,
+    bodyWidth: 1.0,
+    limbLength: 1.0,
+  };
 
   return {
     version: 2,

@@ -28,6 +28,12 @@ export type CharacterAccessoryStyle =
 
 export type CharacterAnimPreviewMode = 'auto' | 'idle' | 'walk' | 'run' | 'jump';
 
+export interface CharacterActionPose {
+  upperBody?: 'none' | 'aim' | 'glide';
+  aimPitch?: number;
+  recoil?: number;
+}
+
 export type CharacterProportions = 'blocky' | 'heroic' | 'beast' | 'animal';
 
 export interface CharacterAppearance {
@@ -518,6 +524,23 @@ function createCharacterFaceTexture(appearance: CharacterAppearance): THREE.Text
   ctx.lineJoin = 'round';
 
   if (appearance.faceStyle === 'visor') {
+    ctx.fillStyle = '#020617';
+    ctx.beginPath();
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(18, 82, 220, 74, 36);
+    } else {
+      ctx.rect(18, 82, 220, 74);
+    }
+    ctx.fill();
+
+    // メタリック上部リムハイライト
+    ctx.strokeStyle = 'rgba(226,232,240,0.45)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(46, 87);
+    ctx.lineTo(210, 87);
+    ctx.stroke();
+
     ctx.fillStyle = '#0f172a';
     ctx.beginPath();
     if (typeof ctx.roundRect === 'function') {
@@ -536,13 +559,18 @@ function createCharacterFaceTexture(appearance: CharacterAppearance): THREE.Text
     }
     ctx.fill();
 
-    // グロー反射ハイライト
-    ctx.fillStyle = 'rgba(255,255,255,0.68)';
+    // デュアル反射バー & ハイライト
+    ctx.fillStyle = 'rgba(255,255,255,0.72)';
     ctx.beginPath();
-    ctx.ellipse(82, 112, 26, 7, -0.14, 0, Math.PI * 2);
+    ctx.ellipse(80, 111, 28, 7, -0.14, 0, Math.PI * 2);
     ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.42)';
     ctx.beginPath();
-    ctx.ellipse(190, 126, 10, 4, -0.14, 0, Math.PI * 2);
+    ctx.ellipse(142, 121, 18, 4.5, -0.14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.65)';
+    ctx.beginPath();
+    ctx.ellipse(190, 126, 11, 4, -0.14, 0, Math.PI * 2);
     ctx.fill();
   } else if (appearance.faceStyle === 'cyclops') {
     // 大きな丸いひとつ目
@@ -580,30 +608,61 @@ function createCharacterFaceTexture(appearance: CharacterAppearance): THREE.Text
     ctx.quadraticCurveTo(128, 198, 156, 182);
     ctx.stroke();
   } else {
-    // 両目（丸みのある白目・瞳・大小ハイライト）
+    // 両目（上まつ毛ライン・グラデーション調虹彩・下部三日月ハイライト・デュアルキャッチライト）
     const eyeCenters = [78, 178] as const;
     for (const cx of eyeCenters) {
+      const ix = cx + (cx < 128 ? 4 : -4);
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
       ctx.ellipse(cx, 118, 28, 30, 0, 0, Math.PI * 2);
       ctx.fill();
 
+      // 虹彩ベース
       ctx.fillStyle = appearance.eyeColor;
       ctx.beginPath();
-      ctx.ellipse(cx + (cx < 128 ? 4 : -4), 120, 19, 23, 0, 0, Math.PI * 2);
+      ctx.ellipse(ix, 120, 19, 23, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = 'rgba(15,23,42,0.55)';
+      // 虹彩上部の陰影
+      ctx.fillStyle = 'rgba(15,23,42,0.28)';
       ctx.beginPath();
-      ctx.arc(cx + (cx < 128 ? 4 : -4), 122, 9.5, 0, Math.PI * 2);
+      ctx.ellipse(ix, 112, 16, 12, 0, Math.PI, Math.PI * 2);
       ctx.fill();
 
+      // 虹彩下部の三日月リムハイライト
+      ctx.fillStyle = 'rgba(255,255,255,0.48)';
+      ctx.beginPath();
+      ctx.ellipse(ix, 134, 12, 5.5, 0, 0, Math.PI);
+      ctx.fill();
+
+      // 瞳孔
+      ctx.fillStyle = 'rgba(15,23,42,0.68)';
+      ctx.beginPath();
+      ctx.arc(ix, 121, 9.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // デュアルキャッチライト
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
       ctx.arc(cx - 5, 108, 7.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.beginPath();
       ctx.arc(cx + 10, 130, 3.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 上まつ毛アウトラインアーク
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 6.5;
+      ctx.beginPath();
+      ctx.ellipse(cx, 116, 29, 28, 0, Math.PI * 1.12, Math.PI * 1.88);
+      ctx.stroke();
+    }
+
+    // cat以外の控えめな鼻の印
+    if (appearance.faceStyle !== 'cat') {
+      ctx.fillStyle = 'rgba(120,53,15,0.26)';
+      ctx.beginPath();
+      ctx.ellipse(128, 152, 5.5, 3.5, 0, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -1325,12 +1384,18 @@ export function buildCharacterRig(
     : Math.max(0.16, 0.21 * (0.85 + (a.bodyWidth - 1) * 0.5));
   const headSize = (isHeroic ? 0.24 : 0.48) * a.headScale;
 
-  const skinMat = makeMat(a.skinColor);
-  const shirtMat = makeMat(a.shirtColor);
-  const pantsMat = makeMat(a.pantsColor);
-  const shoeMat = makeMat(a.shoeColor, { roughness: 0.7 });
-  const accentMat = makeMat(a.accentColor, { emissive: a.accentColor, emissiveIntensity: 0.15 });
-  const hairMat = makeMat(a.hairColor, { roughness: 0.75 });
+  const skinMat = makeMat(a.skinColor, { roughness: 0.48, metalness: 0.04 });
+  const shirtMat = makeMat(a.shirtColor, { roughness: 0.46, metalness: 0.14 });
+  const pantsMat = makeMat(a.pantsColor, { roughness: 0.56, metalness: 0.12 });
+  const shoeMat = makeMat(a.shoeColor, { roughness: 0.62, metalness: 0.12 });
+  const soleMat = makeMat('#0f172a', { roughness: 0.78, metalness: 0.1 });
+  const accentMat = makeMat(a.accentColor, {
+    emissive: a.accentColor,
+    emissiveIntensity: 0.22,
+    metalness: 0.35,
+    roughness: 0.32,
+  });
+  const hairMat = makeMat(a.hairColor, { roughness: 0.68, metalness: 0.08 });
 
   // 胴体（ブロック調: 角丸フォルム / 8頭身: くびれ・肩幅のある軽量テーパー形状）
   const hipY = legLen;
@@ -1341,6 +1406,51 @@ export function buildCharacterRig(
     chestGeo.scale(1, 1, (torsoD * 1.15) / Math.max(0.01, torsoW));
     const chestMesh = new THREE.Mesh(chestGeo, shirtMat);
     chestMesh.position.y = hipY + torsoH * 0.68;
+
+    // 襟（立ち襟）＆ジャケット左右ラペル
+    const collar = new THREE.Mesh(
+      new THREE.CylinderGeometry(torsoW * 0.29, torsoW * 0.33, 0.085, 16),
+      shirtMat
+    );
+    collar.position.set(0, hipY + torsoH - 0.01, -0.01);
+    const collarTrim = new THREE.Mesh(
+      new THREE.TorusGeometry(torsoW * 0.29, 0.016, 8, 18),
+      accentMat
+    );
+    collarTrim.rotation.x = Math.PI * 0.5;
+    collarTrim.position.set(0, hipY + torsoH + 0.025, -0.01);
+    for (const side of [-1, 1] as const) {
+      const lapel = new THREE.Mesh(
+        new RoundedBoxGeometry(0.068, 0.22, 0.045, 2, 0.014),
+        pantsMat
+      );
+      lapel.position.set(side * torsoW * 0.14, hipY + torsoH * 0.78, torsoD * 0.54);
+      lapel.rotation.z = side * -0.26;
+      lapel.rotation.x = -0.1;
+      bodyGroup.add(lapel);
+    }
+
+    // 胸の中央エンブレム（ダイヤ型発光アクセント）
+    const emblem = new THREE.Mesh(
+      new RoundedBoxGeometry(0.085, 0.085, 0.04, 2, 0.012),
+      accentMat
+    );
+    emblem.rotation.z = Math.PI * 0.25;
+    emblem.position.set(0, hipY + torsoH * 0.72, torsoD * 0.58);
+
+    // 斜め掛けタクティカルハーネス（胸ベルト）
+    const harness = new THREE.Mesh(
+      new THREE.BoxGeometry(0.055, torsoH * 0.66, torsoD * 1.18),
+      pantsMat
+    );
+    harness.position.set(0, hipY + torsoH * 0.66, 0.004);
+    harness.rotation.z = 0.54;
+    const harnessBuckle = new THREE.Mesh(
+      new RoundedBoxGeometry(0.072, 0.052, 0.042, 2, 0.01),
+      makeMat('#e2e8f0', { metalness: 0.78, roughness: 0.24 })
+    );
+    harnessBuckle.position.set(-torsoW * 0.08, hipY + torsoH * 0.76, torsoD * 0.6);
+
     const waistH = torsoH * 0.44;
     const waistGeo = new THREE.CylinderGeometry(torsoW * 0.37, torsoW * 0.46, waistH, 16);
     waistGeo.scale(1, 1, (torsoD * 1.05) / Math.max(0.01, torsoW));
@@ -1353,17 +1463,28 @@ export function buildCharacterRig(
     strap.scale.set(1, 1, (torsoD * 1.16) / Math.max(0.01, torsoW));
     strap.position.y = hipY + torsoH * 0.42;
     const buckle = new THREE.Mesh(
-      new RoundedBoxGeometry(0.09, 0.065, 0.04, 2, 0.012),
-      makeMat('#e2e8f0', { metalness: 0.75, roughness: 0.28 })
+      new RoundedBoxGeometry(0.095, 0.068, 0.044, 2, 0.012),
+      makeMat('#e2e8f0', { metalness: 0.78, roughness: 0.25 })
     );
-    buckle.position.set(0, hipY + torsoH * 0.42, torsoD * 0.56);
+    buckle.position.set(0, hipY + torsoH * 0.42, torsoD * 0.57);
     const pouch = new THREE.Mesh(
-      new THREE.SphereGeometry(0.062, 10, 8),
-      makeMat('#c08457', { roughness: 0.75 })
+      new THREE.SphereGeometry(0.064, 10, 8),
+      makeMat('#c08457', { roughness: 0.72 })
     );
     pouch.scale.set(0.9, 1.15, 0.85);
     pouch.position.set(torsoW * 0.45, hipY + 0.14, torsoD * 0.12);
-    bodyGroup.add(chestMesh, waistMesh, strap, buckle, pouch);
+    bodyGroup.add(
+      chestMesh,
+      collar,
+      collarTrim,
+      emblem,
+      harness,
+      harnessBuckle,
+      waistMesh,
+      strap,
+      buckle,
+      pouch
+    );
   } else {
     const torsoRadius = Math.min(torsoW, torsoD) * 0.42;
     const torsoMesh = new THREE.Mesh(
@@ -1384,6 +1505,7 @@ export function buildCharacterRig(
   // 頭（角のない滑らかな球体）
   const neckY = hipY + torsoH;
   const headPivot = new THREE.Group();
+  headPivot.rotation.order = 'YXZ';
   headPivot.position.set(0, neckY, 0);
   bodyGroup.add(headPivot);
 
@@ -1399,6 +1521,19 @@ export function buildCharacterRig(
   const headMesh = new THREE.Mesh(headGeo, skinMat);
   headMesh.position.y = headCenterY;
   headPivot.add(headMesh);
+
+  // 3Dの耳（ヘルメット装着時以外）
+  if (a.hatStyle !== 'helmet') {
+    for (const side of [-1, 1] as const) {
+      const ear = new THREE.Mesh(
+        new THREE.SphereGeometry(headRadius * 0.22, 10, 8),
+        skinMat
+      );
+      ear.scale.set(0.55, 0.95, 0.8);
+      ear.position.set(side * headRadius * 0.95, headCenterY - headRadius * 0.04, 0.01);
+      headPivot.add(ear);
+    }
+  }
 
   // 顔パッチ（+Z 方向の前面球面に密着した透過アンチエイリアス顔テクスチャ）
   const faceTex = createCharacterFaceTexture(a);
@@ -1456,6 +1591,40 @@ export function buildCharacterRig(
       );
       headPivot.add(bang);
     }
+
+    // 立体ヘア房・もみあげ（hatStyle === 'none'）
+    if (a.hatStyle === 'none') {
+      for (const side of [-1, 1] as const) {
+        const crownLock = new THREE.Mesh(
+          new THREE.ConeGeometry(headRadius * 0.24, headSize * 0.4, 8),
+          hairMat
+        );
+        crownLock.position.set(
+          side * headRadius * 0.34,
+          headCenterY + headRadius * 1.06,
+          -headRadius * 0.1
+        );
+        crownLock.rotation.z = side * -0.45;
+        crownLock.rotation.x = -0.35;
+        headPivot.add(crownLock);
+
+        const sideburn = new THREE.Mesh(
+          new THREE.CapsuleGeometry(headRadius * 0.11, headSize * 0.22, 4, 8),
+          hairMat
+        );
+        sideburn.position.set(side * headRadius * 0.85, headCenterY + headRadius * 0.02, headRadius * 0.38);
+        sideburn.rotation.z = side * 0.14;
+        headPivot.add(sideburn);
+      }
+      const topTuft = new THREE.Mesh(
+        new THREE.ConeGeometry(headRadius * 0.22, headSize * 0.46, 8),
+        hairMat
+      );
+      topTuft.position.set(0.02, headCenterY + headRadius * 1.12, headRadius * 0.12);
+      topTuft.rotation.x = -0.52;
+      topTuft.rotation.z = -0.22;
+      headPivot.add(topTuft);
+    }
   }
 
   // 帽子／頭飾り（すべて滑らかな曲面）
@@ -1470,7 +1639,24 @@ export function buildCharacterRig(
     const brim = new THREE.Mesh(brimGeo, accentMat);
     brim.position.set(0, headCenterY + headRadius * 0.34, headRadius * 0.68);
     brim.rotation.x = 0.08;
-    headPivot.add(capDome, brim);
+
+    const capButton = new THREE.Mesh(
+      new THREE.SphereGeometry(headRadius * 0.12, 10, 8),
+      shirtMat
+    );
+    capButton.scale.set(1, 0.6, 1);
+    capButton.position.set(0, headCenterY + headRadius * 1.08, -headRadius * 0.02);
+    headPivot.add(capDome, brim, capButton);
+
+    for (const side of [-1, 1] as const) {
+      const templeLock = new THREE.Mesh(
+        new THREE.CapsuleGeometry(headRadius * 0.1, headSize * 0.18, 4, 8),
+        hairMat
+      );
+      templeLock.position.set(side * headRadius * 0.86, headCenterY + headRadius * 0.12, headRadius * 0.34);
+      templeLock.rotation.z = side * 0.18;
+      headPivot.add(templeLock);
+    }
   } else if (a.hatStyle === 'back_cap') {
     const capDomeGeo = new THREE.SphereGeometry(headRadius * 1.08, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.5);
     const capDome = new THREE.Mesh(capDomeGeo, accentMat);
@@ -1482,7 +1668,24 @@ export function buildCharacterRig(
     const backBrim = new THREE.Mesh(backBrimGeo, accentMat);
     backBrim.position.set(0, headCenterY + headRadius * 0.34, -headRadius * 0.7);
     backBrim.rotation.x = -0.1;
-    headPivot.add(capDome, backBrim);
+
+    const capButton = new THREE.Mesh(
+      new THREE.SphereGeometry(headRadius * 0.12, 10, 8),
+      shirtMat
+    );
+    capButton.scale.set(1, 0.6, 1);
+    capButton.position.set(0, headCenterY + headRadius * 1.06, -headRadius * 0.02);
+    headPivot.add(capDome, backBrim, capButton);
+
+    for (const side of [-1, 1] as const) {
+      const templeLock = new THREE.Mesh(
+        new THREE.CapsuleGeometry(headRadius * 0.1, headSize * 0.18, 4, 8),
+        hairMat
+      );
+      templeLock.position.set(side * headRadius * 0.86, headCenterY + headRadius * 0.12, headRadius * 0.34);
+      templeLock.rotation.z = side * 0.18;
+      headPivot.add(templeLock);
+    }
 
     // 8頭身キャラ向けの軽量おさげ（左右ツインテール）
     if (isHeroic) {
@@ -1506,7 +1709,32 @@ export function buildCharacterRig(
     stripe.rotation.y = Math.PI * 0.5;
     stripe.rotation.z = Math.PI * 0.025;
     stripe.position.set(0, headCenterY + headRadius * 0.12, 0);
-    headPivot.add(shell, stripe);
+
+    // 眉アーマーリッジ
+    const browRidge = new THREE.Mesh(
+      new RoundedBoxGeometry(headRadius * 1.48, headRadius * 0.22, headRadius * 0.36, 2, headRadius * 0.06),
+      makeMat(a.shirtColor, { roughness: 0.26, metalness: 0.42 })
+    );
+    browRidge.position.set(0, headCenterY + headRadius * 0.36, headRadius * 0.96);
+    browRidge.rotation.x = 0.14;
+    headPivot.add(shell, stripe, browRidge);
+
+    // タクティカルサイドイヤーポッド
+    for (const side of [-1, 1] as const) {
+      const pod = new THREE.Mesh(
+        new THREE.CylinderGeometry(headRadius * 0.28, headRadius * 0.32, headRadius * 0.24, 14),
+        pantsMat
+      );
+      pod.rotation.z = Math.PI * 0.5;
+      pod.position.set(side * headRadius * 1.14, headCenterY + headRadius * 0.08, 0);
+      const podRing = new THREE.Mesh(
+        new THREE.TorusGeometry(headRadius * 0.2, headRadius * 0.04, 8, 16),
+        accentMat
+      );
+      podRing.rotation.y = Math.PI * 0.5;
+      podRing.position.set(side * headRadius * 1.25, headCenterY + headRadius * 0.08, 0);
+      headPivot.add(pod, podRing);
+    }
   } else if (a.hatStyle === 'crown') {
     const ringGeo = new THREE.CylinderGeometry(headRadius * 0.8, headRadius * 0.72, headSize * 0.16, 24);
     const ring = new THREE.Mesh(ringGeo, makeMat(a.accentColor, { emissive: a.accentColor, emissiveIntensity: 0.25, metalness: 0.75, roughness: 0.25 }));
@@ -1591,6 +1819,7 @@ export function buildCharacterRig(
 
   const createArm = (side: -1 | 1): THREE.Group => {
     const pivot = new THREE.Group();
+    pivot.rotation.order = 'YXZ';
     pivot.position.set(side * armOffsetX, shoulderY, 0);
     const shoulder = new THREE.Mesh(
       new THREE.SphereGeometry(limbW * 0.56, 14, 12),
@@ -1615,12 +1844,40 @@ export function buildCharacterRig(
     forearm.position.y = -armLen * 0.56;
     pivot.add(shoulder, sleeve, forearm, hand);
     if (isHeroic) {
+      // 肩アーマー（ポールドロン）＆アクセントトリム
+      const pauldron = new THREE.Mesh(
+        new THREE.SphereGeometry(limbW * 0.74, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58),
+        pantsMat
+      );
+      pauldron.scale.set(1.18, 0.85, 1.08);
+      pauldron.position.set(side * limbW * 0.16, limbW * 0.12, 0);
+      pauldron.rotation.z = side * -0.4;
+      const pauldronTrim = new THREE.Mesh(
+        new THREE.TorusGeometry(limbW * 0.66, 0.015, 8, 16),
+        accentMat
+      );
+      pauldronTrim.rotation.x = Math.PI * 0.5;
+      pauldronTrim.rotation.y = side * -0.4;
+      pauldronTrim.position.set(side * limbW * 0.16, -limbW * 0.02, 0);
+
+      // タクティカルブレーサー＆カフスリング
+      const bracer = new THREE.Mesh(
+        new THREE.CylinderGeometry(limbW * 0.49, limbW * 0.51, 0.13, 12),
+        pantsMat
+      );
+      bracer.position.y = -armLen * 0.64;
+      const cuffRing = new THREE.Mesh(
+        new THREE.TorusGeometry(limbW * 0.5, 0.014, 8, 14),
+        accentMat
+      );
+      cuffRing.rotation.x = Math.PI * 0.5;
+      cuffRing.position.y = -armLen * 0.57;
       const glove = new THREE.Mesh(
         new THREE.CylinderGeometry(limbW * 0.47, limbW * 0.49, 0.08, 12),
         pantsMat
       );
-      glove.position.y = -armLen * 0.72;
-      pivot.add(glove);
+      glove.position.y = -armLen * 0.74;
+      pivot.add(pauldron, pauldronTrim, bracer, cuffRing, glove);
     }
     bodyGroup.add(pivot);
     return pivot;
@@ -1653,12 +1910,35 @@ export function buildCharacterRig(
     shoe.position.set(0, -legLen + shoeH * 0.5, limbW * 0.14);
     pivot.add(hipJoint, pant, shoe);
     if (isHeroic) {
+      // 立体ニーパッド
+      const kneePad = new THREE.Mesh(
+        new RoundedBoxGeometry(limbW * 0.88, legLen * 0.11, 0.06, 2, 0.018),
+        accentMat
+      );
+      kneePad.position.set(0, -legLen * 0.48, pantRadius * 0.92);
+
+      // 厚底コントラストソール＆2トーンヒール/タンタブ
+      const sole = new THREE.Mesh(
+        new RoundedBoxGeometry(limbW * 1.2, shoeH * 0.34, limbW * 1.56, 2, shoeH * 0.1),
+        soleMat
+      );
+      sole.position.set(0, -legLen + shoeH * 0.17, limbW * 0.14);
+      const heelTab = new THREE.Mesh(
+        new RoundedBoxGeometry(limbW * 0.62, shoeH * 0.6, 0.045, 2, 0.012),
+        accentMat
+      );
+      heelTab.position.set(0, -legLen + shoeH * 0.9, -limbW * 0.54);
+      const tongueTab = new THREE.Mesh(
+        new RoundedBoxGeometry(limbW * 0.58, shoeH * 0.42, 0.05, 2, 0.012),
+        accentMat
+      );
+      tongueTab.position.set(0, -legLen + shoeH * 1.18, limbW * 0.45);
       const bootShaft = new THREE.Mesh(
         new THREE.CylinderGeometry(limbW * 0.56, limbW * 0.52, legLen * 0.14, 12),
         shoeMat
       );
       bootShaft.position.y = -legLen + shoeH + legLen * 0.05;
-      pivot.add(bootShaft);
+      pivot.add(kneePad, sole, heelTab, tongueTab, bootShaft);
       if (side === -1) {
         const thighStrap = new THREE.Mesh(
           new THREE.CylinderGeometry(limbW * 0.55, limbW * 0.55, 0.045, 12),
@@ -1695,6 +1975,17 @@ export function buildCharacterRig(
     );
     capeMesh.position.set(0, -capeH * 0.5, -0.02);
     capePivot.add(capeMesh);
+    // マント留め金具（左右ツインクラスプ）
+    const claspMat = makeMat('#f8fafc', { metalness: 0.78, roughness: 0.22 });
+    for (const side of [-1, 1] as const) {
+      const clasp = new THREE.Mesh(
+        new THREE.SphereGeometry(0.045, 10, 8),
+        claspMat
+      );
+      clasp.scale.set(1.1, 0.85, 0.65);
+      clasp.position.set(side * torsoW * 0.34, 0.01, 0.03);
+      capePivot.add(clasp);
+    }
     bodyGroup.add(capePivot);
   } else if (a.accessory === 'backpack') {
     const pack = new THREE.Mesh(
@@ -1702,6 +1993,19 @@ export function buildCharacterRig(
       pantsMat
     );
     pack.position.set(0, torsoCenterY, -torsoD * 0.5 - 0.1);
+    const topHandle = new THREE.Mesh(
+      new THREE.TorusGeometry(torsoW * 0.16, 0.018, 8, 14, Math.PI),
+      accentMat
+    );
+    topHandle.position.set(0, torsoCenterY + torsoH * 0.38, -torsoD * 0.5 - 0.09);
+    for (const side of [-1, 1] as const) {
+      const packStrap = new THREE.Mesh(
+        new THREE.BoxGeometry(0.055, torsoH * 0.68, torsoD * 1.18),
+        hairMat
+      );
+      packStrap.position.set(side * torsoW * 0.28, torsoCenterY + 0.04, -0.02);
+      bodyGroup.add(packStrap);
+    }
     const thrusterL = new THREE.Mesh(
       new THREE.CylinderGeometry(0.065, 0.09, 0.24, 14),
       hairMat
@@ -1715,7 +2019,7 @@ export function buildCharacterRig(
     );
     core.scale.set(1, 1, 0.55);
     core.position.set(0, torsoCenterY + 0.04, -torsoD * 0.5 - 0.24);
-    bodyGroup.add(pack, thrusterL, thrusterR, core);
+    bodyGroup.add(pack, topHandle, thrusterL, thrusterR, core);
   } else if (a.accessory === 'sword') {
     const hilt = new THREE.Mesh(
       new THREE.CylinderGeometry(0.038, 0.042, 0.26, 12),
@@ -1794,8 +2098,48 @@ export function animateCharacterRig(
   speedXZ: number,
   vy: number,
   grounded: boolean,
-  modeOverride: CharacterAnimPreviewMode = 'auto'
+  modeOverride: CharacterAnimPreviewMode = 'auto',
+  pose?: CharacterActionPose
 ): void {
+  // 副軸を毎フレーム初期化し、aim / glide から通常アニメへ戻った際の残留回転を防ぐ
+  rig.bodyGroup.rotation.y = 0;
+  rig.bodyGroup.rotation.z = 0;
+  rig.headPivot.rotation.y = 0;
+  rig.headPivot.rotation.z = 0;
+  rig.leftArmPivot.rotation.y = 0;
+  rig.leftArmPivot.rotation.z = 0;
+  rig.rightArmPivot.rotation.y = 0;
+  rig.rightArmPivot.rotation.z = 0;
+  rig.leftLegPivot.rotation.y = 0;
+  rig.leftLegPivot.rotation.z = 0;
+  rig.rightLegPivot.rotation.y = 0;
+  rig.rightLegPivot.rotation.z = 0;
+
+  if (pose?.upperBody === 'glide') {
+    const sway = Math.sin(time * 2.6) * 0.08;
+    const kick = Math.sin(time * 4.2) * 0.09;
+    rig.leftArmPivot.rotation.set(-2.68, 0, -0.16);
+    rig.rightArmPivot.rotation.set(-2.68, 0, 0.16);
+    rig.leftLegPivot.rotation.set(0.36 + kick, 0, -0.05);
+    rig.rightLegPivot.rotation.set(0.22 - kick, 0, 0.05);
+    rig.bodyGroup.position.y = rig.baseBodyY + Math.sin(time * 3.1) * 0.03;
+    rig.bodyGroup.rotation.set(0.28, 0, sway);
+    rig.headPivot.rotation.x = -0.18;
+    if (rig.capePivot) {
+      rig.capePivot.rotation.x = 0.86 + Math.sin(time * 8) * 0.1;
+    }
+    if (rig.leftWingPivot && rig.rightWingPivot) {
+      const flap = Math.sin(time * 12) * 0.35;
+      rig.leftWingPivot.rotation.y = 0.3 + flap;
+      rig.rightWingPivot.rotation.y = -0.3 - flap;
+    }
+    if (rig.tailPivot) {
+      rig.tailPivot.rotation.y = Math.sin(time * 6) * 0.2;
+      rig.tailPivot.rotation.x = -0.18;
+    }
+    return;
+  }
+
   let mode: Exclude<CharacterAnimPreviewMode, 'auto'>;
   if (modeOverride !== 'auto') {
     mode = modeOverride;
@@ -1827,10 +2171,7 @@ export function animateCharacterRig(
       rig.tailPivot.rotation.y = Math.sin(time * 10) * 0.25;
       rig.tailPivot.rotation.x = -0.25;
     }
-    return;
-  }
-
-  if (mode === 'walk' || mode === 'run') {
+  } else if (mode === 'walk' || mode === 'run') {
     const isRun = mode === 'run';
     const freq = isRun ? 13 : 8.5;
     const amp = isRun ? 0.95 : 0.62;
@@ -1842,7 +2183,12 @@ export function animateCharacterRig(
     rig.leftLegPivot.rotation.x = -swing;
     rig.rightLegPivot.rotation.x = swing;
     rig.bodyGroup.position.y = rig.baseBodyY + Math.abs(Math.cos(phase)) * (isRun ? 0.08 : 0.04);
-    rig.bodyGroup.rotation.x = isRun ? 0.12 : 0.04;
+    rig.bodyGroup.rotation.x = isRun ? 0.15 : 0.04;
+    if (!rig.tailPivot) {
+      rig.bodyGroup.rotation.y = Math.sin(phase) * (isRun ? 0.08 : 0.035);
+      rig.leftArmPivot.rotation.z = -0.05;
+      rig.rightArmPivot.rotation.z = 0.05;
+    }
     rig.headPivot.rotation.x = isRun ? -0.08 : 0;
     if (rig.capePivot) {
       rig.capePivot.rotation.x = (isRun ? 0.62 : 0.34) + Math.sin(phase * 1.4) * 0.09;
@@ -1856,29 +2202,39 @@ export function animateCharacterRig(
       rig.tailPivot.rotation.y = Math.sin(phase) * (isRun ? 0.38 : 0.26);
       rig.tailPivot.rotation.x = isRun ? 0.1 : 0;
     }
-    return;
+  } else {
+    // idle
+    const breath = Math.sin(time * 2.4);
+    rig.leftArmPivot.rotation.x = breath * 0.06;
+    rig.rightArmPivot.rotation.x = -breath * 0.06;
+    rig.leftLegPivot.rotation.x = 0;
+    rig.rightLegPivot.rotation.x = 0;
+    rig.bodyGroup.position.y = rig.baseBodyY + Math.max(0, breath) * 0.018;
+    rig.bodyGroup.rotation.x = 0;
+    rig.headPivot.rotation.x = breath * 0.025;
+    if (rig.capePivot) {
+      rig.capePivot.rotation.x = 0.08 + Math.sin(time * 2) * 0.03;
+    }
+    if (rig.leftWingPivot && rig.rightWingPivot) {
+      const flap = Math.sin(time * 3.5) * 0.12;
+      rig.leftWingPivot.rotation.y = 0.15 + flap;
+      rig.rightWingPivot.rotation.y = -0.15 - flap;
+    }
+    if (rig.tailPivot) {
+      rig.tailPivot.rotation.y = Math.sin(time * 2.2) * 0.18;
+      rig.tailPivot.rotation.x = 0;
+    }
   }
 
-  // idle
-  const breath = Math.sin(time * 2.4);
-  rig.leftArmPivot.rotation.x = breath * 0.06;
-  rig.rightArmPivot.rotation.x = -breath * 0.06;
-  rig.leftLegPivot.rotation.x = 0;
-  rig.rightLegPivot.rotation.x = 0;
-  rig.bodyGroup.position.y = rig.baseBodyY + Math.max(0, breath) * 0.018;
-  rig.bodyGroup.rotation.x = 0;
-  rig.headPivot.rotation.x = breath * 0.025;
-  if (rig.capePivot) {
-    rig.capePivot.rotation.x = 0.08 + Math.sin(time * 2) * 0.03;
-  }
-  if (rig.leftWingPivot && rig.rightWingPivot) {
-    const flap = Math.sin(time * 3.5) * 0.12;
-    rig.leftWingPivot.rotation.y = 0.15 + flap;
-    rig.rightWingPivot.rotation.y = -0.15 - flap;
-  }
-  if (rig.tailPivot) {
-    rig.tailPivot.rotation.y = Math.sin(time * 2.2) * 0.18;
-    rig.tailPivot.rotation.x = 0;
+  // 上半身のみエイムポーズを上書きし、脚の移動アニメは維持する
+  if (pose?.upperBody === 'aim') {
+    const pitch = Math.max(-0.9, Math.min(0.9, pose.aimPitch ?? 0));
+    const kick = Math.max(0, Math.min(1, pose.recoil ?? 0));
+    // 肩越しTPSでカメラ側（+X world = hero local -X）の leftArmPivot で銃を構え、rightArmPivot で前方を支える
+    rig.leftArmPivot.rotation.set(-1.46 - pitch + kick * 0.26, 0.08, -0.04);
+    rig.rightArmPivot.rotation.set(-1.34 - pitch + kick * 0.2, -0.48, 0.08);
+    rig.headPivot.rotation.x = -pitch * 0.55;
+    rig.headPivot.rotation.y = -0.04;
   }
 }
 

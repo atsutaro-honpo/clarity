@@ -7,7 +7,9 @@ import {
   SKY_DEBUG_LAYERS,
   createSkyDome,
   disposeSkyDomeAssets,
+  getSkyDirectionalLightConfig,
   getSkyShaderSnippetLines,
+  getSkyStylizedFillConfig,
   getSkySunDirection,
   updateSkyDomeUniforms,
 } from '../renderer/SkyDome';
@@ -214,5 +216,28 @@ describe('SkyDome (sun/moon/clouds/IBL) & SurfaceTextures', () => {
     });
     expect(waterSnippet.some((l) => l.code.includes('uWaveScale = 2.1') && l.highlight)).toBe(true);
     expect(waterSnippet.some((l) => l.code.includes('waveGrad') && l.highlight)).toBe(true);
+  });
+
+  it('returns stylized directional, hemisphere, and rim light configs for every sky preset', () => {
+    const presets = ['day', 'morning', 'sunset', 'night', 'none'] as const;
+    for (const preset of presets) {
+      const dir = getSkyDirectionalLightConfig(preset);
+      expect(dir.color).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(dir.intensity).toBeGreaterThan(0.5);
+
+      const fill = getSkyStylizedFillConfig(preset);
+      expect(fill.ambientColor).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(fill.hemiSky).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(fill.hemiGround).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(fill.hemiIntensity).toBeGreaterThan(0.3);
+      expect(fill.rimColor).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(fill.rimIntensity).toBeGreaterThan(0.3);
+    }
+
+    const dayDir = getSkyDirectionalLightConfig('day');
+    const nightDir = getSkyDirectionalLightConfig('night');
+    expect(dayDir.intensity).toBeGreaterThan(nightDir.intensity);
+    expect(dayDir.color).toBe('#fff6d6');
+    expect(getSkyStylizedFillConfig('day').hemiGround).toBe('#86efac');
   });
 });

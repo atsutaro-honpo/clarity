@@ -56,6 +56,43 @@ describe('CharacterModel & ObjectBrowser helpers', () => {
     animateCharacterRig(rig, 0.7, 2, 6, false, 'jump');
     expect(rig.leftArmPivot.rotation.x).toBeLessThan(-1);
 
+    // aim pose: forward arms tracking pitch while keeping leg walk motion
+    animateCharacterRig(rig, 0.4, 5, 0, true, 'walk', {
+      upperBody: 'aim',
+      aimPitch: 0.25,
+      recoil: 0,
+    });
+    expect(rig.leftArmPivot.rotation.x).toBeLessThan(-1.5);
+    expect(rig.rightArmPivot.rotation.x).toBeLessThan(-1.4);
+    expect(Math.abs(rig.rightArmPivot.rotation.y)).toBeGreaterThan(0.3);
+    expect(Math.abs(rig.leftLegPivot.rotation.x)).toBeGreaterThan(0.05);
+
+    const aimPitchDown = rig.leftArmPivot.rotation.x;
+    animateCharacterRig(rig, 0.4, 0, 0, true, 'idle', {
+      upperBody: 'aim',
+      aimPitch: -0.25,
+      recoil: 0.8,
+    });
+    expect(rig.leftArmPivot.rotation.x).toBeGreaterThan(aimPitchDown);
+
+    // glide pose: overhead arms + forward lean
+    animateCharacterRig(rig, 0.5, 0, -2, false, 'auto', { upperBody: 'glide' });
+    expect(rig.leftArmPivot.rotation.x).toBeLessThan(-2.2);
+    expect(rig.rightArmPivot.rotation.x).toBeLessThan(-2.2);
+    expect(rig.bodyGroup.rotation.x).toBeGreaterThan(0.2);
+
+    // clean secondary axis reset on return to idle
+    animateCharacterRig(rig, 0.5, 0, 0, true, 'idle');
+    expect(rig.bodyGroup.rotation.y).toBe(0);
+    expect(rig.bodyGroup.rotation.z).toBe(0);
+    expect(rig.headPivot.rotation.y).toBe(0);
+    expect(rig.leftArmPivot.rotation.y).toBe(0);
+    expect(rig.leftArmPivot.rotation.z).toBe(0);
+    expect(rig.rightArmPivot.rotation.y).toBe(0);
+    expect(rig.rightArmPivot.rotation.z).toBe(0);
+    expect(rig.leftLegPivot.rotation.z).toBe(0);
+    expect(rig.rightLegPivot.rotation.z).toBe(0);
+
     expect(() => disposeCharacterRig(rig)).not.toThrow();
   });
 

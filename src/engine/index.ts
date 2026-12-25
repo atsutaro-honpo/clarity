@@ -29,6 +29,7 @@ export {
   type CharacterFaceStyle,
   type CharacterHatStyle,
   type CharacterAccessoryStyle,
+  type CharacterActionPose,
   type CharacterAnimPreviewMode,
 } from './core/CharacterModel';
 export {
@@ -319,12 +320,14 @@ export {
   disposeSkyDomeAssets,
   getSkyDirectionalLightConfig,
   getSkyShaderSnippetLines,
+  getSkyStylizedFillConfig,
   getSkySunDirection,
   updateSkyDomeUniforms,
   type SkyDebugLayer,
   type SkyDomeAssets,
   type SkyShaderLabParams,
   type SkyShaderSnippetLine,
+  type StylizedFillLightConfig,
 } from './renderer/SkyDome';
 export {
   SurfaceTexturePack,

@@ -107,13 +107,13 @@ const SKY_PALETTES: Record<Exclude<SkyPreset, 'none'>, SkyPalette> = {
   },
   day: {
     zenith: '#1d4ed8',
-    mid: '#60a5fa',
+    mid: '#38bdf8',
     horizon: '#e0f2fe',
-    ground: '#93c5fd',
+    ground: '#86efac',
     cloudLight: '#ffffff',
     cloudShadow: '#94a3b8',
     sunColor: '#fffbeb',
-    sunGlow: 0.68,
+    sunGlow: 0.82,
     sunSize: 0.9982,
     cloudCover: 0.46,
     starStrength: 0.0,
@@ -146,20 +146,81 @@ const SKY_PALETTES: Record<Exclude<SkyPreset, 'none'>, SkyPalette> = {
   },
 };
 
+export interface StylizedFillLightConfig {
+  ambientColor: string;
+  hemiSky: string;
+  hemiGround: string;
+  hemiIntensity: number;
+  rimColor: string;
+  rimIntensity: number;
+}
+
 export function getSkyDirectionalLightConfig(preset: SkyPreset): {
   color: string;
   intensity: number;
 } {
   if (preset === 'morning') {
-    return { color: '#fde68a', intensity: 1.35 };
+    return { color: '#fde68a', intensity: 1.52 };
   }
   if (preset === 'sunset') {
-    return { color: '#fb923c', intensity: 1.25 };
+    return { color: '#fb923c', intensity: 1.42 };
   }
   if (preset === 'night') {
-    return { color: '#93c5fd', intensity: 0.55 };
+    return { color: '#93c5fd', intensity: 0.68 };
   }
-  return { color: '#ffffff', intensity: 1.6 };
+  return { color: '#fff6d6', intensity: 1.92 };
+}
+
+export function getSkyStylizedFillConfig(preset: SkyPreset): StylizedFillLightConfig {
+  if (preset === 'morning') {
+    return {
+      ambientColor: '#fef3c7',
+      hemiSky: '#e0f2fe',
+      hemiGround: '#fde68a',
+      hemiIntensity: 0.66,
+      rimColor: '#fef08a',
+      rimIntensity: 0.65,
+    };
+  }
+  if (preset === 'sunset') {
+    return {
+      ambientColor: '#fed7aa',
+      hemiSky: '#f5d0fe',
+      hemiGround: '#fb923c',
+      hemiIntensity: 0.6,
+      rimColor: '#f472b6',
+      rimIntensity: 0.74,
+    };
+  }
+  if (preset === 'night') {
+    return {
+      ambientColor: '#93c5fd',
+      hemiSky: '#38bdf8',
+      hemiGround: '#1e1b4b',
+      hemiIntensity: 0.44,
+      rimColor: '#60a5fa',
+      rimIntensity: 0.58,
+    };
+  }
+  if (preset === 'none') {
+    return {
+      ambientColor: '#dbeafe',
+      hemiSky: '#dbeafe',
+      hemiGround: '#64748b',
+      hemiIntensity: 0.58,
+      rimColor: '#7dd3fc',
+      rimIntensity: 0.52,
+    };
+  }
+  // 'day' — vibrant sky-cyan top fill + warm emerald meadow bounce + cyan rim light
+  return {
+    ambientColor: '#e0f2fe',
+    hemiSky: '#bae6fd',
+    hemiGround: '#86efac',
+    hemiIntensity: 0.7,
+    rimColor: '#7dd3fc',
+    rimIntensity: 0.64,
+  };
 }
 
 export function getSkySunDirection(preset: SkyPreset): THREE.Vector3 {

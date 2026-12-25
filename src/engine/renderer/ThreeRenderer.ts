@@ -11,6 +11,8 @@ import {
   buildCharacterRig,
   disposeCharacterRig,
   getCharacterSignature,
+  type CharacterActionPose,
+  type CharacterAppearance,
   type CharacterRig,
 } from '../core/CharacterModel';
 import { getComponent, type ColliderShape, type Entity, type SpriteSheetConfig } from '../core/Entity';
@@ -41,6 +43,7 @@ import {
   createSkyEnvironmentMap,
   disposeSkyDomeAssets,
   getSkyDirectionalLightConfig,
+  getSkyStylizedFillConfig,
   getSkySunDirection,
   updateSkyDomeUniforms,
 } from './SkyDome';
@@ -130,6 +133,24 @@ const LIGHT_FORWARD = LIGHT_OFFSET.clone().normalize();
 const LIGHT_RIGHT = new THREE.Vector3(0, 1, 0).cross(LIGHT_FORWARD).normalize();
 const LIGHT_UP = LIGHT_FORWARD.clone().cross(LIGHT_RIGHT).normalize();
 
+const DEFAULT_SHOULDER_HERO_APPEARANCE: CharacterAppearance = {
+  presetId: 'br_hero',
+  proportions: 'heroic',
+  skinColor: '#f5c7a3',
+  shirtColor: '#2563eb',
+  pantsColor: '#1e293b',
+  shoeColor: '#f8fafc',
+  accentColor: '#38bdf8',
+  hairColor: '#f59e0b',
+  eyeColor: '#0f172a',
+  faceStyle: 'determined',
+  hatStyle: 'back_cap',
+  accessory: 'backpack',
+  headScale: 1.0,
+  bodyWidth: 1.0,
+  limbLength: 1.0,
+};
+
 export class ThreeRenderer implements IRenderer {
   private renderer: THREE.WebGLRenderer | null = null;
   private threeScene = new THREE.Scene();
@@ -139,7 +160,9 @@ export class ThreeRenderer implements IRenderer {
   private activeCamera!: THREE.Camera;
 
   private ambientLight: THREE.AmbientLight | null = null;
+  private hemiLight: THREE.HemisphereLight | null = null;
   private dirLight: THREE.DirectionalLight | null = null;
+  private rimLight: THREE.DirectionalLight | null = null;
   private shadowFloor: THREE.Mesh | null = null;
   private skyDomeAssets: SkyDomeAssets | null = null;
   private skyShaderLab: SkyShaderLabParams = {
@@ -388,17 +411,13 @@ export class ThreeRenderer implements IRenderer {
   private fpsPitch = -0.1;
   /** V キーで切替える肩越し（三人称）視点。FPS 系サンプルで自キャラを表示する */
   private shoulderView = false;
-  private shoulderHero: THREE.Group | null = null;
+  private shoulderHeroRig: CharacterRig | null = null;
+  private shoulderHeroSig = '';
+  private shoulderAnimTime = 0;
+  private shoulderWeaponHolder: THREE.Group | null = null;
+  private shoulderWeaponGroup: THREE.Group | null = null;
+  private shoulderWeaponKey = '';
   private appliedPreferShoulder = false;
-  private shoulderWalkPhase = 0;
-  private shoulderParts: {
-    leftLeg: THREE.Mesh;
-    rightLeg: THREE.Mesh;
-    leftArm: THREE.Mesh;
-    rightArm: THREE.Mesh;
-    weaponMesh: THREE.Mesh;
-    weaponMat: THREE.MeshStandardMaterial;
-  } | null = null;
   private fpsWeaponGroup: THREE.Group | null = null;
   private fpsWeaponKey = '';
   private lastWeaponFireAt = 0;
@@ -441,6 +460,10 @@ export class ThreeRenderer implements IRenderer {
   private readonly aimOriginVec = new THREE.Vector3();
   private readonly aimDirVec = new THREE.Vector3();
   private playerHorizontalSpeed = 0;
+  private playerVy = 0;
+  private playerGrounded = true;
+  private playerHeight = 1.8;
+  private playerCharacter: CharacterAppearance | undefined;
   private hasPlayerInScene = false;
   private readonly waterEnvState: WaterEnvironmentState = {
     skyPreset: 'none',
@@ -497,7 +520,7 @@ export class ThreeRenderer implements IRenderer {
     // updateStyle=false にし、CSS 100% + absolute で親コンテナ縮小時にキャンバスが突っ張らないようにする
     this.renderer.setSize(this.width, this.height, false);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
+    this.renderer.toneMappingExposure = 1.16;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = isTouchDevice ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     this.renderer.info.autoReset = false;
@@ -762,14 +785,15 @@ export class ThreeRenderer implements IRenderer {
   }
 
   private setupLightsAndFloor(): void {
-    const ambient = new THREE.AmbientLight('#b8c7e0', 0.7);
+    const ambient = new THREE.AmbientLight('#e0f2fe', 0.72);
     this.threeScene.add(ambient);
     this.ambientLight = ambient;
 
-    const hemi = new THREE.HemisphereLight('#d9e8ff', '#1e293b', 0.45);
+    const hemi = new THREE.HemisphereLight('#bae6fd', '#86efac', 0.7);
     this.threeScene.add(hemi);
+    this.hemiLight = hemi;
 
-    const dirLight = new THREE.DirectionalLight('#ffffff', 1.6);
+    const dirLight = new THREE.DirectionalLight('#fff6d6', 1.92);
     dirLight.position.copy(this.cameraTarget).add(LIGHT_OFFSET);
     dirLight.castShadow = true;
     dirLight.shadow.mapSize.set(1024, 1024);
@@ -786,9 +810,18 @@ export class ThreeRenderer implements IRenderer {
     this.threeScene.add(dirLight.target);
     this.dirLight = dirLight;
 
+    // 逆光リムライト（シャドウマップなし・追加ドローコール/シャドウパスなし）
+    const rimLight = new THREE.DirectionalLight('#7dd3fc', 0.64);
+    rimLight.position.set(this.cameraTarget.x - 14, this.cameraTarget.y + 15, this.cameraTarget.z - 18);
+    rimLight.castShadow = false;
+    rimLight.target.position.copy(this.cameraTarget);
+    this.threeScene.add(rimLight);
+    this.threeScene.add(rimLight.target);
+    this.rimLight = rimLight;
+
     // ShadowMaterial の床（カメラ追従で広域ステージでも影切れを防止）
     const shadowFloorGeo = new THREE.PlaneGeometry(120, 120);
-    const shadowFloorMat = new THREE.ShadowMaterial({ opacity: 0.35 });
+    const shadowFloorMat = new THREE.ShadowMaterial({ opacity: 0.28 });
     const shadowFloor = new THREE.Mesh(shadowFloorGeo, shadowFloorMat);
     shadowFloor.rotation.x = -Math.PI / 2;
     shadowFloor.position.set(this.cameraTarget.x, -4.01, this.cameraTarget.z);
@@ -819,7 +852,7 @@ export class ThreeRenderer implements IRenderer {
 
   toggleShoulderView(force?: boolean): boolean {
     this.shoulderView = force ?? !this.shoulderView;
-    if (this.shoulderHero) this.shoulderHero.visible = this.shoulderView;
+    if (this.shoulderHeroRig) this.shoulderHeroRig.root.visible = this.shoulderView;
     return this.shoulderView;
   }
 
@@ -829,7 +862,7 @@ export class ThreeRenderer implements IRenderer {
 
   private disposeGroupMeshes(group: THREE.Group | null): void {
     if (!group) return;
-    this.threeScene.remove(group);
+    group.parent?.remove(group);
     group.traverse((o) => {
       if (o instanceof THREE.Mesh) {
         o.geometry.dispose();
@@ -842,58 +875,53 @@ export class ThreeRenderer implements IRenderer {
     });
   }
 
+  private disposeShoulderHero(): void {
+    if (this.shoulderWeaponGroup) {
+      this.disposeGroupMeshes(this.shoulderWeaponGroup);
+      this.shoulderWeaponGroup = null;
+      this.shoulderWeaponKey = '';
+    }
+    this.shoulderWeaponHolder = null;
+    if (this.shoulderHeroRig) {
+      disposeCharacterRig(this.shoulderHeroRig);
+      this.disposeGroupMeshes(this.shoulderHeroRig.root);
+      this.shoulderHeroRig = null;
+      this.shoulderHeroSig = '';
+    }
+  }
+
   private getWeaponTierColor(tier: number): string {
     if (tier >= 3) return '#facc15';
     if (tier === 2) return '#a855f7';
     return '#22c55e';
   }
 
-  private buildShoulderHero(): THREE.Group {
-    const g = new THREE.Group();
-    const mk = (
-      w: number,
-      h: number,
-      d: number,
-      color: string,
-      x: number,
-      y: number,
-      z: number,
-      metalness = 0.1,
-      roughness = 0.55
-    ): THREE.Mesh => {
-      const m = new THREE.Mesh(
-        new THREE.BoxGeometry(w, h, d),
-        new THREE.MeshStandardMaterial({ color, roughness, metalness })
-      );
-      m.position.set(x, y, z);
-      m.castShadow = true;
-      g.add(m);
-      return m;
-    };
-    const leftLeg = mk(0.28, 0.8, 0.3, '#1e3a8a', -0.15, 0.4, 0);
-    const rightLeg = mk(0.28, 0.8, 0.3, '#1e3a8a', 0.15, 0.4, 0);
-    mk(0.7, 0.75, 0.38, '#2563eb', 0, 1.18, 0); // 胴体
-    const leftArm = mk(0.24, 0.7, 0.26, '#f59e0b', -0.48, 1.15, 0);
-    const rightArm = mk(0.24, 0.7, 0.26, '#f59e0b', 0.48, 1.15, 0);
-    mk(0.5, 0.5, 0.5, '#fcd9b6', 0, 1.8, 0); // 頭
-    mk(0.54, 0.2, 0.54, '#7c3aed', 0, 2.1, 0); // キャップ
-    mk(0.45, 0.55, 0.2, '#334155', 0, 1.25, 0.28); // バックパック
-    const weaponMesh = mk(0.13, 0.14, 0.82, '#38bdf8', 0.5, 1.22, -0.48, 0.55, 0.3);
-    this.shoulderParts = {
-      leftLeg,
-      rightLeg,
-      leftArm,
-      rightArm,
-      weaponMesh,
-      weaponMat: weaponMesh.material as THREE.MeshStandardMaterial,
-    };
-    return g;
+  private ensureShoulderHeroRig(appearance?: CharacterAppearance): CharacterRig {
+    const resolved = appearance ?? DEFAULT_SHOULDER_HERO_APPEARANCE;
+    const sig = getCharacterSignature(resolved);
+    if (this.shoulderHeroRig && this.shoulderHeroSig === sig) {
+      return this.shoulderHeroRig;
+    }
+    this.disposeShoulderHero();
+    const rig = buildCharacterRig(resolved, 1.9, { castShadow: true, receiveShadow: true });
+    // 肩越しTPSで右肩側（+X world = hero local -X）の leftArmPivot に武器ホルダーを装着
+    const holder = new THREE.Group();
+    holder.position.set(0, -0.53, 0.06);
+    holder.rotation.order = 'YXZ';
+    // 腕ローカル -Y（前方）← 武器 -Z、腕ローカル +Z（上）← 武器 +Y、腕ローカル -X（右）← 武器 +X
+    holder.rotation.set(-Math.PI / 2, Math.PI, 0);
+    rig.leftArmPivot.add(holder);
+    this.threeScene.add(rig.root);
+    this.shoulderHeroRig = rig;
+    this.shoulderHeroSig = sig;
+    this.shoulderWeaponHolder = holder;
+    return rig;
   }
 
   private buildFpsWeaponModel(slot: number, tier: number, isBuilding: boolean): THREE.Group {
     const g = new THREE.Group();
     const accent = this.getWeaponTierColor(tier);
-    const mk = (
+    const mkBox = (
       w: number,
       h: number,
       d: number,
@@ -902,12 +930,14 @@ export class ThreeRenderer implements IRenderer {
       y: number,
       z: number,
       emissive?: string,
-      emissiveIntensity = 0
+      emissiveIntensity = 0,
+      metalness = 0.55,
+      roughness = 0.34
     ): THREE.Mesh => {
       const mat = new THREE.MeshStandardMaterial({
         color,
-        roughness: 0.35,
-        metalness: emissive ? 0.2 : 0.55,
+        roughness,
+        metalness: emissive ? Math.min(metalness, 0.25) : metalness,
         emissive: emissive ? new THREE.Color(emissive) : undefined,
         emissiveIntensity,
       });
@@ -918,39 +948,93 @@ export class ThreeRenderer implements IRenderer {
       g.add(m);
       return m;
     };
+    const mkCyl = (
+      rt: number,
+      rb: number,
+      len: number,
+      color: string,
+      x: number,
+      y: number,
+      z: number,
+      emissive?: string,
+      emissiveIntensity = 0
+    ): THREE.Mesh => {
+      const mat = new THREE.MeshStandardMaterial({
+        color,
+        roughness: 0.28,
+        metalness: emissive ? 0.25 : 0.72,
+        emissive: emissive ? new THREE.Color(emissive) : undefined,
+        emissiveIntensity,
+      });
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, len, 10), mat);
+      m.rotation.x = Math.PI / 2;
+      m.position.set(x, y, z);
+      m.castShadow = false;
+      m.receiveShadow = false;
+      g.add(m);
+      return m;
+    };
+    const addHoloSight = (y: number, z: number): void => {
+      mkBox(0.056, 0.012, 0.075, '#0f172a', 0, y, z);
+      mkBox(0.008, 0.044, 0.055, '#1e293b', -0.026, y + 0.026, z);
+      mkBox(0.008, 0.044, 0.055, '#1e293b', 0.026, y + 0.026, z);
+      mkBox(0.06, 0.009, 0.055, '#1e293b', 0, y + 0.048, z);
+      mkBox(0.01, 0.01, 0.01, accent, 0, y + 0.026, z, accent, 1.4);
+    };
 
     if (isBuilding) {
-      mk(0.28, 0.2, 0.025, '#0f172a', 0, 0, 0);
-      mk(0.24, 0.16, 0.03, '#38bdf8', 0, 0, -0.005, '#0ea5e9', 0.85);
-      mk(0.06, 0.06, 0.06, '#fef08a', -0.08, -0.08, 0.02);
+      mkBox(0.28, 0.2, 0.025, '#0f172a', 0, 0, 0);
+      mkBox(0.24, 0.16, 0.03, '#38bdf8', 0, 0, -0.005, '#0ea5e9', 0.85);
+      mkBox(0.22, 0.008, 0.036, '#e0f2fe', 0, 0.025, -0.008, '#7dd3fc', 1.1);
+      mkBox(0.008, 0.14, 0.036, '#e0f2fe', 0, 0, -0.008, '#7dd3fc', 1.1);
+      mkBox(0.06, 0.06, 0.05, '#fef08a', -0.08, -0.08, 0.02, '#facc15', 0.45);
       return g;
     }
 
     if (slot === 2) {
-      // Pump Shotgun
-      mk(0.11, 0.12, 0.44, '#334155', 0, 0, -0.1);
-      mk(0.06, 0.06, 0.42, '#0f172a', 0, 0.04, -0.44);
-      mk(0.09, 0.07, 0.22, accent, 0, -0.03, -0.35, accent, 0.25);
-      mk(0.08, 0.16, 0.14, '#1e293b', 0, -0.09, 0.06);
+      // Pump Shotgun（円筒バレル・チューブマガジン・ティアーポンプ）
+      mkBox(0.11, 0.11, 0.42, '#334155', 0, 0, -0.08);
+      mkCyl(0.028, 0.028, 0.48, '#0f172a', 0, 0.038, -0.44);
+      mkCyl(0.022, 0.022, 0.36, '#1e293b', 0, -0.016, -0.38);
+      mkBox(0.082, 0.065, 0.22, accent, 0, -0.026, -0.34, accent, 0.28);
+      mkBox(0.04, 0.016, 0.42, '#475569', 0, 0.064, -0.2);
+      mkBox(0.018, 0.022, 0.018, accent, 0, 0.078, -0.62, accent, 1.0);
+      mkBox(0.076, 0.15, 0.16, '#1e293b', 0, -0.085, 0.08);
+      mkBox(0.068, 0.088, 0.2, '#475569', 0, -0.022, 0.22);
       return g;
     }
 
     if (slot === 3) {
-      // Compact SMG
-      mk(0.08, 0.1, 0.34, '#1e293b', 0, 0, -0.08);
-      mk(0.045, 0.045, 0.26, '#0f172a', 0, 0.02, -0.32);
-      mk(0.04, 0.18, 0.07, accent, 0, -0.12, -0.14, accent, 0.25);
-      mk(0.084, 0.025, 0.24, accent, 0, 0.055, -0.08, accent, 0.35);
+      // Compact SMG（円筒サプレッサーバレル・ホロサイト・延長マグ）
+      mkBox(0.084, 0.1, 0.32, '#1e293b', 0, 0, -0.07);
+      mkCyl(0.02, 0.022, 0.28, '#0f172a', 0, 0.02, -0.32);
+      mkCyl(0.027, 0.027, 0.08, '#334155', 0, 0.02, -0.45);
+      mkBox(0.042, 0.19, 0.068, accent, 0, -0.12, -0.13, accent, 0.3);
+      mkBox(0.088, 0.022, 0.26, accent, 0, 0.052, -0.07, accent, 0.35);
+      addHoloSight(0.066, -0.05);
+      mkBox(0.032, 0.042, 0.16, '#475569', 0, 0.01, 0.16);
       return g;
     }
 
-    // Slot 1: Assault Rifle / Gold SCAR
-    mk(0.09, 0.11, 0.46, '#334155', 0, 0, -0.12);
-    mk(0.096, 0.03, 0.38, accent, 0, 0.06, -0.12, accent, 0.3);
-    mk(0.045, 0.045, 0.38, '#0f172a', 0, 0.02, -0.48);
-    const mag = mk(0.05, 0.18, 0.08, '#1e293b', 0, -0.12, -0.18);
+    // Slot 1: Assault Rifle / Gold SCAR（円筒バレル・マズル・レール・ホロサイト・チークパッド）
+    mkBox(0.09, 0.105, 0.44, '#334155', 0, 0, -0.11);
+    mkBox(0.096, 0.028, 0.38, accent, 0, 0.058, -0.12, accent, 0.32);
+    // ハンドガードサイドレール
+    mkBox(0.016, 0.024, 0.26, '#0f172a', -0.05, 0.01, -0.22);
+    mkBox(0.016, 0.024, 0.26, '#0f172a', 0.05, 0.01, -0.22);
+    // 円筒バレル＆マズルブレーキ
+    mkCyl(0.019, 0.021, 0.4, '#0f172a', 0, 0.018, -0.47);
+    mkCyl(0.028, 0.026, 0.065, '#475569', 0, 0.018, -0.66);
+    addHoloSight(0.075, -0.06);
+    // 傾斜マガジン
+    const mag = mkBox(0.048, 0.19, 0.078, '#1e293b', 0, -0.12, -0.17);
     mag.rotation.x = 0.22;
-    mk(0.07, 0.09, 0.18, '#475569', 0, -0.02, 0.16);
+    // ピストルグリップ
+    const grip = mkBox(0.048, 0.12, 0.06, '#0f172a', 0, -0.09, 0.05);
+    grip.rotation.x = -0.24;
+    // ストック＆チークパッド
+    mkBox(0.068, 0.088, 0.2, '#475569', 0, -0.018, 0.19);
+    mkBox(0.058, 0.032, 0.14, '#1e293b', 0, 0.038, 0.18);
     return g;
   }
 
@@ -964,26 +1048,62 @@ export class ThreeRenderer implements IRenderer {
       x: number,
       y: number,
       z: number,
-      rz = 0
+      rz = 0,
+      ry = 0,
+      emissive?: string,
+      emissiveIntensity = 0
     ): THREE.Mesh => {
       const m = new THREE.Mesh(
         new THREE.BoxGeometry(w, h, d),
-        new THREE.MeshStandardMaterial({ color, roughness: 0.42, metalness: 0.2 })
+        new THREE.MeshStandardMaterial({
+          color,
+          roughness: 0.36,
+          metalness: emissive ? 0.2 : 0.32,
+          emissive: emissive ? new THREE.Color(emissive) : undefined,
+          emissiveIntensity,
+        })
       );
       m.position.set(x, y, z);
-      m.rotation.z = rz;
+      m.rotation.set(0, ry, rz);
       m.castShadow = false;
       g.add(m);
       return m;
     };
-    // Delta wing canopy with gold trim + crossbar
-    mk(3.6, 0.14, 1.35, '#0284c7', 0, 0.9, 0);
-    mk(1.2, 0.16, 1.4, '#facc15', 0, 0.93, 0);
-    mk(1.6, 0.12, 1.15, '#38bdf8', -1.8, 0.72, 0.1, 0.24);
-    mk(1.6, 0.12, 1.15, '#38bdf8', 1.8, 0.72, 0.1, -0.24);
-    mk(0.08, 0.95, 0.08, '#334155', -0.45, 0.45, 0);
-    mk(0.08, 0.95, 0.08, '#334155', 0.45, 0.45, 0);
-    mk(1.2, 0.08, 0.08, '#f8fafc', 0, 0.0, 0);
+    // 後退翼デルタキャノピー＋ゴールドリッジ
+    mk(3.2, 0.12, 1.38, '#0284c7', 0, 0.92, -0.04);
+    mk(0.95, 0.15, 1.48, '#facc15', 0, 0.95, -0.02);
+    mk(1.75, 0.1, 1.12, '#38bdf8', -1.88, 0.76, 0.22, 0.24, 0.22);
+    mk(1.75, 0.1, 1.12, '#38bdf8', 1.88, 0.76, 0.22, -0.24, -0.22);
+    // ウィングレット先端フィン
+    mk(0.08, 0.42, 0.82, '#facc15', -2.72, 0.82, 0.42, 0.32, 0.22);
+    mk(0.08, 0.42, 0.82, '#facc15', 2.72, 0.82, 0.42, -0.32, -0.22);
+    // ツイン発光シアン・ジェットポッド（後端）
+    for (const side of [-1, 1] as const) {
+      const podMat = new THREE.MeshStandardMaterial({
+        color: '#1e293b',
+        roughness: 0.3,
+        metalness: 0.65,
+      });
+      const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, 0.62, 12), podMat);
+      pod.rotation.x = Math.PI / 2;
+      pod.position.set(side * 0.95, 0.8, 0.62);
+      g.add(pod);
+
+      const jetMat = new THREE.MeshStandardMaterial({
+        color: '#67e8f9',
+        emissive: new THREE.Color('#22d3ee'),
+        emissiveIntensity: 1.5,
+        roughness: 0.2,
+      });
+      const jet = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.08, 0.14, 10), jetMat);
+      jet.rotation.x = Math.PI / 2;
+      jet.position.set(side * 0.95, 0.8, 0.94);
+      g.add(jet);
+    }
+    // 支柱＆グリップクロスバー（y = 0 がヒーローの両手に一致）
+    mk(0.075, 0.96, 0.075, '#334155', -0.46, 0.46, 0, -0.1);
+    mk(0.075, 0.96, 0.075, '#334155', 0.46, 0.46, 0, 0.1);
+    mk(1.24, 0.08, 0.08, '#f8fafc', 0, 0.0, 0);
     return g;
   }
 
@@ -1391,9 +1511,7 @@ export class ThreeRenderer implements IRenderer {
       this.shoulderView = false;
       this.lastWeaponFireAt = 0;
       this.weaponRecoil = 0;
-      if (this.shoulderHero) this.shoulderHero.visible = false;
-    if (this.fpsWeaponGroup) this.fpsWeaponGroup.visible = false;
-    if (this.gliderMesh) this.gliderMesh.visible = false;
+      if (this.shoulderHeroRig) this.shoulderHeroRig.root.visible = false;
       if (this.fpsWeaponGroup) this.fpsWeaponGroup.visible = false;
       if (this.gliderMesh) this.gliderMesh.visible = false;
       if (this.voxelHighlightBox) {
@@ -1759,6 +1877,16 @@ export class ThreeRenderer implements IRenderer {
       this.dirLight.target.position.copy(this.snappedShadowTarget);
       this.dirLight.target.updateMatrixWorld();
     }
+    if (this.rimLight) {
+      const sunDir = getSkySunDirection(this.currentSkyPreset);
+      this.rimLight.position.set(
+        target.x - sunDir.x * 22,
+        target.y + 12,
+        target.z - sunDir.z * 22
+      );
+      this.rimLight.target.position.copy(target);
+      this.rimLight.target.updateMatrixWorld();
+    }
     if (this.shadowFloor) {
       this.shadowFloor.position.set(target.x, -4.01, target.z);
     }
@@ -1879,38 +2007,53 @@ export class ThreeRenderer implements IRenderer {
         // 肩越し視点: 視線の後方・右上にカメラを引き、自キャラと装備を表示
         this.perspCamera.getWorldDirection(this.shoulderDir);
         this.shoulderRight.set(Math.cos(this.fpsYaw), 0, -Math.sin(this.fpsYaw));
-        const backDist = isAirborneBus ? -4.8 : -3.4;
-        const rightDist = isAirborneBus ? 0.5 : 0.85;
-        const upOffset = isAirborneBus ? 0.95 : 0.35;
+        const backDist = isAirborneBus ? -4.8 : -3.35;
+        const rightDist = isAirborneBus ? 0.5 : 0.82;
+        const upOffset = isAirborneBus ? 0.95 : 0.34;
         this.perspCamera.position
           .addScaledVector(this.shoulderDir, backDist)
           .addScaledVector(this.shoulderRight, rightDist);
         this.perspCamera.position.y += upOffset;
-        if (!this.shoulderHero) {
-          this.shoulderHero = this.buildShoulderHero();
-          this.threeScene.add(this.shoulderHero);
-        }
-        this.shoulderHero.visible = true;
-        this.shoulderHero.position.set(target.x, target.y - 1.6, target.z);
-        this.shoulderHero.rotation.y = this.fpsYaw;
-        if (this.shoulderParts) {
-          const moving = this.playerHorizontalSpeed > 0.3 && !isAirborneBus;
-          if (moving) {
-            this.shoulderWalkPhase += dt * 10;
-          } else {
-            this.shoulderWalkPhase *= 0.85;
+        const rig = this.ensureShoulderHeroRig(this.playerCharacter);
+        rig.root.visible = true;
+        const heroHeight = 1.9;
+        const footY = target.y - this.playerHeight * 0.85;
+        rig.root.position.set(target.x, footY + heroHeight * 0.5, target.z);
+        // CharacterRig の正面は +Z。カメラの fpsYaw = 0 は -Z を向くため +Math.PI で進行方向に揃える
+        rig.root.rotation.y = this.fpsYaw + Math.PI;
+        this.shoulderAnimTime += dt;
+        const actionPose: CharacterActionPose =
+          busPhase === 'gliding'
+            ? { upperBody: 'glide' }
+            : weaponSlot >= 1 && !isAirborneBus
+              ? { upperBody: 'aim', aimPitch: this.fpsPitch, recoil: this.weaponRecoil }
+              : { upperBody: 'none' };
+        animateCharacterRig(
+          rig,
+          this.shoulderAnimTime,
+          isAirborneBus ? 0 : this.playerHorizontalSpeed,
+          isAirborneBus ? 0 : this.playerVy,
+          busPhase === 'riding' ? true : this.playerGrounded,
+          'auto',
+          actionPose
+        );
+        if (weaponSlot >= 1 && !isAirborneBus && this.shoulderWeaponHolder) {
+          const key = `${isBuilding ? 'build' : weaponSlot}:${weaponTier}`;
+          if (!this.shoulderWeaponGroup || this.shoulderWeaponKey !== key) {
+            this.disposeGroupMeshes(this.shoulderWeaponGroup);
+            const weapon = this.buildFpsWeaponModel(weaponSlot, weaponTier, isBuilding);
+            weapon.scale.setScalar(1.08);
+            this.shoulderWeaponHolder.add(weapon);
+            this.shoulderWeaponGroup = weapon;
+            this.shoulderWeaponKey = key;
           }
-          const swing = moving ? Math.sin(this.shoulderWalkPhase) * 0.45 : 0;
-          this.shoulderParts.leftLeg.rotation.x = swing;
-          this.shoulderParts.rightLeg.rotation.x = -swing;
-          this.shoulderParts.leftArm.rotation.x = busPhase === 'gliding' ? -2.4 : -swing * 0.7;
-          this.shoulderParts.rightArm.rotation.x = busPhase === 'gliding' ? -2.4 : swing * 0.5;
-          this.shoulderParts.weaponMesh.visible = weaponSlot >= 1 && !isAirborneBus;
-          this.shoulderParts.weaponMat.color.set(this.getWeaponTierColor(weaponTier));
+          this.shoulderWeaponGroup.visible = true;
+        } else if (this.shoulderWeaponGroup) {
+          this.shoulderWeaponGroup.visible = false;
         }
         if (this.fpsWeaponGroup) this.fpsWeaponGroup.visible = false;
       } else {
-        if (this.shoulderHero) this.shoulderHero.visible = false;
+        if (this.shoulderHeroRig) this.shoulderHeroRig.root.visible = false;
         if (weaponSlot >= 1 && !isAirborneBus) {
           const key = `${isBuilding ? 'build' : weaponSlot}:${weaponTier}`;
           if (!this.fpsWeaponGroup || this.fpsWeaponKey !== key) {
@@ -1947,9 +2090,10 @@ export class ThreeRenderer implements IRenderer {
           this.threeScene.add(this.gliderMesh);
         }
         this.gliderMesh.visible = true;
+        const footY = target.y - this.playerHeight * 0.85;
         this.gliderMesh.position.set(
           target.x,
-          target.y + (this.shoulderView ? 0.95 : 1.15),
+          this.shoulderView ? footY + 2.04 : target.y + 1.15,
           target.z
         );
         this.gliderMesh.rotation.set(0.06, this.fpsYaw, Math.sin(this.waterTime * 3) * 0.08);
@@ -1982,7 +2126,7 @@ export class ThreeRenderer implements IRenderer {
     if (this.voxelHighlightBox) {
       this.voxelHighlightBox.visible = false;
     }
-    if (this.shoulderHero) this.shoulderHero.visible = false;
+    if (this.shoulderHeroRig) this.shoulderHeroRig.root.visible = false;
 
     const targetProgress = this.cameraMode === '2d' ? 0 : 1;
     const wasTransitioning = Math.abs(this.transitionProgress - targetProgress) > 0.0001;
@@ -2235,7 +2379,7 @@ export class ThreeRenderer implements IRenderer {
     if (target) {
       this.envMapTarget = target;
       this.threeScene.environment = target.texture;
-      this.threeScene.environmentIntensity = preset === 'night' ? 0.42 : 0.72;
+      this.threeScene.environmentIntensity = preset === 'night' ? 0.5 : 0.86;
     } else {
       this.threeScene.environment = null;
     }
@@ -2262,13 +2406,32 @@ export class ThreeRenderer implements IRenderer {
     } else {
       this.threeScene.fog = null;
     }
+    const fillCfg = getSkyStylizedFillConfig(skyPreset);
     if (this.ambientLight) {
+      this.ambientLight.color.set(fillCfg.ambientColor);
       this.ambientLight.intensity = env.ambientIntensity;
+    }
+    if (this.hemiLight) {
+      this.hemiLight.color.set(fillCfg.hemiSky);
+      this.hemiLight.groundColor.set(fillCfg.hemiGround);
+      this.hemiLight.intensity = fillCfg.hemiIntensity;
     }
     if (this.dirLight) {
       const cfg = getSkyDirectionalLightConfig(skyPreset);
       this.dirLight.color.set(cfg.color);
       this.dirLight.intensity = cfg.intensity;
+    }
+    if (this.rimLight) {
+      const sunDir = getSkySunDirection(skyPreset);
+      this.rimLight.color.set(fillCfg.rimColor);
+      this.rimLight.intensity = fillCfg.rimIntensity;
+      this.rimLight.position.set(
+        this.cameraTarget.x - sunDir.x * 22,
+        this.cameraTarget.y + 12,
+        this.cameraTarget.z - sunDir.z * 22
+      );
+      this.rimLight.target.position.copy(this.cameraTarget);
+      this.rimLight.target.updateMatrixWorld();
     }
   }
 
@@ -2987,6 +3150,10 @@ export class ThreeRenderer implements IRenderer {
     this.waterTime += dt;
     this.hasPlayerInScene = false;
     this.playerHorizontalSpeed = 0;
+    this.playerVy = 0;
+    this.playerGrounded = true;
+    this.playerHeight = 1.8;
+    this.playerCharacter = undefined;
     for (let i = 0; i < entities.length; i++) {
       const candidate = entities[i];
       if (candidate.tag === 'player' || Boolean(candidate.components.playerControl)) {
@@ -3007,6 +3174,10 @@ export class ThreeRenderer implements IRenderer {
         }
         this.playerWorldPos.set(px, py, pz);
         this.playerHorizontalSpeed = Math.hypot(candidate.vx, candidate.vz);
+        this.playerVy = candidate.vy;
+        this.playerGrounded = Boolean(candidate.grounded);
+        this.playerHeight = Math.max(0.8, candidate.transform.height || 1.8);
+        this.playerCharacter = candidate.renderable.character;
         this.hasPlayerInScene = true;
         break;
       }
@@ -3830,9 +4001,9 @@ export class ThreeRenderer implements IRenderer {
     }
     window.removeEventListener('mousemove', this.handleFpsMouseMove);
     window.removeEventListener('keydown', this.handleShoulderKey);
-    this.disposeGroupMeshes(this.shoulderHero);
-    this.shoulderHero = null;
-    this.shoulderParts = null;
+    this.disposeShoulderHero();
+    this.hemiLight = null;
+    this.rimLight = null;
     this.disposeGroupMeshes(this.fpsWeaponGroup);
     this.fpsWeaponGroup = null;
     this.disposeGroupMeshes(this.gliderMesh);
