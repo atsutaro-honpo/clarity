@@ -600,26 +600,29 @@ export function diagnoseScene(
         hy,
         hz,
       });
-      const dupKey = [
-        e.renderable.type,
-        Math.round(t.x * 20),
-        Math.round(t.y * 20),
-        Math.round(t.z * 20),
-        Math.round(hx * 20),
-        Math.round(hy * 20),
-        Math.round(hz * 20),
-      ].join(':');
-      const prev = exactStaticKeys.get(dupKey);
-      if (prev) {
-        diagnostics.push({
-          severity: 'warning',
-          code: 'duplicate_solid_position',
-          path: `$.entities[id=${e.id}].transform`,
-          entityId: e.id,
-          message: `"${e.name}" が "${prev.name}" (${prev.id}) とほぼ同一座標・サイズで重複しています。`,
-        });
-      } else {
-        exactStaticKeys.set(dupKey, { id: e.id, name: e.name });
+      // 非表示の FX 待機用パーツ（例: *_SparkL / *_SparkR）は重複配置の誤検知から除外する
+      if (e.renderable.visible !== false) {
+        const dupKey = [
+          e.renderable.type,
+          Math.round(t.x * 20),
+          Math.round(t.y * 20),
+          Math.round(t.z * 20),
+          Math.round(hx * 20),
+          Math.round(hy * 20),
+          Math.round(hz * 20),
+        ].join(':');
+        const prev = exactStaticKeys.get(dupKey);
+        if (prev) {
+          diagnostics.push({
+            severity: 'warning',
+            code: 'duplicate_solid_position',
+            path: `$.entities[id=${e.id}].transform`,
+            entityId: e.id,
+            message: `"${e.name}" が "${prev.name}" (${prev.id}) とほぼ同一座標・サイズで重複しています。`,
+          });
+        } else {
+          exactStaticKeys.set(dupKey, { id: e.id, name: e.name });
+        }
       }
     }
   }

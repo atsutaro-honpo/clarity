@@ -754,6 +754,22 @@ def on_update(self, ctx, dt, collisions, state):
           renderable: { type: 'box3d', color: '#94a3b8' },
         },
         {
+          id: 'fx_a',
+          name: 'HiddenFxA',
+          tag: 'fx',
+          isStatic: true,
+          transform: { x: 12, y: 1, z: 0, width: 0.4, height: 0.4, depth: 0.4 },
+          renderable: { type: 'sphere3d', color: '#38bdf8', visible: false },
+        },
+        {
+          id: 'fx_b',
+          name: 'HiddenFxB',
+          tag: 'fx',
+          isStatic: true,
+          transform: { x: 12, y: 1, z: 0, width: 0.4, height: 0.4, depth: 0.4 },
+          renderable: { type: 'sphere3d', color: '#38bdf8', visible: false },
+        },
+        {
           id: 'float_coin',
           name: 'FloatCoin',
           tag: 'coin',
@@ -780,6 +796,8 @@ def on_update(self, ctx, dt, collisions, state):
     expect(valData.stats.uiWidgetCount).toBe(1);
     const codes = new Set(valData.diagnostics.map((d) => d.code));
     expect(codes.has('duplicate_solid_position')).toBe(true);
+    const dupDiags = valData.diagnostics.filter((d) => d.code === 'duplicate_solid_position');
+    expect(dupDiags).toHaveLength(1);
     expect(codes.has('floating_collectible')).toBe(true);
     expect(codes.has('trigger_without_handler')).toBe(true);
     expect(codes.has('unbound_ui_variable')).toBe(true);
