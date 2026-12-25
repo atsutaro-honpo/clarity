@@ -522,6 +522,41 @@ def on_update(self, ctx, dt, collisions, state):
       globalThis.requestAnimationFrame = originalRaf;
     }
   });
+
+  it('clears profile/console listeners on dispose and detects entity mutations via numeric signature', () => {
+    const engine = new GameEngine({
+      container: {} as HTMLElement,
+      renderer: createMockRenderer().renderer,
+      physics: new SimpleAABBPhysics(),
+    });
+    const onProfile = vi.fn();
+    const onConsole = vi.fn();
+    engine.onProfileChange(onProfile);
+    engine.onConsoleChange(onConsole);
+    onProfile.mockClear();
+    onConsole.mockClear();
+
+    const sigOf = (): number =>
+      (engine as unknown as { computeEntitySignature: () => number }).computeEntitySignature();
+
+    const s0 = sigOf();
+    const ent = engine.addEntity({ name: 'ab', tag: 'c' });
+    const s1 = sigOf();
+    expect(s1).not.toBe(s0);
+
+    // フィールド境界区切りにより name/tag 境界をずらしても衝突しないこと
+    ent.name = 'a';
+    ent.tag = 'bc';
+    const s2 = sigOf();
+    expect(s2).not.toBe(s1);
+
+    engine.dispose();
+    // dispose 後はリスナーがすべて解放されているため追加通知が発生しない
+    (engine as unknown as { notifyProfile: () => void }).notifyProfile();
+    (engine as unknown as { appendConsoleLog: (m: string) => void }).appendConsoleLog('after');
+    expect(onProfile).not.toHaveBeenCalled();
+    expect(onConsole).not.toHaveBeenCalled();
+  });
 });
 
 describe('computeFocusCameraPosition', () => {

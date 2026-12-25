@@ -1,6 +1,8 @@
 import React, { useRef, useState } from 'react';
 import {
+  ALL_BEHAVIOR_PACKS,
   BEHAVIOR_CATALOG,
+  BEHAVIOR_PACK_META,
   BEHAVIOR_PYTHON_EQUIVALENTS,
   type BehaviorKey,
   type BlueprintAction,
@@ -1077,11 +1079,19 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = React.memo(
               value={effectiveBehaviorToAdd}
               onChange={(e) => setBehaviorToAdd(e.target.value as BehaviorKey)}
             >
-              {availableBehaviors.map((item) => (
-                <option key={item.key} value={item.key}>
-                  {item.label}
-                </option>
-              ))}
+              {ALL_BEHAVIOR_PACKS.map((packId) => {
+                const items = availableBehaviors.filter((item) => item.pack === packId);
+                if (items.length === 0) return null;
+                return (
+                  <optgroup key={packId} label={BEHAVIOR_PACK_META[packId].label}>
+                    {items.map((item) => (
+                      <option key={item.key} value={item.key}>
+                        {item.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                );
+              })}
             </select>
             <button
               type="button"

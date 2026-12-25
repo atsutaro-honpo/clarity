@@ -1,7 +1,17 @@
 import type { CollisionEvent } from '../physics/Collision';
 import { getComponent } from './Entity';
 import type { GameContext, HudState } from './GameContext';
-import { BEHAVIOR_CATALOG, createDefaultBehavior } from './behaviors/catalog';
+import {
+  ALL_BEHAVIOR_PACKS,
+  BEHAVIOR_CATALOG,
+  BEHAVIOR_PACK_META,
+  CORE_BEHAVIOR_CATALOG,
+  GENRE_BEHAVIOR_CATALOG,
+  createDefaultBehavior,
+  getBehaviorCatalogByPack,
+  getBehaviorCatalogForPacks,
+  getBehaviorPack,
+} from './behaviors/catalog';
 import { BOT_SKILL_PRESETS, createBotAIPlugin } from './behaviors/botAI';
 import {
   BUILD_MATERIAL_SPECS,
@@ -41,10 +51,16 @@ import {
   type ApplyDamageResult,
   type BehaviorCatalogItem,
   type BehaviorKey,
+  type BehaviorPackId,
+  type BehaviorPackMeta,
   type BehaviorPhase,
   type BehaviorPlugin,
   type BehaviorStepSharedState,
   type BehaviorUIMode,
+  type CoreBehaviorKey,
+  type GenreBehaviorKey,
+  type RoyalePackBehaviorKey,
+  type VoxelPackBehaviorKey,
   type BlueprintAction,
   type BlueprintActionType,
   type BlueprintBehavior,
@@ -91,11 +107,15 @@ import {
 } from './behaviors/types';
 
 export {
+  ALL_BEHAVIOR_PACKS,
   BEHAVIOR_CATALOG,
+  BEHAVIOR_PACK_META,
   BEHAVIOR_PHASE_ORDER,
   BOT_SKILL_PRESETS,
   BehaviorRegistry,
   BUILD_MATERIAL_SPECS,
+  CORE_BEHAVIOR_CATALOG,
+  GENRE_BEHAVIOR_CATALOG,
   applyDamage,
   computeBuildSnap,
   createBotAIPlugin,
@@ -103,15 +123,24 @@ export {
   createDefaultBehavior,
   createHealthPlugin,
   createSafeZonePlugin,
+  getBehaviorCatalogByPack,
+  getBehaviorCatalogForPacks,
+  getBehaviorPack,
   spawnBuildPiece,
   type ApplyDamageOptions,
   type ApplyDamageResult,
   type BehaviorCatalogItem,
   type BehaviorKey,
+  type BehaviorPackId,
+  type BehaviorPackMeta,
   type BehaviorPhase,
   type BehaviorPlugin,
   type BehaviorStepSharedState,
   type BehaviorUIMode,
+  type CoreBehaviorKey,
+  type GenreBehaviorKey,
+  type RoyalePackBehaviorKey,
+  type VoxelPackBehaviorKey,
   type BlueprintAction,
   type BlueprintActionType,
   type BlueprintBehavior,
@@ -157,9 +186,15 @@ export {
   type VoxelBuilderBehavior,
 };
 
+export interface BehaviorSystemOptions {
+  /** 有効化する Behavior パック。省略時は後方互換のため全パック（core / voxel / royale）を有効化する。 */
+  enabledPacks?: readonly BehaviorPackId[];
+}
+
 /**
  * 固定 4 フェーズ（1. Input/AI → 2. Movement/Physics → 3. Combat/Build → 4. Damage/Cleanup）
  * で全 Behavior およびプラグインを実行するオーケストレーター。
+ * 汎用プリミティブ（core）とジャンル固有パック（voxel / royale）を分けて登録できる。
  */
 export class BehaviorSystem {
   private score = 0;
@@ -170,14 +205,23 @@ export class BehaviorSystem {
   private readonly waterSplash = new WaterSplashRunner();
   private readonly chaseCamera = new ChaseCameraRunner();
   private readonly registry = new BehaviorRegistry();
+  private readonly enabledPacks = new Set<BehaviorPackId>();
 
-  constructor() {
+  constructor(options: BehaviorSystemOptions = {}) {
+    const packs = options.enabledPacks ?? ALL_BEHAVIOR_PACKS;
+    for (const pack of packs) {
+      this.registerPack(pack);
+    }
+  }
+
+  /**
+   * 汎用プリミティブ（core パック）19 種を 4 フェーズへ登録する。
+   */
+  private registerCorePlugins(): void {
     // Phase 1: Input / AI
     this.registry.register(createHealthPlugin());
     this.registry.register(createPlayerControlPlugin());
-    this.registry.register(createVoxelBuilderPlugin());
     this.registry.register(createChasePlugin());
-    this.registry.register(createBotAIPlugin());
     this.registry.register(createLookAtPlugin());
 
     // Phase 2: Movement / Physics
@@ -190,7 +234,6 @@ export class BehaviorSystem {
     // Phase 3: Combat / Build
     this.registry.register(createSpawnerPlugin());
     this.registry.register(createProjectileLifetimePlugin());
-    this.registry.register(createBuildGridPlugin());
     this.registry.register(createBlueprintPlugin());
     this.registry.register(createScriptPlugin());
 
@@ -201,7 +244,32 @@ export class BehaviorSystem {
     this.registry.register(createTriggerActionPlugin());
     this.registry.register(createHazardPlugin());
     this.registry.register(createGoalPlugin());
+  }
+
+  private registerVoxelPack(): void {
+    this.registry.register(createVoxelBuilderPlugin());
+  }
+
+  private registerRoyalePack(): void {
+    this.registry.register(createBotAIPlugin());
+    this.registry.register(createBuildGridPlugin());
     this.registry.register(createSafeZonePlugin());
+  }
+
+  registerPack(pack: BehaviorPackId): void {
+    if (this.enabledPacks.has(pack)) return;
+    this.enabledPacks.add(pack);
+    if (pack === 'core') {
+      this.registerCorePlugins();
+    } else if (pack === 'voxel') {
+      this.registerVoxelPack();
+    } else if (pack === 'royale') {
+      this.registerRoyalePack();
+    }
+  }
+
+  getEnabledPacks(): readonly BehaviorPackId[] {
+    return Array.from(this.enabledPacks);
   }
 
   registerPlugin(plugin: BehaviorPlugin): void {

@@ -122,7 +122,7 @@ const SKY_PALETTES: Record<Exclude<SkyPreset, 'none'>, SkyPalette> = {
     zenith: '#1e1b4b',
     mid: '#7e22ce',
     horizon: '#fb923c',
-    ground: '#451a03',
+    ground: '#c26d3a',
     cloudLight: '#fdba74',
     cloudShadow: '#4c1d95',
     sunColor: '#fde047',
@@ -309,7 +309,7 @@ void main() {
     gradCol = mix(uHorizonColor, uMidColor, t1);
     gradCol = mix(gradCol, uZenithColor, t2);
   } else {
-    float tg = smoothstep(0.0, -0.35, h);
+    float tg = smoothstep(0.0, -0.68, h);
     gradCol = mix(uHorizonColor, uGroundColor, tg);
   }
 
@@ -435,7 +435,7 @@ function createLegacyCanvasSkyDome(preset: Exclude<SkyPreset, 'none'>): SkyDomeA
       grad.addColorStop(0.38, '#7e22ce');
       grad.addColorStop(0.66, '#ea580c');
       grad.addColorStop(0.84, '#fde047');
-      grad.addColorStop(1, '#451a03');
+      grad.addColorStop(1, '#c26d3a');
     } else {
       grad.addColorStop(0, '#020617');
       grad.addColorStop(0.6, '#0f172a');

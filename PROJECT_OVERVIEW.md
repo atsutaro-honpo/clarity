@@ -7,7 +7,7 @@ TypeScript + React + Three.js による **2D / 2.5D / 3D / FPS ハイブリッ�
 - **主要 npm スクリプト**:
   - `npm run dev`: Vite 開発サーバー起動
   - `npm run typecheck`: `tsc --noEmit`
-  - `npm test`: `vitest run`（現在 28 ファイル / 129 テスト）
+  - `npm test`: `vitest run`（現在 30 ファイル / 144 テスト）
   - `npm run build`: `vite build && tsc -p tsconfig.lib.json`（`dist/index.mjs`, `dist/index.cjs`, `dist/index.d.ts` を生成）
   - `npm run build:app`: `vite build --config vite.config.app.ts`（`dist-app/` へアプリ・Tauri 向け Web バンドルを生成）
 
@@ -73,9 +73,9 @@ src/
 │   │   └── SoundManager.ts               # Web Audio API によるプロシージャル効果音・3D 空間オーディオ・BGM シーケンサー
 │   ├── core/
 │   │   ├── Behaviors.ts                  # 固定 4 フェーズ（Input/AI → Movement → Combat/Build → Damage/Cleanup）オーケストレーター＆ファサード
-│   │   ├── behaviors/                    # 1ファイル1機能の疎結合 Behavior プラグイン群（全20種）
-│   │   │   ├── types.ts                  # 全 20 種 Behavior 型・BehaviorPhase・BehaviorUIMode・BehaviorPlugin 契約
-│   │   │   ├── catalog.ts                # BEHAVIOR_CATALOG（minUIMode 付き）& createDefaultBehavior()
+│   │   ├── behaviors/                    # 1ファイル1機能の疎結合 Behavior プラグイン群（全23種: Core 19 / Voxel Pack 1 / Royale Pack 3）
+│   │   │   ├── types.ts                  # 全 23 種 Behavior 型・BehaviorPackId・BehaviorPhase・BehaviorUIMode・BehaviorPlugin 契約
+│   │   │   ├── catalog.ts                # BEHAVIOR_CATALOG / CORE_BEHAVIOR_CATALOG / GENRE_BEHAVIOR_CATALOG / パック別フィルタ & createDefaultBehavior()
 │   │   │   ├── registry.ts               # フェーズ別プラグインレジストリ（BehaviorRegistry）
 │   │   │   ├── shared.ts                 # TransformTracker / carryPassengersOnPlatform / WaterSplashRunner
 │   │   │   ├── health.ts                 # Phase 1: Health / Shield / applyDamage（無敵時間・誤射防止・onZeroEvent・被弾音分化・木/石/鉄ドロップ）
@@ -93,7 +93,7 @@ src/
 │   │   ├── pythonCoach.ts                # 日本語エラー「先生モード」・コードの臭い診断・1行チャレンジ・Behavior→Python 解説
 │   │   ├── educationPresets.ts           # 物理手触りプリセット 4 種 & Unity / Unreal 概念対応表
 │   │   ├── sceneSchema.ts                # 外部 AI 連携 Step 1: SceneJSON 厳密バリデーター・軽量サマリー・AI仕様書自動生成
-│   │   ├── aiBridge.ts                   # 外部 AI 連携 Step 2: 8ツール制御コントローラ & 127.0.0.1 限定 WebSocket クライアント（変更Diff自動記録）
+│   │   ├── aiBridge.ts                   # 外部 AI 連携 Step 2: 12 ツール制御コントローラ & 127.0.0.1 限定 WebSocket クライアント（変更Diff自動記録・既定軽量応答・接続時 Pyodide 事前ロード）
 │   │   ├── aiEducation.ts                # 外部 AI 連携 Step 3: SceneJSON/Python Diff 日本語解説・作業リプレイ・穴あきゲーム課題生成
 │   │   ├── Scene.ts                      # Entity 管理（Map）・親子階層（行列回転/スケール差分伝播）・Prefab・ゲーム変数・環境設定・UIWidget・JSON v2/v1 シリアライズ
 │   │   ├── ScriptRuntime.ts              # Pyodide (CPython 3.14 Wasm) 遅延ロード実行基盤・snake_case API プロキシ・仮想 clarity モジュール・sys.settrace ラインデバッガ（BP/ステップ/コールスタック/呼出履歴）
@@ -117,7 +117,7 @@ src/
 │   │   └── WaterShader.ts                # GLSL リアル水面・滝シェーダー（波・空反射・コースティクス・太陽光・波紋・泡・レイヤー分解・GLSL連動）
 │   └── __tests__/
 │       ├── AIEducation.test.ts           # AI × 教育（Python/Scene Diff 日本語解説・穴あき教材生成/採点・履歴リプレイ）のテスト
-│       ├── AIMcpBridge.test.ts           # AI 連携 Step 2（全8ツール・AST拒否・Undo・127.0.0.1 MCPサーバー/トークン認証）のテスト
+│       ├── AIMcpBridge.test.ts           # AI 連携 Step 2（全 12 ツール・入力注入・cameraPose・AST 拒否・Undo・軽量応答検証）のテスト
 │       ├── AISchemaAndSafety.test.ts     # AI 連携 Step 1（SceneJSON 検証・循環検出・軽量サマリー・Python AST 安全ゲート・仕様書自動生成）のテスト
 │       ├── AssetCatalog.test.ts          # AssetCatalog（20種マルチパーツ親子構造）＆スタンプ配置 API（spawnEntitiesBatch / spawnPrefabAt）のテスト
 │       ├── Behaviors.test.ts             # BehaviorSystem（PlayerControl / Patrol / Chase / Blueprint 等）のユニットテスト
@@ -192,7 +192,7 @@ src-tauri/
    │       └─ step(scene, dt) -> CollisionEvent[]     │
    ├──► [IGameLogic] (SandboxGame -> BehaviorSystem)  │
    │       ├─ 汎用 Behavior (player, AI, Path, Cam)   │
-   │       └─ ScriptRuntime (ユーザー JS フック実行)  │
+   │       └─ ScriptRuntime (Pyodide Python 3.14 実行)  │
    ├──► [ParticleSystem] / [SoundManager]             │
    ├──► [IRenderer] (ThreeRenderer)                   │
    │       └─ render(scene, particles, dt)            │
@@ -246,7 +246,7 @@ export interface GameContext {
   raycast?(origin: Vec3, direction: Vec3, options?: RaycastOptions): RaycastHit | null;
 }
 ```
-- **汎用 Behavior（23 種）**: `health` / `botAI`（Phase 1）＋ `buildGrid`（Phase 3）＋ `safeZone`（Phase 4）＋ 既存 19 種（全 23 プラグインが `src/engine/core/behaviors/` 配下で 1 ファイル 1 機能に分割済み）。
+- **汎用 Behavior（23 種 = Core 19 種 + Genre Packs 4 種）**: `core`（汎用プリミティブ 19 種：`health` 含む）、`voxel`（`voxelBuilder` 1 種）、`royale`（`buildGrid` / `safeZone` / `botAI` 3 種）を `BehaviorSystem({ enabledPacks })` で分離登録可能。既定（引数なし）は後方互換のため全パック有効。
 - **`ScriptRuntime`**: Pyodide（CPython 3.14 Wasm）を遅延ロードし、`compile()` 結果をコード単位で LRU キャッシュ（最大 64 件）。各 Entity に独立した名前空間・`State(dict)` を割り当て、`on_start(self, ctx, state)` / `on_update(self, ctx, dt, collisions, state)` / `on_collide(self, other, ctx, state)` を実行（`snake_case` API プロキシ・`from clarity import create_entity, apply_damage, SplinePath, basis_to_euler_xyz, State` 仮想モジュールを提供。エラー・トレースバック行番号は `script.lastError` に記録）。
 - **`SplinePath`（`Path.ts`） & `raycastScene`（`Raycast.ts`）**: `PathFollowerBehavior` や `ScriptRuntime` 内スクリプトが共通利用するスプライン経路補間と、AABB/Sphere 対象の 3D レイキャストを提供。
 
@@ -263,21 +263,21 @@ export interface GameContext {
 ## 4. 実装済み機能と、未実装・課題になっている部分
 
 ### 実装済み機能
-- **汎用コア基盤**: 60Hz 固定ステップループ、Edit / Play 自動ロールバック、Undo/Redo（50件）、マルチステージ、Prefab、変数、JSON v2/v1 入出力、`raycastScene`、`SplinePath`、`ScriptRuntime`（Pyodide CPython 3.14・Python 一本化・全 20 種 Behavior プラグイン）。
+- **汎用コア基盤**: 60Hz 固定ステップループ、Edit / Play 自動ロールバック、Undo/Redo（50件）、マルチステージ、Prefab、変数、JSON v2/v1 入出力、`raycastScene`、`SplinePath`、`ScriptRuntime`（Pyodide CPython 3.14・Python 一本化・全 23 種 Behavior プラグイン: Core 19 + Voxel 1 + Royale 3）。
 - **描画（Three.js）**: `2d` ↔ `3d` ドリーズーム、`fps` PointerLock、`CameraPose` 追従カメラ＆動的 FOV、Orbit/TransformControls（W/E/R + スナップ）、ShadowMap、Bloom、Skybox/Fog、静的ボクセル `InstancedMesh` バッチング、`character3d` プロシージャルアニメ、glTF/SpriteSheet アニメーション、3D 頭上 HP/シールドバー。
 - **物理**: `SimpleAABBPhysics`（`SpatialHashGrid` + ボクセル継ぎ目対策 + 回転 OBB スロープ判定）と `RapierPhysics`（Wasm・Entity 別 `friction`/`restitution`/`lockRotations`）の実行時切替。
 - **ゲーム・サンプル（24 種チュートリアル・STEP 1〜4 ロードマップ）**: 起動デフォルト #1「広大な世界で最初の冒険ゲームを作ろう」、`SandboxGame` / `DemoGame` / `PlatformerGame`、`BreakoutSampleGame`、`KartSampleGame`、#17 `br-shooting-range`（`Health` + `BuildGrid`）、#18〜23 バトロワ教材 6 レッスン、#24 `br-battle-royale`（`Health` + `BuildGrid` + `SafeZone` + 3 `BotAI` + ミニマップ円描画 + ヒットマーカー + `VICTORY ROYALE!`）。
 - **UX・配布**: 高視認性 UI、3 段階 UI モード（`入門` / `標準` / `エンジニア`）、オブジェクトブラウザ（タグ別＆親子ツリー・左ドック展開）、Character Studio（3D プレビュー付きキャラ作成）、行番号＆構文ハイライト＆CPython `ast.parse` 検証付き拡大 Python Script エディタ、`HelpTooltipLayer`＋`?`早見表、gzip 共有 URL（`#play=gz....`）、単体 HTML 書き出し。
-- **品質保証**: `tsc --noEmit` エラー 0 件、Vitest 27 ファイル / 122 テストすべて Pass、`npm run test:mcp` Pass、`npm run build` 成功。
+- **品質保証**: `tsc --noEmit` エラー 0 件、Vitest 30 ファイル / 144 テストすべて Pass、`npm run test:mcp` Pass（12 ツール検証）。
 
 ### 未実装・課題になっている部分
 1. **単体 HTML 書き出し（`src/utils/exportHtml.ts`）の機能サブセット制限**
    - 書き出されるスタンドアロン HTML 内の簡易ランタイムは、`script`（Pyodide）・`chaseCamera`・`pathFollower`・`RapierPhysics`・`blueprint`・Skybox・`VoxelTextures`・glTF・空間音響/BGM 等には未対応で、Three.js 読込も `esm.sh` CDN に依存します。
 2. **一部大型ファイルのモジュール分割余地**
-   - `DebugPanel.tsx` は `src/components/editor/*`、`Behaviors.ts` は `src/engine/core/behaviors/` 配下 20 プラグインへ分割済みですが、`ThreeRenderer.ts`、`TutorialScenes.ts`、`Engine.ts`、`KartSampleGame.ts` のコード規模は大きいため今後の分割余地があります。
+   - `DebugPanel.tsx` は `src/components/editor/*`、`Behaviors.ts` は `src/engine/core/behaviors/` 配下 23 プラグイン（Core/Voxel/Royale パック分類済み）へ分割済みですが、`ThreeRenderer.ts`、`TutorialScenes.ts`、`Engine.ts`、`ScriptRuntime.ts`、`KartSampleGame.ts` のコード規模は大きいため今後の分割余地があります。
 3. **ブラウザ実機 WebGL / Pyodide 読込の E2E 検証**
    - Node / Vitest では Pyodide CPython 3.14・`RapierPhysics`・`SplinePath`・`KartSampleGame` 等を自動検証済みですが、ブラウザ実機での `./pyodide/` 遅延フェッチ、3D HP バー表示、FPS PointerLock 操作の目視・E2E 検証は未実施です。
 4. **アセット永続化・Phase 2 以降の未着手項目**
    - 画像/`.glb` アセットは Data URL / Blob URL 依存のため容量制限の影響を受けやすく、Phase 2 残件（`BuildGrid`、`SafeZone`、`BotAI`、汎用 `hotbar`/`crosshair`/`MinimapWidget` 拡張）以降は未着手です。
 5. **スクリプト実行のセキュリティ境界**
-   - Pyodide は WebAssembly 上で動作する CPython ですが、`_ContextProxy` 経由で `Scene` や `Entity` を直接操作するため、悪意あるコードを完全隔離する WebWorker サンドボックス構成は未実装です。
+   - Pyodide AST 安全チェックはブラックリスト方式であり、AI 生成時の誤操作や教育上の事故防止には有効ですが、悪意あるコードを完全隔離する WebWorker サンドボックス構成は未実装です。

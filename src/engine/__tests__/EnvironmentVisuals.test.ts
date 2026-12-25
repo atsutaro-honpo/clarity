@@ -239,5 +239,12 @@ describe('SkyDome (sun/moon/clouds/IBL) & SurfaceTextures', () => {
     expect(dayDir.intensity).toBeGreaterThan(nightDir.intensity);
     expect(dayDir.color).toBe('#fff6d6');
     expect(getSkyStylizedFillConfig('day').hemiGround).toBe('#86efac');
+
+    // 夕焼けの見下ろし時に地平線下が真っ黒に近い帯にならないこと（十分な暖色輝度と緩やかな補間）
+    const sunsetSky = createSkyDome('sunset', true)!;
+    const groundCol = sunsetSky.shaderMaterial!.uniforms.uGroundColor.value;
+    expect(Math.max(groundCol.r, groundCol.g, groundCol.b)).toBeGreaterThan(0.45);
+    expect(sunsetSky.shaderMaterial!.fragmentShader).toContain('smoothstep(0.0, -0.68, h)');
+    disposeSkyDomeAssets(sunsetSky);
   });
 });

@@ -1,7 +1,10 @@
+import type { BgmPreset } from '../audio/SoundManager';
+import type { CameraPose } from '../renderer/IRenderer';
 import { diffScenes, type SceneDiffReport } from './aiEducation';
 import type { GameEngine, EntityUpdatePatch } from './Engine';
-import type { CreateEntityOptions } from './Entity';
+import type { CreateEntityOptions, Entity } from './Entity';
 import { explainPythonError } from './pythonCoach';
+import { serializeEntity, type SkyPreset, type WorldEnvironment } from './Scene';
 import { getSceneSummary, validateSceneJSON } from './sceneSchema';
 import { preloadPythonRuntime, validatePythonSafety } from './ScriptRuntime';
 import type { CreateUIWidgetOptions } from './UIWidget';
@@ -45,10 +48,259 @@ export interface AIBridgeToolOptions {
 const MUTATING_TOOLS = new Set([
   'spawn_entities',
   'update_entity',
+  'delete_entity',
   'set_entity_script',
   'set_ui_widget',
+  'set_environment',
   'undo_last_action',
 ]);
+
+const VALID_SKY_PRESETS = new Set<SkyPreset>(['none', 'morning', 'day', 'sunset', 'night']);
+const VALID_BGM_PRESETS = new Set<BgmPreset>(['none', 'adventure', 'dungeon', 'chill']);
+const ALLOWED_ENV_KEYS = new Set([
+  'backgroundColor',
+  'skyPreset',
+  'bgmPreset',
+  'fogEnabled',
+  'fogColor',
+  'fogNear',
+  'fogFar',
+  'ambientIntensity',
+]);
+
+interface InputKeySchedule {
+  key: string;
+  startFrame: number;
+  endFrame: number;
+}
+
+interface InputAxisSchedule {
+  name: string;
+  value: number;
+  startFrame: number;
+  endFrame: number;
+}
+
+interface EntityKinematicsSnapshot {
+  pos: [number, number, number];
+  rot: [number, number, number];
+  vel: [number, number, number];
+  grounded: boolean;
+}
+
+function round3(n: number): number {
+  return Math.round(n * 1000) / 1000;
+}
+
+function snapshotEntityKinematics(entity: Entity): EntityKinematicsSnapshot {
+  const t = entity.transform;
+  return {
+    pos: [round3(t.x), round3(t.y), round3(t.z)],
+    rot: [round3(t.rotationX), round3(t.rotationY), round3(t.rotationZ)],
+    vel: [round3(entity.vx), round3(entity.vy), round3(entity.vz)],
+    grounded: Boolean(entity.grounded),
+  };
+}
+
+function toSafeEnvironment(env: WorldEnvironment): Omit<WorldEnvironment, 'customBgmUrl' | 'customBgmName' | 'customSfxUrls'> {
+  return {
+    backgroundColor: env.backgroundColor,
+    skyPreset: env.skyPreset ?? 'none',
+    bgmPreset: env.bgmPreset ?? 'none',
+    fogEnabled: Boolean(env.fogEnabled),
+    fogColor: env.fogColor,
+    fogNear: env.fogNear,
+    fogFar: env.fogFar,
+    ambientIntensity: env.ambientIntensity,
+  };
+}
+
+function parseCameraPoseArg(raw: unknown): { pose?: CameraPose; error?: string } {
+  if (raw === undefined || raw === null) return {};
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    return { error: 'cameraPose はオブジェクトで指定してください。' };
+  }
+  const obj = raw as Record<string, unknown>;
+  const reqKeys = ['x', 'y', 'z', 'lookAtX', 'lookAtY', 'lookAtZ'] as const;
+  for (const key of reqKeys) {
+    if (typeof obj[key] !== 'number' || !Number.isFinite(obj[key])) {
+      return { error: `cameraPose.${key} は有限の数値で指定してください。` };
+    }
+  }
+  const optKeys = ['upX', 'upY', 'upZ', 'fov'] as const;
+  for (const key of optKeys) {
+    if (obj[key] !== undefined && (typeof obj[key] !== 'number' || !Number.isFinite(obj[key]))) {
+      return { error: `cameraPose.${key} は有限の数値で指定してください。` };
+    }
+  }
+  return {
+    pose: {
+      x: obj.x as number,
+      y: obj.y as number,
+      z: obj.z as number,
+      lookAtX: obj.lookAtX as number,
+      lookAtY: obj.lookAtY as number,
+      lookAtZ: obj.lookAtZ as number,
+      ...(obj.upX !== undefined ? { upX: obj.upX as number } : {}),
+      ...(obj.upY !== undefined ? { upY: obj.upY as number } : {}),
+      ...(obj.upZ !== undefined ? { upZ: obj.upZ as number } : {}),
+      ...(obj.fov !== undefined ? { fov: obj.fov as number } : {}),
+    },
+  };
+}
+
+function parseEnvironmentPatch(
+  raw: unknown,
+  current: WorldEnvironment
+): { patch?: Partial<WorldEnvironment>; error?: string } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { error: 'environment オブジェクトを指定してください。' };
+  }
+  const obj = raw as Record<string, unknown>;
+  const keys = Object.keys(obj);
+  if (keys.length === 0) {
+    return { error: 'environment に更新対象フィールドを 1 つ以上指定してください。' };
+  }
+
+  const patch: Partial<WorldEnvironment> = {};
+  for (const key of keys) {
+    if (!ALLOWED_ENV_KEYS.has(key)) {
+      return { error: `未対応または許可されていない環境設定キーです: "${key}"` };
+    }
+    const val = obj[key];
+    switch (key) {
+      case 'backgroundColor':
+      case 'fogColor': {
+        if (typeof val !== 'string' || !val.trim()) {
+          return { error: `${key} は空でないカラー文字列で指定してください。` };
+        }
+        patch[key] = val.trim();
+        break;
+      }
+      case 'skyPreset': {
+        if (typeof val !== 'string' || !VALID_SKY_PRESETS.has(val as SkyPreset)) {
+          return {
+            error: `skyPreset は ${Array.from(VALID_SKY_PRESETS).join(' / ')} のいずれかで指定してください。`,
+          };
+        }
+        patch.skyPreset = val as SkyPreset;
+        break;
+      }
+      case 'bgmPreset': {
+        if (typeof val !== 'string' || !VALID_BGM_PRESETS.has(val as BgmPreset)) {
+          return {
+            error: `bgmPreset は ${Array.from(VALID_BGM_PRESETS).join(' / ')} のいずれかで指定してください。`,
+          };
+        }
+        patch.bgmPreset = val as BgmPreset;
+        break;
+      }
+      case 'fogEnabled': {
+        if (typeof val !== 'boolean') {
+          return { error: 'fogEnabled は boolean で指定してください。' };
+        }
+        patch.fogEnabled = val;
+        break;
+      }
+      case 'fogNear':
+      case 'fogFar': {
+        if (typeof val !== 'number' || !Number.isFinite(val) || val < 0) {
+          return { error: `${key} は 0 以上の有限数値で指定してください。` };
+        }
+        patch[key] = val;
+        break;
+      }
+      case 'ambientIntensity': {
+        if (typeof val !== 'number' || !Number.isFinite(val) || val < 0 || val > 5) {
+          return { error: 'ambientIntensity は 0〜5 の有限数値で指定してください。' };
+        }
+        patch.ambientIntensity = val;
+        break;
+      }
+    }
+  }
+
+  const nextFogEnabled = patch.fogEnabled ?? current.fogEnabled;
+  const nextFogNear = patch.fogNear ?? current.fogNear;
+  const nextFogFar = patch.fogFar ?? current.fogFar;
+  if (nextFogEnabled && nextFogFar <= nextFogNear) {
+    return {
+      error: `fogEnabled が true のとき fogFar (${nextFogFar}) は fogNear (${nextFogNear}) より大きい必要があります。`,
+    };
+  }
+
+  return { patch };
+}
+
+function parseInputSchedules(
+  raw: unknown,
+  frames: number
+): { schedules: InputKeySchedule[]; error?: string } {
+  if (raw === undefined || raw === null) return { schedules: [] };
+  if (!Array.isArray(raw)) {
+    return { schedules: [], error: 'inputs は配列で指定してください。' };
+  }
+  const schedules: InputKeySchedule[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return { schedules: [], error: `inputs[${i}] はオブジェクトで指定してください。` };
+    }
+    const obj = item as Record<string, unknown>;
+    const key = typeof obj.key === 'string' ? obj.key.trim() : '';
+    if (!key) {
+      return { schedules: [], error: `inputs[${i}].key は空でない文字列で指定してください。` };
+    }
+    const startRaw = obj.startFrame === undefined ? 0 : Number(obj.startFrame);
+    const endRaw = obj.endFrame === undefined ? frames : Number(obj.endFrame);
+    if (!Number.isFinite(startRaw) || !Number.isFinite(endRaw)) {
+      return { schedules: [], error: `inputs[${i}] の startFrame / endFrame は有限数値で指定してください。` };
+    }
+    const startFrame = Math.max(0, Math.min(frames, Math.floor(startRaw)));
+    const endFrame = Math.max(startFrame, Math.min(frames, Math.floor(endRaw)));
+    schedules.push({ key, startFrame, endFrame });
+  }
+  return { schedules };
+}
+
+function parseAxisSchedules(
+  raw: unknown,
+  frames: number
+): { schedules: InputAxisSchedule[]; error?: string } {
+  if (raw === undefined || raw === null) return { schedules: [] };
+  if (!Array.isArray(raw)) {
+    return { schedules: [], error: 'axes は配列で指定してください。' };
+  }
+  const schedules: InputAxisSchedule[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return { schedules: [], error: `axes[${i}] はオブジェクトで指定してください。` };
+    }
+    const obj = item as Record<string, unknown>;
+    const name = typeof obj.name === 'string' ? obj.name.trim() : '';
+    if (!name) {
+      return { schedules: [], error: `axes[${i}].name は空でない文字列で指定してください。` };
+    }
+    if (typeof obj.value !== 'number' || !Number.isFinite(obj.value)) {
+      return { schedules: [], error: `axes[${i}].value は有限数値で指定してください。` };
+    }
+    const startRaw = obj.startFrame === undefined ? 0 : Number(obj.startFrame);
+    const endRaw = obj.endFrame === undefined ? frames : Number(obj.endFrame);
+    if (!Number.isFinite(startRaw) || !Number.isFinite(endRaw)) {
+      return { schedules: [], error: `axes[${i}] の startFrame / endFrame は有限数値で指定してください。` };
+    }
+    const startFrame = Math.max(0, Math.min(frames, Math.floor(startRaw)));
+    const endFrame = Math.max(startFrame, Math.min(frames, Math.floor(endRaw)));
+    schedules.push({
+      name,
+      value: Math.max(-1, Math.min(1, obj.value)),
+      startFrame,
+      endFrame,
+    });
+  }
+  return { schedules };
+}
 
 export function isLocalhostWebSocketUrl(rawUrl: string): boolean {
   try {
@@ -61,7 +313,7 @@ export function isLocalhostWebSocketUrl(rawUrl: string): boolean {
 }
 
 /**
- * 外部 AI (MCP) から受け取った 8 種の最小ツール要求を、
+ * 外部 AI (MCP) から受け取った 12 種の AI 制作・検証ツール要求を、
  * 安全ゲート（Python AST / Scene スキーマ / Undo 記録 / 任意確認）経由で実行する。
  */
 export async function executeAIBridgeTool(
@@ -80,9 +332,29 @@ export async function executeAIBridgeTool(
     }
   }
 
+  const includeSummary = args.includeSummary === true;
+
   switch (name) {
     case 'get_scene_summary': {
       return { ok: true, data: getSceneSummary(engine.scene) };
+    }
+
+    case 'get_entity': {
+      const id = typeof args.id === 'string' ? args.id.trim() : '';
+      if (!id) {
+        return { ok: false, error: 'Entity の id を指定してください。' };
+      }
+      const entity = engine.scene.get(id);
+      if (!entity) {
+        return { ok: false, error: `対象 Entity が見つかりません: "${id}"` };
+      }
+      return {
+        ok: true,
+        data: {
+          entity: serializeEntity(entity),
+          childrenIds: engine.scene.getChildren(id).map((c) => c.id),
+        },
+      };
     }
 
     case 'spawn_entities': {
@@ -140,7 +412,8 @@ export async function executeAIBridgeTool(
         data: {
           spawnedIds: created.map((e) => e.id),
           count: created.length,
-          summary: getSceneSummary(engine.scene),
+          entityCount: engine.scene.getAll().length,
+          ...(includeSummary ? { summary: getSceneSummary(engine.scene) } : {}),
         },
       };
     }
@@ -156,7 +429,47 @@ export async function executeAIBridgeTool(
         return { ok: false, error: 'patch オブジェクトを指定してください。' };
       }
       engine.updateEntity(id, patch);
-      return { ok: true, data: { updatedId: id, summary: getSceneSummary(engine.scene) } };
+      return {
+        ok: true,
+        data: {
+          updatedId: id,
+          entityCount: engine.scene.getAll().length,
+          ...(includeSummary ? { summary: getSceneSummary(engine.scene) } : {}),
+        },
+      };
+    }
+
+    case 'delete_entity': {
+      const candidateIds: string[] = [];
+      if (typeof args.id === 'string' && args.id.trim()) {
+        candidateIds.push(args.id.trim());
+      }
+      if (Array.isArray(args.ids)) {
+        for (const item of args.ids) {
+          if (typeof item === 'string' && item.trim()) {
+            candidateIds.push(item.trim());
+          }
+        }
+      }
+      const uniqueIds = Array.from(new Set(candidateIds));
+      if (uniqueIds.length === 0) {
+        return { ok: false, error: '削除する Entity の id または ids 配列を指定してください。' };
+      }
+      const deletedIds = engine.removeEntities(uniqueIds, {
+        includeChildren: Boolean(args.includeChildren),
+      });
+      if (deletedIds.length === 0) {
+        return { ok: false, error: `対象 Entity が見つかりません: ${uniqueIds.join(', ')}` };
+      }
+      return {
+        ok: true,
+        data: {
+          deletedIds,
+          count: deletedIds.length,
+          entityCount: engine.scene.getAll().length,
+          ...(includeSummary ? { summary: getSceneSummary(engine.scene) } : {}),
+        },
+      };
     }
 
     case 'set_entity_script': {
@@ -205,9 +518,35 @@ export async function executeAIBridgeTool(
       return { ok: true, data: { widgetId: created.id, action: 'added' } };
     }
 
+    case 'set_environment': {
+      const parsed = parseEnvironmentPatch(args.environment, engine.scene.getEnvironment());
+      if (!parsed.patch) {
+        return { ok: false, error: parsed.error ?? '環境設定が不正です。' };
+      }
+      engine.updateEnvironment(parsed.patch);
+      return {
+        ok: true,
+        data: {
+          environment: toSafeEnvironment(engine.scene.getEnvironment()),
+          entityCount: engine.scene.getAll().length,
+          ...(includeSummary ? { summary: getSceneSummary(engine.scene) } : {}),
+        },
+      };
+    }
+
     case 'play_and_inspect': {
       const frames = Math.max(1, Math.min(180, Math.floor(Number(args.frames ?? 30) || 30)));
       const stopAfter = Boolean(args.stopAfter);
+      const parsedInputs = parseInputSchedules(args.inputs, frames);
+      if (parsedInputs.error) {
+        return { ok: false, error: parsedInputs.error };
+      }
+      const parsedAxes = parseAxisSchedules(args.axes, frames);
+      if (parsedAxes.error) {
+        return { ok: false, error: parsedAxes.error };
+      }
+      const inputSchedules = parsedInputs.schedules;
+      const axisSchedules = parsedAxes.schedules;
       const wasEdit = engine.getSnapshot().mode === 'edit';
 
       if (wasEdit) {
@@ -217,10 +556,121 @@ export async function executeAIBridgeTool(
         await preloadPythonRuntime();
       }
 
-      for (let i = 0; i < frames; i++) {
-        if (engine.getHud().phase !== 'playing') break;
-        engine.stepOneFrame();
+      // 追跡対象エンティティ（未指定時は playerControl / player タグを最大 8 件自動追跡）
+      const trackedMeta: Array<{
+        id: string;
+        name: string;
+        tag: string;
+        before: EntityKinematicsSnapshot;
+      }> = [];
+      const targetIds = Array.isArray(args.trackEntityIds)
+        ? Array.from(
+            new Set(
+              args.trackEntityIds
+                .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+                .map((v) => v.trim())
+            )
+          )
+        : Array.from(
+            new Set([
+              ...engine.scene.findByComponent('playerControl').map((e) => e.id),
+              ...engine.scene.findByTag('player').map((e) => e.id),
+            ])
+          ).slice(0, 8);
+      for (const tid of targetIds) {
+        const ent = engine.scene.get(tid);
+        if (ent) {
+          trackedMeta.push({
+            id: ent.id,
+            name: ent.name,
+            tag: ent.tag,
+            before: snapshotEntityKinematics(ent),
+          });
+        }
       }
+
+      const allKeys = Array.from(new Set(inputSchedules.map((s) => s.key)));
+      const allAxes = Array.from(new Set(axisSchedules.map((s) => s.name)));
+      const heldKeys = new Set<string>();
+      const activeAxes = new Map<string, number>();
+      let framesExecuted = 0;
+
+      try {
+        for (let i = 0; i < frames; i++) {
+          if (engine.getHud().phase !== 'playing') break;
+
+          for (const key of allKeys) {
+            const shouldHold = inputSchedules.some(
+              (s) => s.key === key && i >= s.startFrame && i < s.endFrame
+            );
+            if (shouldHold !== heldKeys.has(key)) {
+              engine.input.setVirtualKey(key, shouldHold);
+              if (shouldHold) {
+                heldKeys.add(key);
+              } else {
+                heldKeys.delete(key);
+              }
+            }
+          }
+
+          for (const axisName of allAxes) {
+            let axisVal = 0;
+            for (const s of axisSchedules) {
+              if (s.name === axisName && i >= s.startFrame && i < s.endFrame) {
+                axisVal = s.value;
+              }
+            }
+            if ((activeAxes.get(axisName) ?? 0) !== axisVal) {
+              engine.input.setVirtualAxis(axisName, axisVal);
+              activeAxes.set(axisName, axisVal);
+            }
+          }
+
+          engine.stepOneFrame();
+          framesExecuted++;
+        }
+      } finally {
+        for (const key of heldKeys) {
+          engine.input.setVirtualKey(key, false);
+        }
+        for (const [axisName, val] of activeAxes.entries()) {
+          if (val !== 0) {
+            engine.input.setVirtualAxis(axisName, 0);
+          }
+        }
+        if (allKeys.length > 0 || allAxes.length > 0) {
+          engine.input.endFrame();
+        }
+      }
+
+      const entityStates = trackedMeta.map((item) => {
+        const current = engine.scene.get(item.id);
+        if (!current) {
+          return {
+            id: item.id,
+            name: item.name,
+            tag: item.tag,
+            removed: true,
+            before: item.before,
+            after: null,
+            deltaPos: null,
+          };
+        }
+        const after = snapshotEntityKinematics(current);
+        return {
+          id: item.id,
+          name: current.name,
+          tag: current.tag,
+          removed: false,
+          before: item.before,
+          after,
+          deltaPos: [
+            round3(after.pos[0] - item.before.pos[0]),
+            round3(after.pos[1] - item.before.pos[1]),
+            round3(after.pos[2] - item.before.pos[2]),
+          ] as [number, number, number],
+        };
+      });
 
       const scriptErrors = engine.scene
         .findByComponent('script')
@@ -236,20 +686,54 @@ export async function executeAIBridgeTool(
         })
         .filter((item): item is NonNullable<typeof item> => item !== null);
 
-      const report = {
-        framesExecuted: frames,
-        hud: engine.getHud(),
-        variables: engine.scene.getVariables(),
-        profile: engine.getFrameProfile(),
-        scriptErrors,
-        consoleLogs: engine.getConsoleLogs().slice(-25),
-        summary: getSceneSummary(engine.scene),
+      const hud = engine.getHud();
+      const variables = engine.scene.getVariables();
+      const rawProfile = engine.getFrameProfile();
+      const profile = {
+        physicsMs: round3(rawProfile.physicsMs),
+        logicMs: round3(rawProfile.logicMs),
+        renderMs: round3(rawProfile.renderMs),
+        totalMs: round3(rawProfile.totalMs),
       };
+      const consoleLogs = engine.getConsoleLogs().slice(-25);
+      const entityCount = engine.scene.getAll().length;
+      const summary = includeSummary ? getSceneSummary(engine.scene) : undefined;
 
-      if (stopAfter && wasEdit) {
+      if (stopAfter && engine.getSnapshot().mode === 'play') {
         engine.stopPlay();
       }
+
+      const report = {
+        framesExecuted,
+        mode: engine.getSnapshot().mode,
+        entityCount,
+        hud,
+        variables,
+        profile,
+        entityStates,
+        scriptErrors,
+        consoleLogs,
+        ...(inputSchedules.length > 0 ? { inputsApplied: inputSchedules } : {}),
+        ...(axisSchedules.length > 0 ? { axesApplied: axisSchedules } : {}),
+        ...(summary ? { summary } : {}),
+      };
+
       return { ok: true, data: report };
+    }
+
+    case 'stop_play': {
+      const wasPlaying = engine.getSnapshot().mode === 'play';
+      if (wasPlaying) {
+        engine.stopPlay();
+      }
+      return {
+        ok: true,
+        data: {
+          stopped: wasPlaying,
+          mode: engine.getSnapshot().mode,
+          hud: engine.getHud(),
+        },
+      };
     }
 
     case 'capture_viewport': {
@@ -257,7 +741,11 @@ export async function executeAIBridgeTool(
         typeof args.mimeType === 'string' && args.mimeType.startsWith('image/')
           ? args.mimeType
           : 'image/jpeg';
-      const dataUrl = engine.captureViewport(mimeType);
+      const parsedPose = parseCameraPoseArg(args.cameraPose);
+      if (parsedPose.error) {
+        return { ok: false, error: parsedPose.error };
+      }
+      const dataUrl = engine.captureViewport(mimeType, parsedPose.pose);
       if (!dataUrl) {
         return { ok: false, error: 'ビューポート画像を取得できませんでした（WebGL 未初期化等）。' };
       }
@@ -269,7 +757,11 @@ export async function executeAIBridgeTool(
         ok: true,
         imageBase64: base64,
         imageMimeType: detectedMime,
-        data: { mimeType: detectedMime, bytesApprox: Math.round(base64.length * 0.75) },
+        data: {
+          mimeType: detectedMime,
+          bytesApprox: Math.round(base64.length * 0.75),
+          ...(parsedPose.pose ? { cameraPose: parsedPose.pose } : {}),
+        },
       };
     }
 
@@ -279,7 +771,8 @@ export async function executeAIBridgeTool(
         ok: true,
         data: {
           undone,
-          summary: getSceneSummary(engine.scene),
+          entityCount: engine.scene.getAll().length,
+          ...(includeSummary ? { summary: getSceneSummary(engine.scene) } : {}),
         },
       };
     }
@@ -375,6 +868,8 @@ export class ClarityAIBridgeClient {
       this.status = 'connected';
       this.lastError = null;
       this.emit();
+      // MCP 接続時に Pyodide をバックグラウンドで事前ロードし、初回 set_entity_script の待ち時間を短縮する
+      void preloadPythonRuntime().catch(() => {});
     };
 
     ws.onerror = () => {

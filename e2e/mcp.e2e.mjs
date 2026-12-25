@@ -101,11 +101,15 @@ async function main() {
       listRes.result.tools.map((t) => t.name),
       [
         'get_scene_summary',
+        'get_entity',
         'spawn_entities',
         'update_entity',
+        'delete_entity',
         'set_entity_script',
         'set_ui_widget',
+        'set_environment',
         'play_and_inspect',
+        'stop_play',
         'capture_viewport',
         'undo_last_action',
       ]
@@ -200,7 +204,7 @@ async function main() {
     assert.equal(capRes.result.content[0].data.length, 180000);
     wsSock.destroy();
 
-    console.log('MCP bridge smoke test PASSED (8 tools, 401 token check, 403 origin check, 101 WS relay, fragmented PNG).');
+    console.log('MCP bridge smoke test PASSED (12 tools, 401 token check, 403 origin check, 101 WS relay, fragmented PNG).');
   } finally {
     child.stdin.end();
     child.kill();

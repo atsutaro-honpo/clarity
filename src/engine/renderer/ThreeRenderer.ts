@@ -1720,14 +1720,54 @@ export class ThreeRenderer implements IRenderer {
     };
   }
 
-  captureViewport(mimeType = 'image/jpeg'): string | null {
+  captureViewport(mimeType = 'image/jpeg', cameraPose?: CameraPose): string | null {
     if (!this.renderer) return null;
+    const useOverridePose = Boolean(cameraPose && this.perspCamera);
+    const prevPos = useOverridePose ? this.perspCamera.position.clone() : null;
+    const prevUp = useOverridePose ? this.perspCamera.up.clone() : null;
+    const prevQuat = useOverridePose ? this.perspCamera.quaternion.clone() : null;
+    const prevFov = useOverridePose ? this.perspCamera.fov : 0;
+    const prevFar = useOverridePose ? this.perspCamera.far : 0;
+    const prevRenderPassCamera = useOverridePose && this.renderPass ? this.renderPass.camera : null;
+    const prevSkyPos =
+      useOverridePose && this.skyDomeAssets ? this.skyDomeAssets.mesh.position.clone() : null;
+    const prevHighlightVisible =
+      useOverridePose && this.voxelHighlightBox ? this.voxelHighlightBox.visible : false;
+    const prevGizmoVisible =
+      useOverridePose && this.transformHelper ? this.transformHelper.visible : false;
+
     try {
+      let renderCam: THREE.Camera = this.activeCamera;
+      if (useOverridePose && cameraPose) {
+        this.perspCamera.up.set(cameraPose.upX ?? 0, cameraPose.upY ?? 1, cameraPose.upZ ?? 0);
+        this.perspCamera.position.set(cameraPose.x, cameraPose.y, cameraPose.z);
+        if (cameraPose.fov !== undefined && Number.isFinite(cameraPose.fov)) {
+          this.perspCamera.fov = Math.max(10, Math.min(120, cameraPose.fov));
+        }
+        this.perspCamera.far = Math.max(this.perspCamera.far, 650);
+        this.perspCamera.updateProjectionMatrix();
+        this.perspCamera.lookAt(cameraPose.lookAtX, cameraPose.lookAtY, cameraPose.lookAtZ);
+        this.perspCamera.updateMatrixWorld(true);
+        renderCam = this.perspCamera;
+        if (this.renderPass) {
+          this.renderPass.camera = this.perspCamera;
+        }
+        if (this.skyDomeAssets) {
+          this.skyDomeAssets.mesh.position.copy(this.perspCamera.position);
+        }
+        if (this.voxelHighlightBox) {
+          this.voxelHighlightBox.visible = false;
+        }
+        if (this.transformHelper) {
+          this.transformHelper.visible = false;
+        }
+      }
+
       this.renderer.info.reset();
       if (this.bloomEnabled && this.composer) {
         this.composer.render();
       } else {
-        this.renderer.render(this.threeScene, this.activeCamera);
+        this.renderer.render(this.threeScene, renderCam);
       }
       const src = this.renderer.domElement;
       const maxWidth = 960;
@@ -1745,6 +1785,28 @@ export class ThreeRenderer implements IRenderer {
       return src.toDataURL(mimeType, mimeType === 'image/jpeg' ? 0.82 : undefined);
     } catch {
       return null;
+    } finally {
+      if (useOverridePose && prevPos && prevUp && prevQuat) {
+        this.perspCamera.position.copy(prevPos);
+        this.perspCamera.up.copy(prevUp);
+        this.perspCamera.quaternion.copy(prevQuat);
+        this.perspCamera.fov = prevFov;
+        this.perspCamera.far = prevFar;
+        this.perspCamera.updateProjectionMatrix();
+        this.perspCamera.updateMatrixWorld(true);
+        if (this.renderPass && prevRenderPassCamera) {
+          this.renderPass.camera = prevRenderPassCamera;
+        }
+        if (this.skyDomeAssets && prevSkyPos) {
+          this.skyDomeAssets.mesh.position.copy(prevSkyPos);
+        }
+        if (this.voxelHighlightBox) {
+          this.voxelHighlightBox.visible = prevHighlightVisible;
+        }
+        if (this.transformHelper) {
+          this.transformHelper.visible = prevGizmoVisible;
+        }
+      }
     }
   }
 

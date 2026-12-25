@@ -39,9 +39,22 @@ const MCP_TOOLS = [
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
+    name: 'get_entity',
+    description:
+      '指定 ID の Entity の詳細（Transform / Renderable / 物理 / Python スクリプト全文 / childrenIds）を取得する。',
+    inputSchema: {
+      type: 'object',
+      required: ['id'],
+      properties: {
+        id: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'spawn_entities',
     description:
-      'AssetCatalog の assetId、または entities 配列を指定して一括配置する（Undo 記録付き）。',
+      'AssetCatalog の assetId、または entities 配列を指定して一括配置する（Undo 記録付き）。既定は軽量応答（entityCount のみ）で、includeSummary: true を指定すると全 summary も返す。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -50,6 +63,7 @@ const MCP_TOOLS = [
         y: { type: 'number' },
         z: { type: 'number' },
         entities: { type: 'array', items: { type: 'object' } },
+        includeSummary: { type: 'boolean', description: '応答に全 scene summary を含めるか（デフォルト false、全体確認は get_scene_summary を推奨）' },
       },
     },
   },
@@ -62,6 +76,21 @@ const MCP_TOOLS = [
       properties: {
         id: { type: 'string' },
         patch: { type: 'object' },
+        includeSummary: { type: 'boolean', description: '応答に全 scene summary を含めるか（デフォルト false、全体確認は get_scene_summary を推奨）' },
+      },
+    },
+  },
+  {
+    name: 'delete_entity',
+    description:
+      '指定した id または ids の Entity を削除する（includeChildren: true で子孫も同時削除、Undo 記録付き）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        ids: { type: 'array', items: { type: 'string' } },
+        includeChildren: { type: 'boolean' },
+        includeSummary: { type: 'boolean', description: '応答に全 scene summary を含めるか（デフォルト false、全体確認は get_scene_summary を推奨）' },
       },
     },
   },
@@ -89,26 +118,118 @@ const MCP_TOOLS = [
     },
   },
   {
-    name: 'play_and_inspect',
+    name: 'set_environment',
     description:
-      'Play モードで指定フレーム数（1〜180）をステップ実行し、HUD・変数・scriptErrors（日本語先生ヒント付き）・ログを取得する。',
+      'シーン環境（backgroundColor / skyPreset / bgmPreset / fogEnabled / fogColor / fogNear / fogFar / ambientIntensity）を更新する（Undo 記録付き）。',
     inputSchema: {
       type: 'object',
+      required: ['environment'],
       properties: {
-        frames: { type: 'number', description: '実行フレーム数（デフォルト 30）' },
-        stopAfter: { type: 'boolean', description: '検証後に Edit モードへ戻すか' },
+        environment: {
+          type: 'object',
+          properties: {
+            backgroundColor: { type: 'string' },
+            skyPreset: { type: 'string', enum: ['none', 'morning', 'day', 'sunset', 'night'] },
+            bgmPreset: { type: 'string', enum: ['none', 'adventure', 'dungeon', 'chill'] },
+            fogEnabled: { type: 'boolean' },
+            fogColor: { type: 'string' },
+            fogNear: { type: 'number' },
+            fogFar: { type: 'number' },
+            ambientIntensity: { type: 'number' },
+          },
+          additionalProperties: false,
+        },
+        includeSummary: { type: 'boolean', description: '応答に全 scene summary を含めるか（デフォルト false、全体確認は get_scene_summary を推奨）' },
       },
     },
   },
   {
-    name: 'capture_viewport',
-    description: '現在の 3D ビューポートを PNG 画像（base64）として取得する。',
+    name: 'play_and_inspect',
+    description:
+      'Play モードで指定フレーム数（1〜180）をステップ実行し、仮想キー/軸入力の注入結果・対象 Entity の移動差分（entityStates）・HUD・変数・scriptErrors・ログを取得する。stopAfter: false の場合は capture_viewport で状態確認した後に stop_play で Edit へ戻せる。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        frames: { type: 'number', description: '実行フレーム数（デフォルト 30、上限 180）' },
+        stopAfter: { type: 'boolean', description: '検証後に Edit モードへ戻すか' },
+        inputs: {
+          type: 'array',
+          description: '仮想キー入力スケジュール（startFrame <= f < endFrame の間押下）',
+          items: {
+            type: 'object',
+            required: ['key'],
+            properties: {
+              key: { type: 'string', description: '例: KeyW, ArrowUp, Space' },
+              startFrame: { type: 'number' },
+              endFrame: { type: 'number' },
+            },
+          },
+        },
+        axes: {
+          type: 'array',
+          description: '仮想軸入力スケジュール（値 -1〜1）',
+          items: {
+            type: 'object',
+            required: ['name', 'value'],
+            properties: {
+              name: { type: 'string' },
+              value: { type: 'number' },
+              startFrame: { type: 'number' },
+              endFrame: { type: 'number' },
+            },
+          },
+        },
+        trackEntityIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '前後差分を返す Entity ID 配列（省略時は playerControl / player タグを自動追跡）',
+        },
+        includeSummary: { type: 'boolean', description: '応答に全 scene summary を含めるか（デフォルト false、全体確認は get_scene_summary を推奨）' },
+      },
+    },
+  },
+  {
+    name: 'stop_play',
+    description: 'Play モードを終了し、Edit モード（Play 前スナップショット）へ戻す。',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'capture_viewport',
+    description:
+      '現在の 3D ビューポートを画像（base64）として取得する。cameraPose を指定すると一時的にその視点から撮影し、撮影後に元のカメラへ戻す。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        mimeType: { type: 'string', description: '例: image/jpeg（デフォルト）, image/png' },
+        cameraPose: {
+          type: 'object',
+          required: ['x', 'y', 'z', 'lookAtX', 'lookAtY', 'lookAtZ'],
+          properties: {
+            x: { type: 'number' },
+            y: { type: 'number' },
+            z: { type: 'number' },
+            lookAtX: { type: 'number' },
+            lookAtY: { type: 'number' },
+            lookAtZ: { type: 'number' },
+            upX: { type: 'number' },
+            upY: { type: 'number' },
+            upZ: { type: 'number' },
+            fov: { type: 'number' },
+          },
+          additionalProperties: false,
+        },
+      },
+    },
   },
   {
     name: 'undo_last_action',
     description: 'HistoryManager.undo() で直前の変更を取り消す。',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        includeSummary: { type: 'boolean', description: '応答に全 scene summary を含めるか（デフォルト false、全体確認は get_scene_summary を推奨）' },
+      },
+    },
   },
 ];
 
@@ -432,6 +553,20 @@ async function handleRpcMessage(line) {
     error: { code: -32601, message: `Method not found: ${method}` },
   });
 }
+
+server.on('error', (err) => {
+  if (err && err.code === 'EADDRINUSE') {
+    process.stderr.write(
+      `[Clarity MCP] ポート ${PORT} は既に使用中です（Antigravity 等が既に MCP サーバーを起動している可能性があります）。\n` +
+        `[Clarity MCP] 別ポートで起動する場合: npm run mcp -- --port ${PORT + 1}\n`
+    );
+  } else {
+    process.stderr.write(
+      `[Clarity MCP] サーバー起動エラー: ${err instanceof Error ? err.message : String(err)}\n`
+    );
+  }
+  process.exit(1);
+});
 
 server.listen(PORT, HOST, () => {
   const addr = server.address();

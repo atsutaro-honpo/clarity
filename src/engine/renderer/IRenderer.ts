@@ -136,7 +136,7 @@ export interface IRenderer {
     hit: boolean
   ): void;
   getRenderStats?(): RenderStats;
-  captureViewport?(mimeType?: string): string | null;
+  captureViewport?(mimeType?: string, cameraPose?: CameraPose): string | null;
   setGizmoMode(mode: GizmoMode): void;
   getGizmoMode(): GizmoMode;
   setSnap?(translationSnap: number | null): void;

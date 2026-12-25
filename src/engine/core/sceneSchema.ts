@@ -1,4 +1,11 @@
-import { BEHAVIOR_CATALOG } from './behaviors/catalog';
+import type { BgmPreset } from '../audio/SoundManager';
+import {
+  ALL_BEHAVIOR_PACKS,
+  BEHAVIOR_CATALOG,
+  BEHAVIOR_PACK_META,
+  getBehaviorCatalogByPack,
+} from './behaviors/catalog';
+import type { BehaviorPackId } from './behaviors/types';
 import type { RenderableType } from './Entity';
 import type { Scene, SceneJSON, SkyPreset, VariableValue } from './Scene';
 import { validatePythonSafety } from './ScriptRuntime';
@@ -48,7 +55,7 @@ const VALID_WIDGET_TYPES = new Set<UIWidgetType>([
   'minimap',
 ]);
 const VALID_SKY_PRESETS = new Set<SkyPreset>(['none', 'morning', 'day', 'sunset', 'night']);
-const VALID_BGM_PRESETS = new Set(['none', 'adventure', 'action', 'calm', 'retro']);
+const VALID_BGM_PRESETS = new Set<BgmPreset>(['none', 'adventure', 'dungeon', 'chill']);
 const KNOWN_BEHAVIOR_MAP = new Map(BEHAVIOR_CATALOG.map((item) => [item.key, item]));
 const INTERNAL_COMPONENT_KEYS = new Set(['buildPiece']);
 
@@ -384,7 +391,10 @@ export function validateSceneJSON(
           message: `未知の skyPreset です: "${String(env.skyPreset)}"`,
         });
       }
-      if (env.bgmPreset !== undefined && !VALID_BGM_PRESETS.has(String(env.bgmPreset))) {
+      if (
+        env.bgmPreset !== undefined &&
+        (typeof env.bgmPreset !== 'string' || !VALID_BGM_PRESETS.has(env.bgmPreset as BgmPreset))
+      ) {
         errors.push({
           path: '$.environment.bgmPreset',
           code: 'invalid_bgm_preset',
@@ -571,23 +581,57 @@ export interface AISpecAssetEntry {
 }
 
 /**
- * 現在の BEHAVIOR_CATALOG（全 Behavior）と Python 3.14 snake_case API から
+ * 現在の BEHAVIOR_CATALOG（Core / Genre Pack 分離済み）と Python 3.14 snake_case API から
  * 外部 AI 向けプロンプト仕様書をコード生成する（ドキュメント陳腐化防止）。
+ * includePacks: ['core'] を渡すと AI が迷わない最小コア仕様書だけを生成できる。
  */
 export function generateAISpecMarkdown(options?: {
   assets?: readonly AISpecAssetEntry[];
+  includePacks?: readonly BehaviorPackId[];
 }): string {
-  const behaviorRows = BEHAVIOR_CATALOG.map((b) => {
-    const def = b.createDefault() as Record<string, unknown>;
-    const fieldSummary = Object.entries(def)
-      .filter(([k]) => k !== 'code')
-      .map(([k, v]) => {
-        const t = Array.isArray(v) ? 'array' : typeof v;
-        return `${k}:${t}`;
+  const includedPacks = options?.includePacks ?? ALL_BEHAVIOR_PACKS;
+  const formatRows = (items: typeof BEHAVIOR_CATALOG): string =>
+    items
+      .map((b) => {
+        const def = b.createDefault() as Record<string, unknown>;
+        const fieldSummary = Object.entries(def)
+          .filter(([k]) => k !== 'code')
+          .map(([k, v]) => {
+            const t = Array.isArray(v) ? 'array' : typeof v;
+            return `${k}:${t}`;
+          })
+          .join(', ');
+        return `| \`${b.key}\` | ${b.minUIMode ?? 'standard'} | ${b.description} | \`${fieldSummary}\` |`;
       })
-      .join(', ');
-    return `| \`${b.key}\` | ${b.minUIMode ?? 'standard'} | ${b.description} | \`${fieldSummary}\` |`;
-  }).join('\n');
+      .join('\n');
+
+  const coreItems = includedPacks.includes('core') ? getBehaviorCatalogByPack('core') : [];
+  const coreSection =
+    coreItems.length > 0
+      ? `## Core Behavior 一覧 (${coreItems.length} 種 — デフォルト推奨・汎用プリミティブ)
+| key | minUIMode | 説明 | 主な設定フィールド |
+|---|---|---|---|
+${formatRows(coreItems)}\n`
+      : '';
+
+  const genrePackSections = includedPacks
+    .filter((p) => p !== 'core')
+    .map((pack) => {
+      const items = getBehaviorCatalogByPack(pack);
+      if (items.length === 0) return '';
+      const meta = BEHAVIOR_PACK_META[pack];
+      return `### ${meta.label} (${items.length} 種)
+> ${meta.description}
+| key | minUIMode | 説明 | 主な設定フィールド |
+|---|---|---|---|
+${formatRows(items)}\n`;
+    })
+    .filter(Boolean)
+    .join('\n');
+
+  const genreWrapper = genrePackSections
+    ? `\n## ジャンル固有拡張パック（特定ジャンル制作時のみ使用）\n${genrePackSections}`
+    : '';
 
   const assetSection =
     options?.assets && options.assets.length > 0
@@ -606,13 +650,11 @@ export function generateAISpecMarkdown(options?: {
 - \`colliderShape\`: \`box\` / \`sphere\` / \`capsule\`（回転スロープ/壁は \`box\` + \`isStatic: true\`）
 - \`uiWidgets[].type\`: \`button\` / \`label\` / \`bar\` / \`crosshair\` / \`hotbar\` (\`hotbarMode: "voxel" | "build"\`) / \`minimap\`
 - \`environment.skyPreset\`: \`none\` / \`morning\` / \`day\` / \`sunset\` / \`night\`
+- \`environment.bgmPreset\`: \`none\` / \`adventure\` / \`dungeon\` / \`chill\`
 - すべての数値は有限値（\`NaN\` / \`Infinity\` 禁止）、\`width/height/depth > 0\`、\`id\` は一意。
+- 迷ったらまず **Core Behavior**（汎用プリミティブ）＋ \`script\`（Python 3.14）で構築し、ジャンル固有パックは明示的に必要な場合のみ使用する。
 
-## Behavior 一覧 (${BEHAVIOR_CATALOG.length} 種)
-| key | minUIMode | 説明 | 主な設定フィールド |
-|---|---|---|---|
-${behaviorRows}
-${assetSection}
+${coreSection}${genreWrapper}${assetSection}
 ## スクリプト仕様（Python 3.14 / Pyodide 一本化・snake_case API）
 - \`components.script\`: \`{ "enabled": true, "language": "python", "code": "..." }\`
 - フック関数（必要なものだけ定義）:

@@ -87,6 +87,20 @@ export interface BehaviorPlugin {
   reset?: () => void;
 }
 
+export type BehaviorPackId = 'core' | 'voxel' | 'royale';
+
+export type VoxelPackBehaviorKey = 'voxelBuilder';
+export type RoyalePackBehaviorKey = 'buildGrid' | 'safeZone' | 'botAI';
+export type GenreBehaviorKey = VoxelPackBehaviorKey | RoyalePackBehaviorKey;
+export type CoreBehaviorKey = Exclude<BehaviorKey, GenreBehaviorKey>;
+
+export interface BehaviorPackMeta {
+  id: BehaviorPackId;
+  label: string;
+  description: string;
+  isCore: boolean;
+}
+
 export type BehaviorKey =
   | 'playerControl'
   | 'voxelBuilder'
@@ -297,6 +311,7 @@ export type BehaviorUIMode = 'beginner' | 'standard' | 'engineer';
 
 export interface BehaviorCatalogItem {
   key: BehaviorKey;
+  pack: BehaviorPackId;
   label: string;
   description: string;
   minUIMode?: BehaviorUIMode;

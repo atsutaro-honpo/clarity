@@ -207,7 +207,7 @@ export class GameEngine {
   private disposed = false;
   private rafId: number | null = null;
   private lastTimestamp = 0;
-  private lastEntitySignature = '';
+  private lastEntitySignature = 0;
   private resizeObserver: ResizeObserver | null = null;
   private readonly handleWindowResize = (): void => {
     const rect = this.container.getBoundingClientRect();
@@ -363,6 +363,8 @@ export class GameEngine {
     this.hudListeners.clear();
     this.snapshotListeners.clear();
     this.variableListeners.clear();
+    this.profileListeners.clear();
+    this.consoleListeners.clear();
   }
 
   private bindRendererCallbacks(): void {
@@ -732,11 +734,26 @@ export class GameEngine {
     this.prevCameraPose = null;
   }
 
-  private computeEntitySignature(): string {
-    return this.scene
-      .getAll()
-      .map((e) => `${e.id}:${e.name}:${e.tag}`)
-      .join('|');
+  private computeEntitySignature(): number {
+    const entities = this.scene.getAll();
+    let h = 2166136261;
+    const feedStr = (s: string): void => {
+      for (let j = 0; j < s.length; j++) {
+        h ^= s.charCodeAt(j);
+        h = Math.imul(h, 16777619);
+      }
+      h ^= 0xff;
+      h = Math.imul(h, 16777619);
+    };
+    for (let i = 0; i < entities.length; i++) {
+      const e = entities[i];
+      feedStr(e.id);
+      feedStr(e.name);
+      feedStr(e.tag);
+      h ^= 0xfe;
+      h = Math.imul(h, 16777619);
+    }
+    return entities.length * 4294967296 + (h >>> 0);
   }
 
   private clearSelectionState(): void {
@@ -1375,8 +1392,8 @@ export class GameEngine {
     );
   }
 
-  captureViewport(mimeType = 'image/png'): string | null {
-    return this.renderer.captureViewport?.(mimeType) ?? null;
+  captureViewport(mimeType = 'image/png', cameraPose?: CameraPose): string | null {
+    return this.renderer.captureViewport?.(mimeType, cameraPose) ?? null;
   }
 
   setViewportClickInterceptor(
@@ -1780,6 +1797,56 @@ export class GameEngine {
     this.lastEntitySignature = this.computeEntitySignature();
     this.notifySnapshot();
     return removed;
+  }
+
+  removeEntities(
+    entityIds: readonly string[],
+    options?: { includeChildren?: boolean }
+  ): string[] {
+    const toRemove = new Set<string>();
+    for (const rawId of entityIds) {
+      if (!this.scene.has(rawId)) continue;
+      toRemove.add(rawId);
+      if (options?.includeChildren) {
+        for (const desc of this.scene.getDescendants(rawId)) {
+          toRemove.add(desc.id);
+        }
+      }
+    }
+    if (toRemove.size === 0) {
+      return [];
+    }
+
+    this.pushHistory();
+    const removedIds: string[] = [];
+    let selectionChanged = false;
+    for (const id of toRemove) {
+      if (this.scene.remove(id)) {
+        removedIds.push(id);
+        if (this.selectedEntityIds.delete(id)) {
+          selectionChanged = true;
+        }
+        if (this.selectedEntityId === id) {
+          this.selectedEntityId = null;
+          selectionChanged = true;
+        }
+      }
+    }
+    if (selectionChanged) {
+      if (!this.selectedEntityId) {
+        this.selectedEntityId = Array.from(this.selectedEntityIds)[0] ?? null;
+      }
+      if (this.renderer.setSelectedEntityIds) {
+        this.renderer.setSelectedEntityIds(Array.from(this.selectedEntityIds));
+      } else {
+        this.renderer.setSelectedEntityId(this.selectedEntityId);
+      }
+      this.renderer.attachGizmo(this.selectedEntityId);
+    }
+    this.physics.syncBodies?.(this.scene);
+    this.lastEntitySignature = this.computeEntitySignature();
+    this.notifySnapshot();
+    return removedIds;
   }
 
   pushHistory(): void {
