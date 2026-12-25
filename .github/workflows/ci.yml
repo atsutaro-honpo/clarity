@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: ['main']
+  pull_request:
+    branches: ['main']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build engine library
+        run: npm run build
+
+      - name: MCP bridge smoke test (20 tools)
+        run: npm run test:mcp
+
+      - name: Headless scene verify (verify-sample)
+        run: npm run verify:scene -- e2e/fixtures/verify-sample.scene.json --frames 40 --trace-every 10
+
+      - name: Headless scene verify (Sky Coin Dash showcase)
+        run: npm run verify:scene -- e2e/fixtures/sky-coin-dash.scene.json --frames 180 --trace-every 30 --inputs e2e/fixtures/sky-coin-dash.inputs.json

@@ -7,9 +7,12 @@ TypeScript + React + Three.js による **2D / 2.5D / 3D / FPS ハイブリッ�
 - **主要 npm スクリプト**:
   - `npm run dev`: Vite 開発サーバー起動
   - `npm run typecheck`: `tsc --noEmit`
-  - `npm test`: `vitest run`（現在 30 ファイル / 146 テスト）
+  - `npm test`: `vitest run`（現在 30 ファイル / 149 テスト）
   - `npm run build`: `vite build && tsc -p tsconfig.lib.json`（`dist/index.mjs`, `dist/index.cjs`, `dist/index.d.ts` を生成）
   - `npm run build:app`: `vite build --config vite.config.app.ts`（`dist-app/` へアプリ・Tauri 向け Web バンドルを生成）
+  - `npm run mcp`: 依存ゼロのローカル専用 MCP + WebSocket ブリッジ起動（`127.0.0.1:4175`）
+  - `npm run test:mcp`: MCP サーバーのスモークテスト（20 ツール・認証/Origin 拒否・大容量 PNG 分割中継）
+  - `npm run verify:scene -- <scene.json>`: ブラウザ不要のヘッドレス検証 CLI（`diagnoseScene` + `play_and_inspect`）
 
 ---
 
@@ -92,8 +95,8 @@ src/
 │   │   ├── Path.ts                       # Catmull-Rom 3D スプライン経路補間・投影・バンク角基底変換（SplinePath, basisToEulerXYZ）
 │   │   ├── pythonCoach.ts                # 日本語エラー「先生モード」・コードの臭い診断・1行チャレンジ・Behavior→Python 解説
 │   │   ├── educationPresets.ts           # 物理手触りプリセット 4 種 & Unity / Unreal 概念対応表
-│   │   ├── sceneSchema.ts                # 外部 AI 連携 Step 1: SceneJSON 厳密バリデーター・軽量サマリー・AI仕様書自動生成
-│   │   ├── aiBridge.ts                   # 外部 AI 連携 Step 2: 15 ツール制御コントローラ（get_ai_spec / list_assets / apply_batch / traceEvery / collisionSummary 等）& 127.0.0.1 限定 WebSocket クライアント（既定軽量応答・接続時 Pyodide 事前ロード）
+│   │   ├── sceneSchema.ts                # 外部 AI 連携 Step 1: SceneJSON 厳密バリデーター・diagnoseScene() 空間/ゲームプレイ診断・軽量サマリー・AI仕様書自動生成
+│   │   ├── aiBridge.ts                   # 外部 AI 連携 Step 2: 20 ツール制御コントローラ（get_ai_spec / list_assets / validate_scene / export_scene / apply_batch / load_sample / clear_scene / delete_ui_widget / traceEvery / collisionSummary 等）& 127.0.0.1 限定 WebSocket 自動再接続クライアント（sessionStorage・非ブロッキング確認対応・接続時 Pyodide 事前ロード）
 │   │   ├── aiEducation.ts                # 外部 AI 連携 Step 3: SceneJSON/Python Diff 日本語解説・作業リプレイ・穴あきゲーム課題生成
 │   │   ├── Scene.ts                      # Entity 管理（Map）・親子階層（行列回転/スケール差分伝播）・Prefab・ゲーム変数・環境設定・UIWidget・JSON v2/v1 シリアライズ
 │   │   ├── ScriptRuntime.ts              # Pyodide (CPython 3.14 Wasm) 遅延ロード実行基盤・snake_case API プロキシ・仮想 clarity モジュール・sys.settrace ラインデバッガ（BP/ステップ/コールスタック/呼出履歴）
@@ -131,7 +134,7 @@ src/
 │   │   └── WaterShader.ts                # GLSL リアル水面・滝シェーダー（波・空反射・コースティクス・太陽光・波紋・泡・レイヤー分解・GLSL連動）
 │   └── __tests__/
 │       ├── AIEducation.test.ts           # AI × 教育（Python/Scene Diff 日本語解説・穴あき教材生成/採点・履歴リプレイ）のテスト
-│       ├── AIMcpBridge.test.ts           # AI 連携 Step 2（全 15 ツール・apply_batch・traceEvery・collisionSummary・入力注入・cameraPose・軽量応答検証）のテスト
+│       ├── AIMcpBridge.test.ts           # AI 連携 Step 2（全 20 ツール・非ブロッキング確認・自動再接続・validate_scene/export_scene・apply_batch・load_sample・clear_scene・delete_ui_widget 等）のテスト
 │       ├── BehaviorPacks.test.ts         # Behavior パック分類（Core 19 / Voxel 1 / Royale 3）・物理分離・overlay 注入のテスト
 │       ├── AISchemaAndSafety.test.ts     # AI 連携 Step 1（SceneJSON 検証・循環検出・軽量サマリー・Python AST 安全ゲート・仕様書自動生成）のテスト
 │       ├── AssetCatalog.test.ts          # AssetCatalog（20種マルチパーツ親子構造）＆スタンプ配置 API（spawnEntitiesBatch / spawnPrefabAt）のテスト
@@ -160,7 +163,7 @@ src/
 │       ├── WaterShader.test.ts           # WaterShader（判定・時間帯色・水平水面/円形池/滝・uniform更新・解放）＆ GameEngine 切替＆ Water プリセットのテスト
 │       └── WorldPresets.test.ts          # 6 種ワールドバイオーム × 4 種時間帯（24 通り）の生成・JSON 往復検証テスト
 ├── games/                                # アプリ固有のゲームロジック & 体験コンテンツ
-│   ├── AssetCatalog.ts                   # 自然・建築・キャラ/敵・ギミック計 20 種の親子構造内蔵アセットカタログ（スタンプ配置対応）
+│   ├── AssetCatalog.ts                   # 自然・建築・キャラ/敵・ギミック・レース計 25 種の親子構造内蔵アセットカタログ（スタンプ配置対応）
 │   ├── BreakoutSampleGame.ts             # Custom Script（Paddle/Ball）+ BehaviorSystem で構築した 3D ブロック崩し実装例
 │   ├── DemoGame.ts                       # 汎用 BehaviorSystem 構成の見下ろし型アクションデモ
 │   ├── KartSampleGame.ts                 # 汎用 Scene（SplinePath + KART_CONTROLLER_SCRIPT + UIWidget label/bar/minimap）で 12台・3周レースを組むサンプル＆薄い IGameLogic ラッパー
@@ -174,11 +177,15 @@ src/
     └── shareUrl.ts                       # CompressionStream('gzip') + Base64URL による #play=gz.... 共有プレイ URL のエンコード/デコード
 
 docs/
+├── ai-native-workflow.md                 # AI-Native 制作ガイド（20 MCP ツール一覧・自動再接続・非ブロッキング確認・ヘッドレス検証 CLI）
+├── showcase-sky-coin-dash.md             # MCP 20 ツール実演ショーケース（構築→診断→自己修復→エクスポート→CLI 検証）
 └── TAURI_PACKAGING.md                    # Tauri v2 EXE 化ガイド（GitHub Actions クラウドビルド / ローカル / Play 専用 EXE）
 scripts/
-├── clarity-mcp-server.mjs                # 外部 AI 連携 Step 2: ゼロ依存ローカル MCP + WebSocket ブリッジ（127.0.0.1 限定）
+├── clarity-mcp-server.mjs                # 外部 AI 連携 Step 2: ゼロ依存ローカル MCP + WebSocket ブリッジ（127.0.0.1 限定・20 ツール）
+├── clarity-verify.mjs                    # ヘッドレス AI シーン検証 CLI（dist/index.mjs ベース・diagnoseScene + play_and_inspect）
 └── build-player-app.mjs                  # ProjectJSON を dist-app/index.html の #blocka-project へ安全に注入するスクリプト
 .github/workflows/
+├── ci.yml                                # push / PR 向け自動検証（typecheck・Vitest・build・test:mcp・verify:scene 2本）
 └── build-tauri.yml                       # GitHub Actions (windows-latest) による Studio / Player EXE・インストーラ自動ビルド
 src-tauri/
 ├── Cargo.toml / build.rs / src/          # Tauri v2 Rust エントリーポイント一式
@@ -283,7 +290,7 @@ export interface GameContext {
 - **物理**: `SimpleAABBPhysics`（`SpatialHashGrid` + ボクセル継ぎ目対策 + 回転 OBB スロープ判定）と `RapierPhysics`（Wasm・Entity 別 `friction`/`restitution`/`lockRotations`）の実行時切替。
 - **ゲーム・サンプル（24 種チュートリアル・STEP 1〜4 ロードマップ）**: 起動デフォルト #1「広大な世界で最初の冒険ゲームを作ろう」、`SandboxGame` / `DemoGame` / `PlatformerGame`、`BreakoutSampleGame`、`KartSampleGame`、#17 `br-shooting-range`（`Health` + `BuildGrid`）、#18〜23 バトロワ教材 6 レッスン、#24 `br-battle-royale`（`Health` + `BuildGrid` + `SafeZone` + 3 `BotAI` + ミニマップ円描画 + ヒットマーカー + `VICTORY ROYALE!`）。
 - **UX・配布**: 高視認性 UI、3 段階 UI モード（`入門` / `標準` / `エンジニア`）、オブジェクトブラウザ（タグ別＆親子ツリー・左ドック展開）、Character Studio（3D プレビュー付きキャラ作成）、行番号＆構文ハイライト＆CPython `ast.parse` 検証付き拡大 Python Script エディタ、`HelpTooltipLayer`＋`?`早見表、gzip 共有 URL（`#play=gz....`）、単体 HTML 書き出し。
-- **品質保証**: `tsc --noEmit` エラー 0 件、Vitest 30 ファイル / 146 テストすべて Pass、`npm run test:mcp` Pass（15 ツール検証）、`npm run build` 成功。
+- **品質保証**: `tsc --noEmit` エラー 0 件、Vitest 30 ファイル / 149 テストすべて Pass、`npm run test:mcp` Pass（20 ツール検証）、`npm run verify:scene` Pass（ブラウザ不要ヘッドレス検証）、`npm run build` 成功。
 
 ### 未実装・課題になっている部分
 1. **単体 HTML 書き出し（`src/utils/exportHtml.ts`）の機能サブセット制限**
