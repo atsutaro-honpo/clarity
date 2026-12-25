@@ -8,7 +8,7 @@ import type {
   BotAIConfig,
   BotAIState,
   BotSkillPreset,
-} from './botAI';
+} from '../../packs/royale/botAI';
 import type {
   BuildGridBehavior,
   BuildGridConfig,
@@ -18,7 +18,7 @@ import type {
   BuildPieceMode,
   BuildPreviewReason,
   BuildSnapPlacement,
-} from './buildGrid';
+} from '../../packs/royale/buildGrid';
 import type {
   ApplyDamageOptions,
   ApplyDamageResult,
@@ -30,7 +30,7 @@ import type {
   SafeZoneBehavior,
   SafeZoneConfig,
   SafeZonePhase,
-} from './safeZone';
+} from '../../packs/royale/safeZone';
 
 export type {
   ApplyDamageOptions,

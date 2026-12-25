@@ -100,6 +100,8 @@ async function main() {
     assert.deepEqual(
       listRes.result.tools.map((t) => t.name),
       [
+        'get_ai_spec',
+        'list_assets',
         'get_scene_summary',
         'get_entity',
         'spawn_entities',
@@ -108,6 +110,7 @@ async function main() {
         'set_entity_script',
         'set_ui_widget',
         'set_environment',
+        'apply_batch',
         'play_and_inspect',
         'stop_play',
         'capture_viewport',
@@ -204,7 +207,7 @@ async function main() {
     assert.equal(capRes.result.content[0].data.length, 180000);
     wsSock.destroy();
 
-    console.log('MCP bridge smoke test PASSED (12 tools, 401 token check, 403 origin check, 101 WS relay, fragmented PNG).');
+    console.log('MCP bridge smoke test PASSED (15 tools, 401 token check, 403 origin check, 101 WS relay, fragmented PNG).');
   } finally {
     child.stdin.end();
     child.kill();

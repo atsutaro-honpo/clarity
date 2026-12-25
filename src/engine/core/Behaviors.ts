@@ -12,15 +12,18 @@ import {
   getBehaviorCatalogForPacks,
   getBehaviorPack,
 } from './behaviors/catalog';
-import { BOT_SKILL_PRESETS, createBotAIPlugin } from './behaviors/botAI';
 import {
+  BOT_SKILL_PRESETS,
   BUILD_MATERIAL_SPECS,
   computeBuildSnap,
+  createBotAIPlugin,
   createBuildGridPlugin,
+  createSafeZonePlugin,
+  registerRoyalePack,
   spawnBuildPiece,
-} from './behaviors/buildGrid';
+} from '../packs/royale';
+import { registerVoxelPack } from '../packs/voxel';
 import { applyDamage, createHealthPlugin } from './behaviors/health';
-import { createSafeZonePlugin } from './behaviors/safeZone';
 import { createBlueprintPlugin } from './behaviors/plugins/blueprint';
 import { createChasePlugin } from './behaviors/plugins/chase';
 import { ChaseCameraRunner } from './behaviors/plugins/chaseCamera';
@@ -42,7 +45,6 @@ import { createSoundSourcePlugin } from './behaviors/plugins/soundSource';
 import { createSpawnerPlugin } from './behaviors/plugins/spawner';
 import { createSpinnerPlugin } from './behaviors/plugins/spinner';
 import { createTriggerActionPlugin } from './behaviors/plugins/triggerAction';
-import { createVoxelBuilderPlugin } from './behaviors/plugins/voxelBuilder';
 import { BehaviorRegistry } from './behaviors/registry';
 import { TransformTracker, WaterSplashRunner } from './behaviors/shared';
 import {
@@ -247,13 +249,11 @@ export class BehaviorSystem {
   }
 
   private registerVoxelPack(): void {
-    this.registry.register(createVoxelBuilderPlugin());
+    registerVoxelPack(this.registry);
   }
 
   private registerRoyalePack(): void {
-    this.registry.register(createBotAIPlugin());
-    this.registry.register(createBuildGridPlugin());
-    this.registry.register(createSafeZonePlugin());
+    registerRoyalePack(this.registry);
   }
 
   registerPack(pack: BehaviorPackId): void {

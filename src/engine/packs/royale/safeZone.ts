@@ -1,8 +1,8 @@
 import type { CollisionEvent } from '../../physics/Collision';
-import { type EntityComponentData, getComponent, setComponent } from '../Entity';
-import type { GameContext } from '../GameContext';
-import { applyDamage } from './health';
-import type { BehaviorPlugin, BehaviorStepSharedState } from './types';
+import { type EntityComponentData, getComponent, setComponent } from '../../core/Entity';
+import type { GameContext } from '../../core/GameContext';
+import { applyDamage } from '../../core/behaviors/health';
+import type { BehaviorPlugin, BehaviorStepSharedState } from '../../core/behaviors/types';
 
 export type SafeZonePhase = 'waiting' | 'shrinking' | 'final';
 

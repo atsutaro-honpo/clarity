@@ -7,7 +7,7 @@ TypeScript + React + Three.js による **2D / 2.5D / 3D / FPS ハイブリッ�
 - **主要 npm スクリプト**:
   - `npm run dev`: Vite 開発サーバー起動
   - `npm run typecheck`: `tsc --noEmit`
-  - `npm test`: `vitest run`（現在 30 ファイル / 144 テスト）
+  - `npm test`: `vitest run`（現在 30 ファイル / 146 テスト）
   - `npm run build`: `vite build && tsc -p tsconfig.lib.json`（`dist/index.mjs`, `dist/index.cjs`, `dist/index.d.ts` を生成）
   - `npm run build:app`: `vite build --config vite.config.app.ts`（`dist-app/` へアプリ・Tauri 向け Web バンドルを生成）
 
@@ -73,16 +73,16 @@ src/
 │   │   └── SoundManager.ts               # Web Audio API によるプロシージャル効果音・3D 空間オーディオ・BGM シーケンサー
 │   ├── core/
 │   │   ├── Behaviors.ts                  # 固定 4 フェーズ（Input/AI → Movement → Combat/Build → Damage/Cleanup）オーケストレーター＆ファサード
-│   │   ├── behaviors/                    # 1ファイル1機能の疎結合 Behavior プラグイン群（全23種: Core 19 / Voxel Pack 1 / Royale Pack 3）
+│   │   ├── behaviors/                    # 汎用コア Behavior プラグイン群（Core 19 種のみ）
 │   │   │   ├── types.ts                  # 全 23 種 Behavior 型・BehaviorPackId・BehaviorPhase・BehaviorUIMode・BehaviorPlugin 契約
 │   │   │   ├── catalog.ts                # BEHAVIOR_CATALOG / CORE_BEHAVIOR_CATALOG / GENRE_BEHAVIOR_CATALOG / パック別フィルタ & createDefaultBehavior()
 │   │   │   ├── registry.ts               # フェーズ別プラグインレジストリ（BehaviorRegistry）
 │   │   │   ├── shared.ts                 # TransformTracker / carryPassengersOnPlatform / WaterSplashRunner
 │   │   │   ├── health.ts                 # Phase 1: Health / Shield / applyDamage（無敵時間・誤射防止・onZeroEvent・被弾音分化・木/石/鉄ドロップ）
-│   │   │   ├── buildGrid.ts              # Phase 3: BuildGrid（4m×3mグリッドスナップ・wall/floor/ramp・資材消費・重複防止・弾遮蔽）
-│   │   │   ├── botAI.ts                  # Phase 1: BotAI（DEFEND / ROTATE / COMBAT / ROAM 優先度4状態FSM）
-│   │   │   ├── safeZone.ts               # Phase 4: SafeZone（縮小ストーム・シールド貫通1Hzダメージ）
-│   │   │   └── plugins/                  # 既存 19 種の個別プラグイン（playerControl / voxelBuilder / chase / lookAt / patrol / particleEmitter / soundSource / spinner / pathFollower / chaseCamera / spawner / projectile / blueprint / script / jumpPad / collectible / triggerAction / hazard / goal）
+│   │   │   └── plugins/                  # 汎用 18 プラグイン（playerControl / chase / lookAt / patrol / particleEmitter / soundSource / spinner / pathFollower / chaseCamera / spawner / projectile / blueprint / script / jumpPad / collectible / triggerAction / hazard / goal）
+│   │   ├── script/                       # ScriptRuntime.ts から分離したテンプレート・Python ブートストラップ
+│   │   │   ├── pythonBootstrap.ts        # Pyodide CPython 3.14 ブートストラップ・プロキシ・AST 検証・ラインデバッガ Python 実装
+│   │   │   └── scriptTemplates.ts        # 組み込み SCRIPT_TEMPLATES 定数・型定義
 │   │   ├── CharacterModel.ts             # character3d 用の滑らかな曲面プロシージャル 3D キャラリグ生成・256px 曲線顔テクスチャ・待機/歩行/走行/ジャンプアニメ
 │   │   ├── Engine.ts                     # 固定タイムステップループ（1/60s）・Edit/Play 切替・マルチステージ・Undo/Redo・描画/物理/UI 通知を統括する GameEngine
 │   │   ├── Entity.ts                     # Entity / Transform / Renderable 型定義、UUID 生成、複製、型付き components 操作ヘルパー
@@ -93,7 +93,7 @@ src/
 │   │   ├── pythonCoach.ts                # 日本語エラー「先生モード」・コードの臭い診断・1行チャレンジ・Behavior→Python 解説
 │   │   ├── educationPresets.ts           # 物理手触りプリセット 4 種 & Unity / Unreal 概念対応表
 │   │   ├── sceneSchema.ts                # 外部 AI 連携 Step 1: SceneJSON 厳密バリデーター・軽量サマリー・AI仕様書自動生成
-│   │   ├── aiBridge.ts                   # 外部 AI 連携 Step 2: 12 ツール制御コントローラ & 127.0.0.1 限定 WebSocket クライアント（変更Diff自動記録・既定軽量応答・接続時 Pyodide 事前ロード）
+│   │   ├── aiBridge.ts                   # 外部 AI 連携 Step 2: 15 ツール制御コントローラ（get_ai_spec / list_assets / apply_batch / traceEvery / collisionSummary 等）& 127.0.0.1 限定 WebSocket クライアント（既定軽量応答・接続時 Pyodide 事前ロード）
 │   │   ├── aiEducation.ts                # 外部 AI 連携 Step 3: SceneJSON/Python Diff 日本語解説・作業リプレイ・穴あきゲーム課題生成
 │   │   ├── Scene.ts                      # Entity 管理（Map）・親子階層（行列回転/スケール差分伝播）・Prefab・ゲーム変数・環境設定・UIWidget・JSON v2/v1 シリアライズ
 │   │   ├── ScriptRuntime.ts              # Pyodide (CPython 3.14 Wasm) 遅延ロード実行基盤・snake_case API プロキシ・仮想 clarity モジュール・sys.settrace ラインデバッガ（BP/ステップ/コールスタック/呼出履歴）
@@ -106,18 +106,33 @@ src/
 │   │   ├── RapierPhysics.ts              # @dimforge/rapier3d-compat（Wasm）を用いた 3D 剛体物理実装と Entity 双方向同期
 │   │   ├── Raycast.ts                    # Scene 内全 Entity（AABB / Sphere）対象の汎用 3D レイキャスト（raycastScene）
 │   │   └── SimpleAABBPhysics.ts          # Collision.ts の自作物理をラップしたデフォルト物理実装
+│   ├── packs/                            # ジャンル固有拡張パック（コア層から物理分離）
+│   │   ├── voxel/
+│   │   │   ├── index.ts                  # registerVoxelPack / VOXEL_PACK_ID
+│   │   │   └── voxelBuilder.ts           # ボクセル破壊・設置・ホットバー切替プラグイン
+│   │   └── royale/
+│   │       ├── index.ts                  # registerRoyalePack / CombatRoyaleOverlays / ROYALE_PACK_ID
+│   │       ├── botAI.ts                  # BotAI（DEFEND / ROTATE / COMBAT / ROAM 4状態FSM）
+│   │       ├── buildGrid.ts              # BuildGrid（4m×3m グリッド建築）
+│   │       ├── safeZone.ts               # SafeZone（縮小ストーム・貫通ダメージ）
+│   │       └── CombatRoyaleOverlays.ts   # ThreeRendererOverlay 実装（頭上 HP/シールド・建築ゴースト・ストーム・Bot バッジ）
 │   ├── renderer/
+│   │   ├── DebugVisuals.ts               # コライダーワイヤーフレーム & X線デバッグ可視化（速度/重力・Raycast 光線・グリッド）
+│   │   ├── FpsEquipmentModels.ts         # FPS 武器・グライダーの純粋メッシュビルダー
 │   │   ├── IRenderer.ts                  # 描画層の抽象インターフェース、CameraMode（2d/3d/fps）・CameraPose・GizmoMode・RenderStats 定義
 │   │   ├── PrimitiveGeometries.ts        # 汎用プリミティブ（角丸 box3d / sphere / cylinder / cone / capsule / torus / plane）ジオメトリ生成・角度補間
 │   │   ├── SkyDome.ts                    # 時間帯プリセット（朝/昼/夕/夜）別の GLSL 空ドーム（太陽/月・FBM 雲・星空・レイヤー分解・GLSL連動）＆ PMREM 環境光反射（IBL）生成
+│   │   ├── SplineHandleEditor.ts         # splineRoad3d 制御点 3D ドラッグハンドル管理
 │   │   ├── SplineRoadMesh.ts             # SplinePath から継ぎ目のない連続ロード（アスファルト/赤白縁石/路肩/立体デッキ/反重力レール）を生成するメッシュビルダー
+│   │   ├── StaticBatcher.ts              # 静的 Voxel / プリミティブ InstancedMesh 自動バッチング管理
 │   │   ├── SurfaceTextures.ts            # 草原・砂・岩・木・道路・雪の自動判定＆プロシージャル 256×256 タイリング材質/バンプマップパック
-│   │   ├── ThreeRenderer.ts              # Three.js 描画実装（角丸 box3d / 円柱 / 円錐 / カプセル / リング / splineRoad3d / リアル水面 / IBL / 地面質感、2D↔3D、FPS、MSAA、Bloom、InstancedMesh バッチング、glTF/SpriteSheet）
+│   │   ├── ThreeRenderer.ts              # Three.js 汎用描画コア（ThreeRendererOptions.overlays で拡張オーバーレイを注入）
 │   │   ├── VoxelTextures.ts              # プロシージャル 16×16 ピクセルアートのボクセル材質パックとホットバーアイコン生成
 │   │   └── WaterShader.ts                # GLSL リアル水面・滝シェーダー（波・空反射・コースティクス・太陽光・波紋・泡・レイヤー分解・GLSL連動）
 │   └── __tests__/
 │       ├── AIEducation.test.ts           # AI × 教育（Python/Scene Diff 日本語解説・穴あき教材生成/採点・履歴リプレイ）のテスト
-│       ├── AIMcpBridge.test.ts           # AI 連携 Step 2（全 12 ツール・入力注入・cameraPose・AST 拒否・Undo・軽量応答検証）のテスト
+│       ├── AIMcpBridge.test.ts           # AI 連携 Step 2（全 15 ツール・apply_batch・traceEvery・collisionSummary・入力注入・cameraPose・軽量応答検証）のテスト
+│       ├── BehaviorPacks.test.ts         # Behavior パック分類（Core 19 / Voxel 1 / Royale 3）・物理分離・overlay 注入のテスト
 │       ├── AISchemaAndSafety.test.ts     # AI 連携 Step 1（SceneJSON 検証・循環検出・軽量サマリー・Python AST 安全ゲート・仕様書自動生成）のテスト
 │       ├── AssetCatalog.test.ts          # AssetCatalog（20種マルチパーツ親子構造）＆スタンプ配置 API（spawnEntitiesBatch / spawnPrefabAt）のテスト
 │       ├── Behaviors.test.ts             # BehaviorSystem（PlayerControl / Patrol / Chase / Blueprint 等）のユニットテスト
@@ -268,13 +283,13 @@ export interface GameContext {
 - **物理**: `SimpleAABBPhysics`（`SpatialHashGrid` + ボクセル継ぎ目対策 + 回転 OBB スロープ判定）と `RapierPhysics`（Wasm・Entity 別 `friction`/`restitution`/`lockRotations`）の実行時切替。
 - **ゲーム・サンプル（24 種チュートリアル・STEP 1〜4 ロードマップ）**: 起動デフォルト #1「広大な世界で最初の冒険ゲームを作ろう」、`SandboxGame` / `DemoGame` / `PlatformerGame`、`BreakoutSampleGame`、`KartSampleGame`、#17 `br-shooting-range`（`Health` + `BuildGrid`）、#18〜23 バトロワ教材 6 レッスン、#24 `br-battle-royale`（`Health` + `BuildGrid` + `SafeZone` + 3 `BotAI` + ミニマップ円描画 + ヒットマーカー + `VICTORY ROYALE!`）。
 - **UX・配布**: 高視認性 UI、3 段階 UI モード（`入門` / `標準` / `エンジニア`）、オブジェクトブラウザ（タグ別＆親子ツリー・左ドック展開）、Character Studio（3D プレビュー付きキャラ作成）、行番号＆構文ハイライト＆CPython `ast.parse` 検証付き拡大 Python Script エディタ、`HelpTooltipLayer`＋`?`早見表、gzip 共有 URL（`#play=gz....`）、単体 HTML 書き出し。
-- **品質保証**: `tsc --noEmit` エラー 0 件、Vitest 30 ファイル / 144 テストすべて Pass、`npm run test:mcp` Pass（12 ツール検証）。
+- **品質保証**: `tsc --noEmit` エラー 0 件、Vitest 30 ファイル / 146 テストすべて Pass、`npm run test:mcp` Pass（15 ツール検証）、`npm run build` 成功。
 
 ### 未実装・課題になっている部分
 1. **単体 HTML 書き出し（`src/utils/exportHtml.ts`）の機能サブセット制限**
    - 書き出されるスタンドアロン HTML 内の簡易ランタイムは、`script`（Pyodide）・`chaseCamera`・`pathFollower`・`RapierPhysics`・`blueprint`・Skybox・`VoxelTextures`・glTF・空間音響/BGM 等には未対応で、Three.js 読込も `esm.sh` CDN に依存します。
 2. **一部大型ファイルのモジュール分割余地**
-   - `DebugPanel.tsx` は `src/components/editor/*`、`Behaviors.ts` は `src/engine/core/behaviors/` 配下 23 プラグイン（Core/Voxel/Royale パック分類済み）へ分割済みですが、`ThreeRenderer.ts`、`TutorialScenes.ts`、`Engine.ts`、`ScriptRuntime.ts`、`KartSampleGame.ts` のコード規模は大きいため今後の分割余地があります。
+   - `ScriptRuntime.ts`（`script/` 配下分離で半減済み）や `ThreeRenderer.ts`（`DebugVisuals` / `StaticBatcher` / `FpsEquipmentModels` / `SplineHandleEditor` / `packs/royale/CombatRoyaleOverlays` へ分離で 2,690 非空行まで縮小済み）に続き、`TutorialScenes.ts`、`CharacterModel.ts`、`Engine.ts`、`KartSampleGame.ts` に今後の分割余地があります。
 3. **ブラウザ実機 WebGL / Pyodide 読込の E2E 検証**
    - Node / Vitest では Pyodide CPython 3.14・`RapierPhysics`・`SplinePath`・`KartSampleGame` 等を自動検証済みですが、ブラウザ実機での `./pyodide/` 遅延フェッチ、3D HP バー表示、FPS PointerLock 操作の目視・E2E 検証は未実施です。
 4. **アセット永続化・Phase 2 以降の未着手項目**

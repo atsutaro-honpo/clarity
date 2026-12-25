@@ -33,6 +33,39 @@ const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
 const MCP_TOOLS = [
   {
+    name: 'get_ai_spec',
+    description:
+      '最新の Clarity Engine AI 仕様書（Behavior パック別・Python 3.14 API・安全制約）をコード生成で取得する。既定は core パックのみ。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        includePacks: {
+          type: 'array',
+          items: { type: 'string', enum: ['core', 'voxel', 'royale'] },
+          description: '含める Behavior パック（デフォルト ["core"]）',
+        },
+        includeAssets: {
+          type: 'boolean',
+          description: 'AssetCatalog 一覧も仕様書に含めるか（デフォルト false）',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'list_assets',
+    description:
+      'spawn_entities の assetId で使える内蔵 AssetCatalog の一覧をカテゴリ/キーワード検索で取得する。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        category: { type: 'string', description: '例: nature, building, character, gimmick, race' },
+        query: { type: 'string', description: 'ID / 名前 / 説明のキーワード絞り込み' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'get_scene_summary',
     description:
       '現在の Clarity Studio シーンの軽量サマリー（Entity 一覧・Behavior・変数・UIWidget・環境）を取得する。',
@@ -144,9 +177,29 @@ const MCP_TOOLS = [
     },
   },
   {
+    name: 'apply_batch',
+    description:
+      'spawn / update / delete / set_script / set_ui / set_environment の複数操作（最大 50 件）を 1 回の Undo 履歴・失敗時自動ロールバック付きでアトミック実行する。',
+    inputSchema: {
+      type: 'object',
+      required: ['ops'],
+      properties: {
+        ops: {
+          type: 'array',
+          description: '各要素は { op: "spawn"|"update"|"delete"|"set_script"|"set_ui"|"set_environment", ...対応ツール引数 }',
+          items: { type: 'object' },
+        },
+        includeSummary: {
+          type: 'boolean',
+          description: '応答に全 scene summary を含めるか（デフォルト false、全体確認は get_scene_summary を推奨）',
+        },
+      },
+    },
+  },
+  {
     name: 'play_and_inspect',
     description:
-      'Play モードで指定フレーム数（1〜180）をステップ実行し、仮想キー/軸入力の注入結果・対象 Entity の移動差分（entityStates）・HUD・変数・scriptErrors・ログを取得する。stopAfter: false の場合は capture_viewport で状態確認した後に stop_play で Edit へ戻せる。',
+      'Play モードで指定フレーム数（1〜180）をステップ実行し、仮想キー/軸入力の注入結果・対象 Entity の移動差分（entityStates）・任意間隔の軌道トレース（traceEvery）・衝突要約（collisionSummary）・HUD・変数・scriptErrors・ログを取得する。stopAfter: false の場合は capture_viewport で状態確認した後に stop_play で Edit へ戻せる。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -183,6 +236,10 @@ const MCP_TOOLS = [
           type: 'array',
           items: { type: 'string' },
           description: '前後差分を返す Entity ID 配列（省略時は playerControl / player タグを自動追跡）',
+        },
+        traceEvery: {
+          type: 'number',
+          description: '指定フレーム間隔ごとに [frame, x, y, z, vy, grounded] 軌道サンプルを entityStates[].trace へ記録する（最大 32 件）',
         },
         includeSummary: { type: 'boolean', description: '応答に全 scene summary を含めるか（デフォルト false、全体確認は get_scene_summary を推奨）' },
       },

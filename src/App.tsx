@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 
 import {
   type AIBridgeStateSnapshot,
   ClarityAIBridgeClient,
+  CombatRoyaleOverlays,
   VOXEL_HOTBAR_PRESETS,
   type CameraMode,
   type CharacterAppearance,
@@ -12,6 +13,7 @@ import {
   type GizmoMode,
   type HudState,
   SimpleAABBPhysics,
+  ThreeRenderer,
   type VariableValue,
   type VoxelBlockPreset,
   createDefaultBehavior,
@@ -80,7 +82,7 @@ import {
   createGameByKey,
   createPresetOptions,
 } from './components/editor/partPresets';
-import { getAssetById } from './games/AssetCatalog';
+import { ASSET_CATALOG, getAssetById } from './games/AssetCatalog';
 import { decodeProjectFromHash } from './utils/shareUrl';
 import {
   clearAutosave,
@@ -315,6 +317,7 @@ export const App: React.FC = () => {
 
     const engine = new GameEngine({
       container,
+      renderer: new ThreeRenderer({ overlays: [new CombatRoyaleOverlays()] }),
       physics: new SimpleAABBPhysics(),
       game: new SandboxGame(),
       initialCameraMode: '3d',
@@ -328,6 +331,13 @@ export const App: React.FC = () => {
     const aiBridge = new ClarityAIBridgeClient(engine, {
       resolveAsset: (assetId, x, y, z) =>
         getAssetById(assetId)?.buildEntities(x, y, z) ?? null,
+      listAssets: () =>
+        ASSET_CATALOG.map((a) => ({
+          id: a.id,
+          name: a.name,
+          category: a.category,
+          description: a.description,
+        })),
       confirmAction: (_tool, summaryJa) =>
         typeof window !== 'undefined' ? window.confirm(summaryJa) : false,
     });

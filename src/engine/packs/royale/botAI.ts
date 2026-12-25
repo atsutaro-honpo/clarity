@@ -1,10 +1,10 @@
 import type { CollisionEvent } from '../../physics/Collision';
-import { type Entity, type EntityComponentData, getComponent, setComponent } from '../Entity';
-import type { GameContext } from '../GameContext';
+import { type Entity, type EntityComponentData, getComponent, setComponent } from '../../core/Entity';
+import type { GameContext } from '../../core/GameContext';
 import { computeBuildSnap, spawnBuildPiece } from './buildGrid';
-import { applyDamage, type HealthBehavior } from './health';
+import { applyDamage, type HealthBehavior } from '../../core/behaviors/health';
 import type { SafeZoneBehavior } from './safeZone';
-import type { BehaviorPlugin, BehaviorStepSharedState } from './types';
+import type { BehaviorPlugin, BehaviorStepSharedState } from '../../core/behaviors/types';
 
 export type BotSkillPreset = 'beginner' | 'normal' | 'pro';
 export type BotAIState = 'DEFEND' | 'ROTATE' | 'COMBAT' | 'ROAM';

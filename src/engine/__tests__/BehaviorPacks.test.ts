@@ -5,10 +5,17 @@ import {
   BEHAVIOR_PACK_META,
   CORE_BEHAVIOR_CATALOG,
   GENRE_BEHAVIOR_CATALOG,
+  BehaviorRegistry,
   BehaviorSystem,
+  CombatRoyaleOverlays,
+  ROYALE_PACK_ID,
+  ThreeRenderer,
+  VOXEL_PACK_ID,
   generateAISpecMarkdown,
   getBehaviorCatalogByPack,
   getBehaviorPack,
+  registerRoyalePack,
+  registerVoxelPack,
 } from '../index';
 
 describe('Behavior Pack Separation (Core vs Genre Packs)', () => {
@@ -89,5 +96,23 @@ describe('Behavior Pack Separation (Core vs Genre Packs)', () => {
     for (const item of GENRE_BEHAVIOR_CATALOG) {
       expect(coreMd).not.toContain(`\`${item.key}\``);
     }
+  });
+
+  it('registers physically separated pack modules and injects CombatRoyaleOverlays optionally into ThreeRenderer', () => {
+    expect(VOXEL_PACK_ID).toBe('voxel');
+    expect(ROYALE_PACK_ID).toBe('royale');
+
+    const registry = new BehaviorRegistry();
+    registerVoxelPack(registry);
+    expect(registry.listKeys()).toEqual(['voxelBuilder']);
+
+    registerRoyalePack(registry);
+    expect(registry.listKeys().sort()).toEqual(['botAI', 'buildGrid', 'safeZone', 'voxelBuilder']);
+
+    // Generic renderer works with zero genre overlays; Royale overlay plugs in cleanly
+    const bareRenderer = new ThreeRenderer();
+    const royaleRenderer = new ThreeRenderer({ overlays: [new CombatRoyaleOverlays()] });
+    expect(bareRenderer).toBeDefined();
+    expect(royaleRenderer).toBeDefined();
   });
 });

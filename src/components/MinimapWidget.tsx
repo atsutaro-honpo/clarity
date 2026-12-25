@@ -2,10 +2,19 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   SplinePath,
   getComponent,
-  type SafeZoneBehavior,
+  type EntityComponentData,
   type Scene,
   type UIWidget,
 } from '../engine';
+
+interface MinimapZoneOverlay extends EntityComponentData {
+  centerX: number;
+  centerZ: number;
+  startRadius?: number;
+  currentRadius?: number;
+  endRadius?: number;
+  visualColor?: string;
+}
 
 export interface MinimapWidgetProps {
   widget: UIWidget;
@@ -45,7 +54,7 @@ export const MinimapWidget: React.FC<MinimapWidgetProps> = ({ widget, getScene, 
       const players = scene.findByTag(playerTag);
       const markers = scene.findByTag(markerTag);
       const zoneEntity = scene.findByComponent('safeZone')[0];
-      const safeZone = zoneEntity ? getComponent<SafeZoneBehavior>(zoneEntity, 'safeZone') : undefined;
+      const safeZone = zoneEntity ? getComponent<MinimapZoneOverlay>(zoneEntity, 'safeZone') : undefined;
 
       // splineRoad3d があればスプラインから滑らかなコース外形線を直接サンプリング
       const splinePoints: Array<{ x: number; z: number }> = [];

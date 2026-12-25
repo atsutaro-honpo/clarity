@@ -1,6 +1,6 @@
-import { VOXEL_HOTBAR_PRESETS } from '../../../renderer/VoxelTextures';
-import { getComponent, setComponent } from '../../Entity';
-import type { BehaviorPlugin, VoxelBuilderBehavior } from '../types';
+import { VOXEL_HOTBAR_PRESETS } from '../../renderer/VoxelTextures';
+import { getComponent, setComponent } from '../../core/Entity';
+import type { BehaviorPlugin, VoxelBuilderBehavior } from '../../core/behaviors/types';
 
 export function createVoxelBuilderPlugin(): BehaviorPlugin {
   return {

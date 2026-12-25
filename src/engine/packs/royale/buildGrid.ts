@@ -6,11 +6,11 @@ import {
   type EntityComponentData,
   getComponent,
   setComponent,
-} from '../Entity';
-import type { GameContext } from '../GameContext';
-import { basisToEulerXYZ } from '../Path';
-import type { HealthBehavior } from './health';
-import type { BehaviorPlugin, BehaviorStepSharedState } from './types';
+} from '../../core/Entity';
+import type { GameContext } from '../../core/GameContext';
+import { basisToEulerXYZ } from '../../core/Path';
+import type { HealthBehavior } from '../../core/behaviors/health';
+import type { BehaviorPlugin, BehaviorStepSharedState } from '../../core/behaviors/types';
 
 export type BuildPieceMode = 'wall' | 'floor' | 'ramp';
 export type BuildMaterialTag = 'wood' | 'stone' | 'metal';

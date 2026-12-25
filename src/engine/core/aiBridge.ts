@@ -1,11 +1,18 @@
 import type { BgmPreset } from '../audio/SoundManager';
 import type { CameraPose } from '../renderer/IRenderer';
 import { diffScenes, type SceneDiffReport } from './aiEducation';
+import { ALL_BEHAVIOR_PACKS, CORE_BEHAVIOR_CATALOG } from './behaviors/catalog';
+import type { BehaviorPackId } from './behaviors/types';
 import type { GameEngine, EntityUpdatePatch } from './Engine';
 import type { CreateEntityOptions, Entity } from './Entity';
 import { explainPythonError } from './pythonCoach';
 import { serializeEntity, type SkyPreset, type WorldEnvironment } from './Scene';
-import { getSceneSummary, validateSceneJSON } from './sceneSchema';
+import {
+  type AISpecAssetEntry,
+  generateAISpecMarkdown,
+  getSceneSummary,
+  validateSceneJSON,
+} from './sceneSchema';
 import { preloadPythonRuntime, validatePythonSafety } from './ScriptRuntime';
 import type { CreateUIWidgetOptions } from './UIWidget';
 
@@ -41,6 +48,7 @@ export interface AIBridgeStateSnapshot {
 
 export interface AIBridgeToolOptions {
   resolveAsset?: (assetId: string, x: number, y: number, z: number) => CreateEntityOptions[] | null;
+  listAssets?: () => readonly AISpecAssetEntry[];
   requireConfirm?: boolean;
   confirmAction?: (toolName: string, summaryJa: string) => boolean;
 }
@@ -52,8 +60,19 @@ const MUTATING_TOOLS = new Set([
   'set_entity_script',
   'set_ui_widget',
   'set_environment',
+  'apply_batch',
   'undo_last_action',
 ]);
+
+const VALID_PACK_IDS = new Set<BehaviorPackId>(ALL_BEHAVIOR_PACKS);
+const BATCH_OP_TO_TOOL: Record<string, string> = {
+  spawn: 'spawn_entities',
+  update: 'update_entity',
+  delete: 'delete_entity',
+  set_script: 'set_entity_script',
+  set_ui: 'set_ui_widget',
+  set_environment: 'set_environment',
+};
 
 const VALID_SKY_PRESETS = new Set<SkyPreset>(['none', 'morning', 'day', 'sunset', 'night']);
 const VALID_BGM_PRESETS = new Set<BgmPreset>(['none', 'adventure', 'dungeon', 'chill']);
@@ -313,7 +332,7 @@ export function isLocalhostWebSocketUrl(rawUrl: string): boolean {
 }
 
 /**
- * 外部 AI (MCP) から受け取った 12 種の AI 制作・検証ツール要求を、
+ * 外部 AI (MCP) から受け取った 15 種の AI 制作・検証ツール要求を、
  * 安全ゲート（Python AST / Scene スキーマ / Undo 記録 / 任意確認）経由で実行する。
  */
 export async function executeAIBridgeTool(
@@ -335,6 +354,74 @@ export async function executeAIBridgeTool(
   const includeSummary = args.includeSummary === true;
 
   switch (name) {
+    case 'get_ai_spec': {
+      let includePacks: BehaviorPackId[] = ['core'];
+      if (args.includePacks !== undefined) {
+        if (!Array.isArray(args.includePacks)) {
+          return { ok: false, error: 'includePacks は配列で指定してください。' };
+        }
+        const validated: BehaviorPackId[] = [];
+        for (const p of args.includePacks) {
+          if (typeof p !== 'string' || !VALID_PACK_IDS.has(p as BehaviorPackId)) {
+            return {
+              ok: false,
+              error: `未知のパック ID です: "${String(p)}" (${ALL_BEHAVIOR_PACKS.join(' / ')})`,
+            };
+          }
+          if (!validated.includes(p as BehaviorPackId)) {
+            validated.push(p as BehaviorPackId);
+          }
+        }
+        includePacks = validated;
+      }
+      const includeAssets = args.includeAssets === true;
+      const assets = includeAssets && options.listAssets ? options.listAssets() : undefined;
+      const specMarkdown = generateAISpecMarkdown({
+        includePacks,
+        ...(assets ? { assets } : {}),
+      });
+      return {
+        ok: true,
+        data: {
+          includePacks,
+          coreBehaviorCount: CORE_BEHAVIOR_CATALOG.length,
+          assetCount: assets?.length ?? 0,
+          specMarkdown,
+        },
+      };
+    }
+
+    case 'list_assets': {
+      if (!options.listAssets) {
+        return { ok: false, error: 'AssetCatalog 一覧リゾルバが未設定です。' };
+      }
+      const all = options.listAssets();
+      const categories = Array.from(new Set(all.map((a) => a.category)));
+      const catFilter =
+        typeof args.category === 'string' && args.category.trim() ? args.category.trim() : null;
+      const query =
+        typeof args.query === 'string' && args.query.trim()
+          ? args.query.trim().toLowerCase()
+          : null;
+      const filtered = all.filter((a) => {
+        if (catFilter && a.category !== catFilter) return false;
+        if (query) {
+          const hay = `${a.id} ${a.name} ${a.category} ${a.description}`.toLowerCase();
+          if (!hay.includes(query)) return false;
+        }
+        return true;
+      });
+      return {
+        ok: true,
+        data: {
+          assets: filtered,
+          filteredCount: filtered.length,
+          totalCount: all.length,
+          categories,
+        },
+      };
+    }
+
     case 'get_scene_summary': {
       return { ok: true, data: getSceneSummary(engine.scene) };
     }
@@ -534,9 +621,99 @@ export async function executeAIBridgeTool(
       };
     }
 
+    case 'apply_batch': {
+      if (!Array.isArray(args.ops) || args.ops.length === 0) {
+        return { ok: false, error: 'ops に 1 件以上の操作配列を指定してください。' };
+      }
+      if (args.ops.length > 50) {
+        return { ok: false, error: 'apply_batch の ops は最大 50 件までです。' };
+      }
+
+      const rawOps = args.ops;
+      const normalizedOps: Array<{ index: number; op: string; toolName: string; opArgs: Record<string, unknown> }> = [];
+      for (let i = 0; i < rawOps.length; i++) {
+        const entry = rawOps[i];
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+          return { ok: false, error: `ops[${i}] はオブジェクトで指定してください。` };
+        }
+        const obj = entry as Record<string, unknown>;
+        const op = typeof obj.op === 'string' ? obj.op.trim() : '';
+        const toolName = BATCH_OP_TO_TOOL[op];
+        if (!toolName) {
+          return {
+            ok: false,
+            error: `ops[${i}].op が不正です: "${op}" (${Object.keys(BATCH_OP_TO_TOOL).join(' / ')})`,
+          };
+        }
+        const { op: _ignored, ...rest } = obj;
+        normalizedOps.push({
+          index: i,
+          op,
+          toolName,
+          opArgs: { ...rest, includeSummary: false },
+        });
+      }
+
+      const batchOutcome = await engine.runAtomicBatch(
+        async () => {
+          const results: Array<{ index: number; op: string; data?: unknown }> = [];
+          for (const item of normalizedOps) {
+            const subRes = await executeAIBridgeTool(engine, item.toolName, item.opArgs, {
+              resolveAsset: options.resolveAsset,
+              listAssets: options.listAssets,
+              requireConfirm: false,
+            });
+            if (!subRes.ok) {
+              return {
+                ok: false as const,
+                failedIndex: item.index,
+                failedOp: item.op,
+                error: subRes.error ?? 'バッチ内の操作に失敗しました。',
+                completed: results,
+              };
+            }
+            results.push({ index: item.index, op: item.op, data: subRes.data });
+          }
+          return { ok: true as const, results };
+        },
+        (res) => !res.ok
+      );
+
+      if (!batchOutcome.result.ok) {
+        return {
+          ok: false,
+          error: `apply_batch ロールバック (ops[${batchOutcome.result.failedIndex}] ${batchOutcome.result.failedOp}): ${batchOutcome.result.error}`,
+          data: {
+            rolledBack: batchOutcome.rolledBack,
+            failedIndex: batchOutcome.result.failedIndex,
+            failedOp: batchOutcome.result.failedOp,
+            entityCount: engine.scene.getAll().length,
+          },
+        };
+      }
+
+      return {
+        ok: true,
+        data: {
+          appliedCount: batchOutcome.result.results.length,
+          results: batchOutcome.result.results,
+          entityCount: engine.scene.getAll().length,
+          ...(includeSummary ? { summary: getSceneSummary(engine.scene) } : {}),
+        },
+      };
+    }
+
     case 'play_and_inspect': {
       const frames = Math.max(1, Math.min(180, Math.floor(Number(args.frames ?? 30) || 30)));
       const stopAfter = Boolean(args.stopAfter);
+      let traceEvery: number | null = null;
+      if (args.traceEvery !== undefined && args.traceEvery !== null) {
+        const te = Number(args.traceEvery);
+        if (!Number.isFinite(te) || te < 1) {
+          return { ok: false, error: 'traceEvery は 1 以上の有限数値で指定してください。' };
+        }
+        traceEvery = Math.max(1, Math.min(frames, Math.floor(te)));
+      }
       const parsedInputs = parseInputSchedules(args.inputs, frames);
       if (parsedInputs.error) {
         return { ok: false, error: parsedInputs.error };
@@ -593,6 +770,27 @@ export async function executeAIBridgeTool(
       const allAxes = Array.from(new Set(axisSchedules.map((s) => s.name)));
       const heldKeys = new Set<string>();
       const activeAxes = new Map<string, number>();
+      const collisionMap = new Map<
+        string,
+        {
+          aId: string;
+          aName: string;
+          aTag: string;
+          bId: string;
+          bName: string;
+          bTag: string;
+          isTrigger: boolean;
+          count: number;
+          firstFrame: number;
+          lastFrame: number;
+        }
+      >();
+      const traceById = new Map<string, Array<[number, number, number, number, number, boolean]>>();
+      if (traceEvery !== null) {
+        for (const item of trackedMeta) {
+          traceById.set(item.id, []);
+        }
+      }
       let framesExecuted = 0;
 
       try {
@@ -626,8 +824,51 @@ export async function executeAIBridgeTool(
             }
           }
 
-          engine.stepOneFrame();
+          const frameCollisions = engine.stepOneFrame();
           framesExecuted++;
+
+          for (let c = 0; c < frameCollisions.length; c++) {
+            const ev = frameCollisions[c];
+            const swap = ev.entityA.id > ev.entityB.id;
+            const a = swap ? ev.entityB : ev.entityA;
+            const b = swap ? ev.entityA : ev.entityB;
+            const pairKey = `${a.id}|${b.id}|${ev.isTrigger ? 1 : 0}`;
+            const existing = collisionMap.get(pairKey);
+            if (existing) {
+              existing.count++;
+              existing.lastFrame = i;
+            } else if (collisionMap.size < 40) {
+              collisionMap.set(pairKey, {
+                aId: a.id,
+                aName: a.name,
+                aTag: a.tag,
+                bId: b.id,
+                bName: b.name,
+                bTag: b.tag,
+                isTrigger: ev.isTrigger,
+                count: 1,
+                firstFrame: i,
+                lastFrame: i,
+              });
+            }
+          }
+
+          if (traceEvery !== null && (i % traceEvery === 0 || i === frames - 1)) {
+            for (const item of trackedMeta) {
+              const samples = traceById.get(item.id);
+              const cur = engine.scene.get(item.id);
+              if (samples && cur && samples.length < 32) {
+                samples.push([
+                  i,
+                  round3(cur.transform.x),
+                  round3(cur.transform.y),
+                  round3(cur.transform.z),
+                  round3(cur.vy),
+                  Boolean(cur.grounded),
+                ]);
+              }
+            }
+          }
         }
       } finally {
         for (const key of heldKeys) {
@@ -645,6 +886,7 @@ export async function executeAIBridgeTool(
 
       const entityStates = trackedMeta.map((item) => {
         const current = engine.scene.get(item.id);
+        const trace = traceEvery !== null ? traceById.get(item.id) : undefined;
         if (!current) {
           return {
             id: item.id,
@@ -654,6 +896,7 @@ export async function executeAIBridgeTool(
             before: item.before,
             after: null,
             deltaPos: null,
+            ...(trace ? { trace } : {}),
           };
         }
         const after = snapshotEntityKinematics(current);
@@ -669,8 +912,13 @@ export async function executeAIBridgeTool(
             round3(after.pos[1] - item.before.pos[1]),
             round3(after.pos[2] - item.before.pos[2]),
           ] as [number, number, number],
+          ...(trace ? { trace } : {}),
         };
       });
+
+      const collisionSummary = Array.from(collisionMap.values())
+        .sort((x, y) => x.firstFrame - y.firstFrame)
+        .slice(0, 25);
 
       const scriptErrors = engine.scene
         .findByComponent('script')
@@ -711,6 +959,7 @@ export async function executeAIBridgeTool(
         variables,
         profile,
         entityStates,
+        ...(collisionSummary.length > 0 ? { collisionSummary } : {}),
         scriptErrors,
         consoleLogs,
         ...(inputSchedules.length > 0 ? { inputsApplied: inputSchedules } : {}),
@@ -912,6 +1161,7 @@ export class ClarityAIBridgeClient {
 
     const result = await executeAIBridgeTool(this.engine, msg.tool, msg.args ?? {}, {
       resolveAsset: this.options.resolveAsset,
+      listAssets: this.options.listAssets,
       requireConfirm: this.requireConfirm,
       confirmAction: this.options.confirmAction,
     });

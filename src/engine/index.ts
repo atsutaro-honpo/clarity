@@ -306,7 +306,21 @@ export type {
   VoxelActionPayload,
   IRenderer,
 } from './renderer/IRenderer';
-export { ThreeRenderer } from './renderer/ThreeRenderer';
+export {
+  ThreeRenderer,
+  type ThreeRendererOptions,
+  type ThreeRendererOverlay,
+} from './renderer/ThreeRenderer';
+export {
+  ROYALE_PACK_ID,
+  CombatRoyaleOverlays,
+  registerRoyalePack,
+} from './packs/royale';
+export {
+  VOXEL_PACK_ID,
+  createVoxelBuilderPlugin,
+  registerVoxelPack,
+} from './packs/voxel';
 export {
   buildSplineRoadMesh,
   disposeSplineRoadRig,

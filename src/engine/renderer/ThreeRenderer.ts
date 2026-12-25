@@ -6,7 +6,10 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { buildFpsWeaponModel, buildGliderMesh } from './FpsEquipmentModels';
+import { DebugVisuals } from './DebugVisuals';
+import { SplineHandleEditor } from './SplineHandleEditor';
+import { StaticBatcher } from './StaticBatcher';
 import {
   animateCharacterRig,
   buildCharacterRig,
@@ -16,11 +19,7 @@ import {
   type CharacterAppearance,
   type CharacterRig,
 } from '../core/CharacterModel';
-import { getComponent, type ColliderShape, type Entity, type SpriteSheetConfig } from '../core/Entity';
-import type { BotAIBehavior, BotAIState } from '../core/behaviors/botAI';
-import type { BuildGridBehavior } from '../core/behaviors/buildGrid';
-import type { HealthBehavior } from '../core/behaviors/health';
-import type { SafeZoneBehavior } from '../core/behaviors/safeZone';
+import { type Entity, type SpriteSheetConfig } from '../core/Entity';
 import type { Scene, SkyPreset } from '../core/Scene';
 import type { Particle } from '../fx/ParticleSystem';
 import type {
@@ -152,6 +151,17 @@ const DEFAULT_SHOULDER_HERO_APPEARANCE: CharacterAppearance = {
   limbLength: 1.0,
 };
 
+export interface ThreeRendererOverlay {
+  attach(threeScene: THREE.Scene): void;
+  sync(scene: Scene, activeCamera: THREE.Camera, dt: number, elapsedTime: number): void;
+  dispose(threeScene: THREE.Scene): void;
+}
+
+export interface ThreeRendererOptions {
+  /** ジャンル拡張等のオプショナルな 3D オーバーレイ（未指定時は純粋な汎用描画コアのみ） */
+  overlays?: readonly ThreeRendererOverlay[];
+}
+
 export class ThreeRenderer implements IRenderer {
   private renderer: THREE.WebGLRenderer | null = null;
   private threeScene = new THREE.Scene();
@@ -200,29 +210,8 @@ export class ThreeRenderer implements IRenderer {
   private voxelHighlightBox: THREE.LineSegments | null = null;
 
   private readonly entityMeshes = new Map<string, EntityMeshRecord>();
-  // 静的 Voxel ブロック用 InstancedMesh 自動バッチング（ドローコール大幅削減）
-  private readonly voxelBatches = new Map<
-    VoxelBlockPreset,
-    { mesh: THREE.InstancedMesh; entityIds: string[]; capacity: number; sig?: number }
-  >();
-  // 汎用静的プリミティブ用 InstancedMesh 自動バッチング（ドローコール＆三角形数を大幅削減）
-  private readonly staticBatches = new Map<
-    string,
-    {
-      mesh: THREE.InstancedMesh;
-      material: THREE.MeshStandardMaterial;
-      entityIds: string[];
-      capacity: number;
-      sig?: number;
-    }
-  >();
-  private readonly batchEuler = new THREE.Euler();
-  private readonly batchQuat = new THREE.Quaternion();
-  private readonly batchColor = new THREE.Color();
-  private readonly instancedEntityBounds = new Map<
-    string,
-    { x: number; y: number; z: number; sx: number; sy: number; sz: number }
-  >();
+  // 静的 Voxel / 汎用静的プリミティブ InstancedMesh 自動バッチング
+  private readonly batcher = new StaticBatcher();
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointerNdc = new THREE.Vector2();
 
@@ -231,167 +220,12 @@ export class ThreeRenderer implements IRenderer {
   private selectedEntityIds = new Set<string>();
   private attachedEntityId: string | null = null;
 
-  // コライダー可視化グループ（オブジェクト再利用・ゼロアロケーション更新）
-  private debugCollidersVisible = false;
-  private readonly colliderDebugGroup = new THREE.Group();
-  private readonly colliderDebugMap = new Map<
-    string,
-    { shape: ColliderShape; isTrigger: boolean; obj: THREE.Object3D }
-  >();
-  // 3D 頭上 HP / シールドバー（ジオメトリ共有・ビルボード更新）
-  private readonly worldHpBarGroup = new THREE.Group();
-  private readonly hpBarPlaneGeo = new THREE.PlaneGeometry(1, 1);
-  private readonly hpBarBgMat = new THREE.MeshBasicMaterial({
-    color: '#0f172a',
-    transparent: true,
-    opacity: 0.78,
-  });
-  private readonly hpBarShieldMat = new THREE.MeshBasicMaterial({
-    color: '#38bdf8',
-  });
-  private readonly worldHpBarMap = new Map<
-    string,
-    {
-      group: THREE.Group;
-      hpBg: THREE.Mesh;
-      hpFill: THREE.Mesh;
-      hpMat: THREE.MeshBasicMaterial;
-      shieldBg: THREE.Mesh;
-      shieldFill: THREE.Mesh;
-    }
-  >();
-  // BuildGrid 建築ゴースト＆足元グリッド（再利用・シーン非汚染）
-  private readonly buildGhostGroup = new THREE.Group();
-  private readonly buildGhostBoxGeo = new THREE.BoxGeometry(1, 1, 1);
-  private readonly buildGhostEdgesGeo = new THREE.EdgesGeometry(this.buildGhostBoxGeo);
-  private readonly buildGhostFillMat = new THREE.MeshBasicMaterial({
-    color: '#38bdf8',
-    transparent: true,
-    opacity: 0.38,
-    depthWrite: false,
-  });
-  private readonly buildGhostWireMat = new THREE.LineBasicMaterial({
-    color: '#7dd3fc',
-    transparent: true,
-    opacity: 0.9,
-  });
-  private readonly buildGhostMesh = new THREE.Mesh(this.buildGhostBoxGeo, this.buildGhostFillMat);
-  private readonly buildGhostWire = new THREE.LineSegments(
-    this.buildGhostEdgesGeo,
-    this.buildGhostWireMat
-  );
-  private readonly buildGridHelper = new THREE.GridHelper(32, 8, '#38bdf8', '#1e3a5f');
-  private buildGridHelperCellSize = 4;
-  // SafeZone 半透明ストーム円柱＋発光グラウンドリング（再利用・シーン非汚染）
-  private readonly safeZoneGeo = new THREE.CylinderGeometry(1, 1, 1, 48, 1, true);
-  private safeZoneTex: THREE.CanvasTexture | null = null;
-  private readonly safeZoneMat = new THREE.MeshBasicMaterial({
-    color: '#9333ea',
-    transparent: true,
-    opacity: 0.34,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
-  private readonly safeZoneMesh = new THREE.Mesh(this.safeZoneGeo, this.safeZoneMat);
-  private readonly safeZoneRingGeo = new THREE.RingGeometry(0.985, 1.018, 64);
-  private readonly safeZoneRingMat = new THREE.MeshBasicMaterial({
-    color: '#d8b4fe',
-    transparent: true,
-    opacity: 0.88,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
-  private readonly safeZoneRingMesh = new THREE.Mesh(this.safeZoneRingGeo, this.safeZoneRingMat);
-  // BotAI 頭上思考バッジ（状態別 CanvasTexture キャッシュ + 10Hz 間引き更新）
-  private readonly botBubbleGroup = new THREE.Group();
-  private readonly botBubbleMaterials = new Map<BotAIState, THREE.SpriteMaterial>();
-  private readonly botBubbleMap = new Map<string, { sprite: THREE.Sprite; state: BotAIState }>();
-  private botBubbleAccum = 0;
-  // X線デバッグ表示（速度/重力矢印・Raycast 光線リングバッファ・SpatialHashGrid 枠 — ゼロアロケーション再利用）
-  private xrayEnabled = false;
-  private static readonly MAX_XRAY_VECTOR_VERTS = 1024;
-  private static readonly MAX_XRAY_RAYS = 48;
-  private readonly xrayGroup = new THREE.Group();
-  private readonly xrayVectorPositions = new Float32Array(ThreeRenderer.MAX_XRAY_VECTOR_VERTS * 3);
-  private readonly xrayVectorColors = new Float32Array(ThreeRenderer.MAX_XRAY_VECTOR_VERTS * 3);
-  private readonly xrayVectorGeo = new THREE.BufferGeometry();
-  private readonly xrayVectorMat = new THREE.LineBasicMaterial({
-    vertexColors: true,
-    transparent: true,
-    opacity: 0.92,
-    depthTest: false,
-  });
-  private readonly xrayVectorsLine = new THREE.LineSegments(
-    this.xrayVectorGeo,
-    this.xrayVectorMat
-  );
-  private readonly xrayRayPositions = new Float32Array(ThreeRenderer.MAX_XRAY_RAYS * 2 * 3);
-  private readonly xrayRayColors = new Float32Array(ThreeRenderer.MAX_XRAY_RAYS * 2 * 3);
-  private readonly xrayRayGeo = new THREE.BufferGeometry();
-  private readonly xrayRayMat = new THREE.LineBasicMaterial({
-    vertexColors: true,
-    transparent: true,
-    opacity: 0.85,
-    depthTest: false,
-  });
-  private readonly xrayRaysLine = new THREE.LineSegments(this.xrayRayGeo, this.xrayRayMat);
-  private readonly xrayHitPositions = new Float32Array(ThreeRenderer.MAX_XRAY_RAYS * 3);
-  private readonly xrayHitGeo = new THREE.BufferGeometry();
-  private readonly xrayHitMat = new THREE.PointsMaterial({
-    color: '#4ade80',
-    size: 0.32,
-    depthTest: false,
-  });
-  private readonly xrayHitDots = new THREE.Points(this.xrayHitGeo, this.xrayHitMat);
-  private readonly xrayGridHelper = new THREE.GridHelper(64, 16, '#22d3ee', '#0e7490');
-  private readonly debugRays: Array<{
-    ox: number;
-    oy: number;
-    oz: number;
-    ex: number;
-    ey: number;
-    ez: number;
-    hit: boolean;
-    ttl: number;
-  }> = [];
-  private debugRayWriteIdx = 0;
+  // コライダー可視化 & X線デバッグ表示（速度/重力矢印・Raycast 光線・SpatialHashGrid 枠）
+  private readonly debugVisuals = new DebugVisuals();
+  // 注入可能なオプショナル 3D オーバーレイ（ジャンル固有描画をコアから分離）
+  private readonly overlays: readonly ThreeRendererOverlay[];
   // splineRoad3d 制御点 3D ドラッグハンドル
-  private readonly splineHandleGroup = new THREE.Group();
-  private splineHandleMeshes: THREE.Mesh[] = [];
-  private activeSplineRoadId: string | null = null;
-  private activeSplinePointIndex: number | null = null;
-  private readonly splineHandleGeo = new THREE.SphereGeometry(1.15, 16, 12);
-  private readonly splineHandleNormalMat = new THREE.MeshStandardMaterial({
-    color: '#38bdf8',
-    emissive: '#0284c7',
-    emissiveIntensity: 0.9,
-    roughness: 0.25,
-  });
-  private readonly splineHandleAntiGravMat = new THREE.MeshStandardMaterial({
-    color: '#c084fc',
-    emissive: '#7e22ce',
-    emissiveIntensity: 1.0,
-    roughness: 0.25,
-  });
-  private readonly splineHandleActiveMat = new THREE.MeshStandardMaterial({
-    color: '#facc15',
-    emissive: '#ea580c',
-    emissiveIntensity: 1.2,
-    roughness: 0.2,
-  });
-  private readonly debugBoxEdgesGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1));
-  private readonly debugSphereGeo = new THREE.SphereGeometry(0.5, 12, 8);
-  private readonly debugCapsuleGeo = new THREE.CapsuleGeometry(0.5, 1.0, 6, 12);
-  private readonly debugSolidMat = new THREE.LineBasicMaterial({ color: '#22c55e' });
-  private readonly debugTriggerMat = new THREE.LineBasicMaterial({ color: '#facc15' });
-  private readonly debugSphereSolidMat = new THREE.MeshBasicMaterial({
-    color: '#22c55e',
-    wireframe: true,
-  });
-  private readonly debugSphereTriggerMat = new THREE.MeshBasicMaterial({
-    color: '#facc15',
-    wireframe: true,
-  });
+  private readonly splineHandles = new SplineHandleEditor();
 
   // パフォーマンス計測
   private fpsAccum = 0;
@@ -504,6 +338,10 @@ export class ThreeRenderer implements IRenderer {
   onSplinePointDragStart?: (entityId: string) => void;
   onSplinePointChange?: (payload: SplinePointChangePayload) => void;
 
+  constructor(options: ThreeRendererOptions = {}) {
+    this.overlays = options.overlays ? [...options.overlays] : [];
+  }
+
   init(container: HTMLElement): void {
     this.width = Math.max(1, container.clientWidth || 800);
     this.height = Math.max(1, container.clientHeight || 600);
@@ -544,99 +382,11 @@ export class ThreeRenderer implements IRenderer {
     this.voxelHighlightBox = new THREE.LineSegments(edgesGeo, edgesMat);
     this.voxelHighlightBox.visible = false;
     this.threeScene.add(this.voxelHighlightBox);
-    this.colliderDebugGroup.visible = this.debugCollidersVisible;
-    this.threeScene.add(this.colliderDebugGroup);
-    this.threeScene.add(this.worldHpBarGroup);
-    this.buildGhostGroup.add(this.buildGhostMesh, this.buildGhostWire);
-    this.buildGhostGroup.visible = false;
-    this.buildGridHelper.visible = false;
-    const gridMats = Array.isArray(this.buildGridHelper.material)
-      ? this.buildGridHelper.material
-      : [this.buildGridHelper.material];
-    for (const gm of gridMats) {
-      gm.transparent = true;
-      gm.opacity = 0.35;
+    this.debugVisuals.attach(this.threeScene);
+    for (const overlay of this.overlays) {
+      overlay.attach(this.threeScene);
     }
-    this.threeScene.add(this.buildGhostGroup);
-    this.threeScene.add(this.buildGridHelper);
-    if (typeof document !== 'undefined' && !this.safeZoneTex) {
-      const c = document.createElement('canvas');
-      c.width = 128;
-      c.height = 128;
-      const g = c.getContext('2d');
-      if (g) {
-        const grad = g.createLinearGradient(0, 0, 0, 128);
-        grad.addColorStop(0, 'rgba(255,255,255,0.22)');
-        grad.addColorStop(0.5, 'rgba(255,255,255,0.72)');
-        grad.addColorStop(1, 'rgba(255,255,255,0.95)');
-        g.fillStyle = grad;
-        g.fillRect(0, 0, 128, 128);
-        g.strokeStyle = 'rgba(255,255,255,0.55)';
-        g.lineWidth = 4;
-        for (let i = -128; i < 256; i += 24) {
-          g.beginPath();
-          g.moveTo(i, 0);
-          g.lineTo(i + 56, 128);
-          g.stroke();
-        }
-        g.fillStyle = 'rgba(255,255,255,0.32)';
-        g.fillRect(0, 108, 128, 10);
-      }
-      const tex = new THREE.CanvasTexture(c);
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.RepeatWrapping;
-      tex.repeat.set(24, 3);
-      tex.needsUpdate = true;
-      this.safeZoneTex = tex;
-      this.safeZoneMat.map = tex;
-      this.safeZoneMat.needsUpdate = true;
-    }
-    this.safeZoneMesh.visible = false;
-    this.threeScene.add(this.safeZoneMesh);
-    this.safeZoneRingMesh.rotation.x = -Math.PI / 2;
-    this.safeZoneRingMesh.visible = false;
-    this.threeScene.add(this.safeZoneRingMesh);
-    this.threeScene.add(this.botBubbleGroup);
-    this.xrayVectorGeo.setAttribute(
-      'position',
-      new THREE.BufferAttribute(this.xrayVectorPositions, 3)
-    );
-    this.xrayVectorGeo.setAttribute(
-      'color',
-      new THREE.BufferAttribute(this.xrayVectorColors, 3)
-    );
-    this.xrayVectorGeo.setDrawRange(0, 0);
-    this.xrayVectorsLine.frustumCulled = false;
-
-    this.xrayRayGeo.setAttribute(
-      'position',
-      new THREE.BufferAttribute(this.xrayRayPositions, 3)
-    );
-    this.xrayRayGeo.setAttribute(
-      'color',
-      new THREE.BufferAttribute(this.xrayRayColors, 3)
-    );
-    this.xrayRayGeo.setDrawRange(0, 0);
-    this.xrayRaysLine.frustumCulled = false;
-
-    this.xrayHitGeo.setAttribute(
-      'position',
-      new THREE.BufferAttribute(this.xrayHitPositions, 3)
-    );
-    this.xrayHitGeo.setDrawRange(0, 0);
-    this.xrayHitDots.frustumCulled = false;
-
-    const xrayGridMats = Array.isArray(this.xrayGridHelper.material)
-      ? this.xrayGridHelper.material
-      : [this.xrayGridHelper.material];
-    for (const gm of xrayGridMats) {
-      gm.transparent = true;
-      gm.opacity = 0.25;
-    }
-    this.xrayGroup.add(this.xrayVectorsLine, this.xrayRaysLine, this.xrayHitDots, this.xrayGridHelper);
-    this.xrayGroup.visible = false;
-    this.threeScene.add(this.xrayGroup);
-    this.threeScene.add(this.splineHandleGroup);
+    this.splineHandles.attach(this.threeScene);
 
     // Cameras
     const aspect = this.width / this.height;
@@ -721,8 +471,9 @@ export class ThreeRenderer implements IRenderer {
           !dragging && this.cameraMode === '3d' && this.transitionProgress >= 1;
       }
       if (dragging) {
-        if (this.activeSplineRoadId !== null && this.activeSplinePointIndex !== null) {
-          this.onSplinePointDragStart?.(this.activeSplineRoadId);
+        const activeRoadId = this.splineHandles.getActiveRoadId();
+        if (activeRoadId !== null && this.splineHandles.getActivePointIndex() !== null) {
+          this.onSplinePointDragStart?.(activeRoadId);
         } else if (this.attachedEntityId) {
           this.onGizmoDragStart?.(this.attachedEntityId);
         }
@@ -733,16 +484,9 @@ export class ThreeRenderer implements IRenderer {
       if (!this.isDraggingGizmo) {
         return;
       }
-      if (this.activeSplineRoadId !== null && this.activeSplinePointIndex !== null) {
-        const handleMesh = this.splineHandleMeshes[this.activeSplinePointIndex];
-        if (!handleMesh) return;
-        this.onSplinePointChange?.({
-          entityId: this.activeSplineRoadId,
-          pointIndex: this.activeSplinePointIndex,
-          x: handleMesh.position.x,
-          y: handleMesh.position.y - 0.9,
-          z: handleMesh.position.z,
-        });
+      const splinePayload = this.splineHandles.buildChangePayload();
+      if (splinePayload) {
+        this.onSplinePointChange?.(splinePayload);
         return;
       }
       if (!this.attachedEntityId) {
@@ -891,12 +635,6 @@ export class ThreeRenderer implements IRenderer {
     }
   }
 
-  private getWeaponTierColor(tier: number): string {
-    if (tier >= 3) return '#facc15';
-    if (tier === 2) return '#a855f7';
-    return '#22c55e';
-  }
-
   private ensureShoulderHeroRig(appearance?: CharacterAppearance): CharacterRig {
     const resolved = appearance ?? DEFAULT_SHOULDER_HERO_APPEARANCE;
     const sig = getCharacterSignature(resolved);
@@ -918,252 +656,6 @@ export class ThreeRenderer implements IRenderer {
     this.shoulderWeaponHolder = holder;
     return rig;
   }
-
-  private mergeStaticGroupByMaterial(group: THREE.Group): THREE.Group {
-    const buckets = new Map<THREE.Material, THREE.Mesh[]>();
-    for (const child of group.children) {
-      if (child instanceof THREE.Mesh && child.children.length === 0 && !Array.isArray(child.material)) {
-        const list = buckets.get(child.material);
-        if (list) list.push(child);
-        else buckets.set(child.material, [child]);
-      }
-    }
-    for (const [mat, meshes] of buckets) {
-      if (meshes.length < 2) continue;
-      const geos: THREE.BufferGeometry[] = [];
-      for (const m of meshes) {
-        m.updateMatrix();
-        const geo = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
-        geo.applyMatrix4(m.matrix);
-        geos.push(geo);
-      }
-      const merged = mergeGeometries(geos, false);
-      for (const geo of geos) geo.dispose();
-      if (!merged) continue;
-      for (const m of meshes) {
-        group.remove(m);
-        m.geometry.dispose();
-      }
-      const combined = new THREE.Mesh(merged, mat);
-      combined.castShadow = false;
-      combined.receiveShadow = false;
-      group.add(combined);
-    }
-    return group;
-  }
-
-  private buildFpsWeaponModel(slot: number, tier: number, isBuilding: boolean): THREE.Group {
-    const g = new THREE.Group();
-    const accent = this.getWeaponTierColor(tier);
-    const mats = new Map<string, THREE.MeshStandardMaterial>();
-    const getMat = (
-      color: string,
-      roughness: number,
-      metalness: number,
-      emissive?: string,
-      emissiveIntensity = 0
-    ): THREE.MeshStandardMaterial => {
-      const mFinal = emissive ? Math.min(metalness, 0.25) : metalness;
-      const key = `${color}|${roughness}|${mFinal}|${emissive ?? ''}|${emissiveIntensity}`;
-      let mat = mats.get(key);
-      if (!mat) {
-        mat = new THREE.MeshStandardMaterial({
-          color,
-          roughness,
-          metalness: mFinal,
-          emissive: emissive ? new THREE.Color(emissive) : undefined,
-          emissiveIntensity,
-        });
-        mats.set(key, mat);
-      }
-      return mat;
-    };
-    const mkBox = (
-      w: number,
-      h: number,
-      d: number,
-      color: string,
-      x: number,
-      y: number,
-      z: number,
-      emissive?: string,
-      emissiveIntensity = 0,
-      metalness = 0.55,
-      roughness = 0.34
-    ): THREE.Mesh => {
-      const m = new THREE.Mesh(
-        new THREE.BoxGeometry(w, h, d),
-        getMat(color, roughness, metalness, emissive, emissiveIntensity)
-      );
-      m.position.set(x, y, z);
-      m.castShadow = false;
-      m.receiveShadow = false;
-      g.add(m);
-      return m;
-    };
-    const mkCyl = (
-      rt: number,
-      rb: number,
-      len: number,
-      color: string,
-      x: number,
-      y: number,
-      z: number,
-      emissive?: string,
-      emissiveIntensity = 0
-    ): THREE.Mesh => {
-      const m = new THREE.Mesh(
-        new THREE.CylinderGeometry(rt, rb, len, 10),
-        getMat(color, 0.28, 0.72, emissive, emissiveIntensity)
-      );
-      m.rotation.x = Math.PI / 2;
-      m.position.set(x, y, z);
-      m.castShadow = false;
-      m.receiveShadow = false;
-      g.add(m);
-      return m;
-    };
-    const addHoloSight = (y: number, z: number): void => {
-      mkBox(0.056, 0.012, 0.075, '#0f172a', 0, y, z);
-      mkBox(0.008, 0.044, 0.055, '#1e293b', -0.026, y + 0.026, z);
-      mkBox(0.008, 0.044, 0.055, '#1e293b', 0.026, y + 0.026, z);
-      mkBox(0.06, 0.009, 0.055, '#1e293b', 0, y + 0.048, z);
-      mkBox(0.01, 0.01, 0.01, accent, 0, y + 0.026, z, accent, 1.4);
-    };
-
-    if (isBuilding) {
-      mkBox(0.28, 0.2, 0.025, '#0f172a', 0, 0, 0);
-      mkBox(0.24, 0.16, 0.03, '#38bdf8', 0, 0, -0.005, '#0ea5e9', 0.85);
-      mkBox(0.22, 0.008, 0.036, '#e0f2fe', 0, 0.025, -0.008, '#7dd3fc', 1.1);
-      mkBox(0.008, 0.14, 0.036, '#e0f2fe', 0, 0, -0.008, '#7dd3fc', 1.1);
-      mkBox(0.06, 0.06, 0.05, '#fef08a', -0.08, -0.08, 0.02, '#facc15', 0.45);
-      return this.mergeStaticGroupByMaterial(g);
-    }
-
-    if (slot === 2) {
-      // Pump Shotgun（円筒バレル・チューブマガジン・ティアーポンプ）
-      mkBox(0.11, 0.11, 0.42, '#334155', 0, 0, -0.08);
-      mkCyl(0.028, 0.028, 0.48, '#0f172a', 0, 0.038, -0.44);
-      mkCyl(0.022, 0.022, 0.36, '#1e293b', 0, -0.016, -0.38);
-      mkBox(0.082, 0.065, 0.22, accent, 0, -0.026, -0.34, accent, 0.28);
-      mkBox(0.04, 0.016, 0.42, '#475569', 0, 0.064, -0.2);
-      mkBox(0.018, 0.022, 0.018, accent, 0, 0.078, -0.62, accent, 1.0);
-      mkBox(0.076, 0.15, 0.16, '#1e293b', 0, -0.085, 0.08);
-      mkBox(0.068, 0.088, 0.2, '#475569', 0, -0.022, 0.22);
-      return this.mergeStaticGroupByMaterial(g);
-    }
-
-    if (slot === 3) {
-      // Compact SMG（円筒サプレッサーバレル・ホロサイト・延長マグ）
-      mkBox(0.084, 0.1, 0.32, '#1e293b', 0, 0, -0.07);
-      mkCyl(0.02, 0.022, 0.28, '#0f172a', 0, 0.02, -0.32);
-      mkCyl(0.027, 0.027, 0.08, '#334155', 0, 0.02, -0.45);
-      mkBox(0.042, 0.19, 0.068, accent, 0, -0.12, -0.13, accent, 0.3);
-      mkBox(0.088, 0.022, 0.26, accent, 0, 0.052, -0.07, accent, 0.35);
-      addHoloSight(0.066, -0.05);
-      mkBox(0.032, 0.042, 0.16, '#475569', 0, 0.01, 0.16);
-      return this.mergeStaticGroupByMaterial(g);
-    }
-
-    // Slot 1: Assault Rifle / Gold SCAR（円筒バレル・マズル・レール・ホロサイト・チークパッド）
-    mkBox(0.09, 0.105, 0.44, '#334155', 0, 0, -0.11);
-    mkBox(0.096, 0.028, 0.38, accent, 0, 0.058, -0.12, accent, 0.32);
-    // ハンドガードサイドレール
-    mkBox(0.016, 0.024, 0.26, '#0f172a', -0.05, 0.01, -0.22);
-    mkBox(0.016, 0.024, 0.26, '#0f172a', 0.05, 0.01, -0.22);
-    // 円筒バレル＆マズルブレーキ
-    mkCyl(0.019, 0.021, 0.4, '#0f172a', 0, 0.018, -0.47);
-    mkCyl(0.028, 0.026, 0.065, '#475569', 0, 0.018, -0.66);
-    addHoloSight(0.075, -0.06);
-    // 傾斜マガジン
-    const mag = mkBox(0.048, 0.19, 0.078, '#1e293b', 0, -0.12, -0.17);
-    mag.rotation.x = 0.22;
-    // ピストルグリップ
-    const grip = mkBox(0.048, 0.12, 0.06, '#0f172a', 0, -0.09, 0.05);
-    grip.rotation.x = -0.24;
-    // ストック＆チークパッド
-    mkBox(0.068, 0.088, 0.2, '#475569', 0, -0.018, 0.19);
-    mkBox(0.058, 0.032, 0.14, '#1e293b', 0, 0.038, 0.18);
-    return this.mergeStaticGroupByMaterial(g);
-  }
-
-  private buildGliderMesh(): THREE.Group {
-    const g = new THREE.Group();
-    const mats = new Map<string, THREE.MeshStandardMaterial>();
-    const getMat = (
-      color: string,
-      roughness: number,
-      metalness: number,
-      emissive?: string,
-      emissiveIntensity = 0
-    ): THREE.MeshStandardMaterial => {
-      const mFinal = emissive ? 0.2 : metalness;
-      const key = `${color}|${roughness}|${mFinal}|${emissive ?? ''}|${emissiveIntensity}`;
-      let mat = mats.get(key);
-      if (!mat) {
-        mat = new THREE.MeshStandardMaterial({
-          color,
-          roughness,
-          metalness: mFinal,
-          emissive: emissive ? new THREE.Color(emissive) : undefined,
-          emissiveIntensity,
-        });
-        mats.set(key, mat);
-      }
-      return mat;
-    };
-    const mk = (
-      w: number,
-      h: number,
-      d: number,
-      color: string,
-      x: number,
-      y: number,
-      z: number,
-      rz = 0,
-      ry = 0,
-      emissive?: string,
-      emissiveIntensity = 0
-    ): THREE.Mesh => {
-      const m = new THREE.Mesh(
-        new THREE.BoxGeometry(w, h, d),
-        getMat(color, 0.36, 0.32, emissive, emissiveIntensity)
-      );
-      m.position.set(x, y, z);
-      m.rotation.set(0, ry, rz);
-      m.castShadow = false;
-      g.add(m);
-      return m;
-    };
-    // 後退翼デルタキャノピー＋ゴールドリッジ
-    mk(3.2, 0.12, 1.38, '#0284c7', 0, 0.92, -0.04);
-    mk(0.95, 0.15, 1.48, '#facc15', 0, 0.95, -0.02);
-    mk(1.75, 0.1, 1.12, '#38bdf8', -1.88, 0.76, 0.22, 0.24, 0.22);
-    mk(1.75, 0.1, 1.12, '#38bdf8', 1.88, 0.76, 0.22, -0.24, -0.22);
-    // ウィングレット先端フィン
-    mk(0.08, 0.42, 0.82, '#facc15', -2.72, 0.82, 0.42, 0.32, 0.22);
-    mk(0.08, 0.42, 0.82, '#facc15', 2.72, 0.82, 0.42, -0.32, -0.22);
-    // ツイン発光シアン・ジェットポッド（後端）
-    const podMat = getMat('#1e293b', 0.3, 0.65);
-    const jetMat = getMat('#67e8f9', 0.2, 0.2, '#22d3ee', 1.5);
-    for (const side of [-1, 1] as const) {
-      const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, 0.62, 12), podMat);
-      pod.rotation.x = Math.PI / 2;
-      pod.position.set(side * 0.95, 0.8, 0.62);
-      g.add(pod);
-
-      const jet = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.08, 0.14, 10), jetMat);
-      jet.rotation.x = Math.PI / 2;
-      jet.position.set(side * 0.95, 0.8, 0.94);
-      g.add(jet);
-    }
-    // 支柱＆グリップクロスバー（y = 0 がヒーローの両手に一致）
-    mk(0.075, 0.96, 0.075, '#334155', -0.46, 0.46, 0, -0.1);
-    mk(0.075, 0.96, 0.075, '#334155', 0.46, 0.46, 0, 0.1);
-    mk(1.24, 0.08, 0.08, '#f8fafc', 0, 0.0, 0);
-    return this.mergeStaticGroupByMaterial(g);
-  }
-
   private readonly handleFpsMouseMove = (event: MouseEvent): void => {
     if (
       !this.renderer ||
@@ -1197,16 +689,7 @@ export class ThreeRenderer implements IRenderer {
         targets.push(rec.object);
       }
     }
-    for (const batch of this.voxelBatches.values()) {
-      if (batch.mesh.count > 0) {
-        targets.push(batch.mesh);
-      }
-    }
-    for (const batch of this.staticBatches.values()) {
-      if (batch.mesh.count > 0) {
-        targets.push(batch.mesh);
-      }
-    }
+    this.batcher.appendRaycastTargets(targets);
 
     const intersects = this.raycaster.intersectObjects(targets, true);
     this.raycaster.far = Infinity;
@@ -1220,22 +703,8 @@ export class ThreeRenderer implements IRenderer {
 
       // InstancedMesh ヒット判定（ボクセル・静的プリミティブ共通）
       if (hit.object instanceof THREE.InstancedMesh && hit.instanceId !== undefined) {
-        let matchedId: string | undefined;
-        for (const batch of this.voxelBatches.values()) {
-          if (batch.mesh === hit.object) {
-            matchedId = batch.entityIds[hit.instanceId];
-            break;
-          }
-        }
-        if (!matchedId) {
-          for (const batch of this.staticBatches.values()) {
-            if (batch.mesh === hit.object) {
-              matchedId = batch.entityIds[hit.instanceId];
-              break;
-            }
-          }
-        }
-        const b = matchedId ? this.instancedEntityBounds.get(matchedId) : undefined;
+        const matchedId = this.batcher.resolveEntityId(hit.object, hit.instanceId);
+        const b = matchedId ? this.batcher.getBounds(matchedId) : undefined;
         if (matchedId && b) {
           return {
             entityId: matchedId,
@@ -1360,58 +829,23 @@ export class ThreeRenderer implements IRenderer {
     this.raycaster.setFromCamera(this.pointerNdc, this.activeCamera);
 
     // splineRoad3d 制御点ハンドルを最優先で判定
-    if (this.splineHandleGroup.visible && this.splineHandleMeshes.length > 0) {
-      const handleHits = this.raycaster.intersectObjects(this.splineHandleMeshes, false);
-      if (handleHits.length > 0) {
-        const hitObj = handleHits[0].object;
-        const pointIndex = hitObj.userData?.splinePointIndex;
-        const roadId = hitObj.userData?.splineRoadId;
-        if (typeof pointIndex === 'number' && typeof roadId === 'string') {
-          this.activeSplineRoadId = roadId;
-          this.activeSplinePointIndex = pointIndex;
-          this.attachedEntityId = null;
-          this.transformControls?.setMode('translate');
-          this.transformControls?.attach(hitObj);
-          this.refreshSplineHandleMaterials();
-          return;
-        }
-      }
+    if (this.splineHandles.tryPick(this.raycaster, this.transformControls)) {
+      this.attachedEntityId = null;
+      return;
     }
 
     const targets: THREE.Object3D[] = [];
     for (const rec of this.entityMeshes.values()) {
       targets.push(rec.object);
     }
-    for (const batch of this.voxelBatches.values()) {
-      if (batch.mesh.count > 0) {
-        targets.push(batch.mesh);
-      }
-    }
-    for (const batch of this.staticBatches.values()) {
-      if (batch.mesh.count > 0) {
-        targets.push(batch.mesh);
-      }
-    }
+    this.batcher.appendRaycastTargets(targets);
 
     const intersects = this.raycaster.intersectObjects(targets, true);
     let hitEntityId: string | null = null;
     let hitPoint: ViewportClickPoint | null = null;
     for (const hit of intersects) {
       if (hit.object instanceof THREE.InstancedMesh && hit.instanceId !== undefined) {
-        for (const batch of this.voxelBatches.values()) {
-          if (batch.mesh === hit.object) {
-            hitEntityId = batch.entityIds[hit.instanceId] ?? null;
-            break;
-          }
-        }
-        if (!hitEntityId) {
-          for (const batch of this.staticBatches.values()) {
-            if (batch.mesh === hit.object) {
-              hitEntityId = batch.entityIds[hit.instanceId] ?? null;
-              break;
-            }
-          }
-        }
+        hitEntityId = this.batcher.resolveEntityId(hit.object, hit.instanceId) ?? null;
         if (hitEntityId) {
           hitPoint = { x: hit.point.x, y: hit.point.y, z: hit.point.z };
           break;
@@ -1643,12 +1077,11 @@ export class ThreeRenderer implements IRenderer {
   }
 
   setDebugCollidersVisible(visible: boolean): void {
-    this.debugCollidersVisible = visible;
-    this.colliderDebugGroup.visible = visible;
+    this.debugVisuals.setDebugCollidersVisible(visible);
   }
 
   isDebugCollidersVisible(): boolean {
-    return this.debugCollidersVisible;
+    return this.debugVisuals.isDebugCollidersVisible();
   }
 
   setWaterShaderLab(params: Partial<WaterShaderLabParams>): void {
@@ -1668,19 +1101,11 @@ export class ThreeRenderer implements IRenderer {
   }
 
   setXRayEnabled(enabled: boolean): void {
-    this.xrayEnabled = enabled;
-    this.xrayGroup.visible = enabled;
-    if (!enabled) {
-      this.debugRays.length = 0;
-      this.debugRayWriteIdx = 0;
-      this.xrayVectorGeo.setDrawRange(0, 0);
-      this.xrayRayGeo.setDrawRange(0, 0);
-      this.xrayHitGeo.setDrawRange(0, 0);
-    }
+    this.debugVisuals.setXRayEnabled(enabled);
   }
 
   isXRayEnabled(): boolean {
-    return this.xrayEnabled;
+    return this.debugVisuals.isXRayEnabled();
   }
 
   recordDebugRay(
@@ -1692,23 +1117,7 @@ export class ThreeRenderer implements IRenderer {
     endZ: number,
     hit: boolean
   ): void {
-    if (!this.xrayEnabled) return;
-    const slot = {
-      ox: originX,
-      oy: originY,
-      oz: originZ,
-      ex: endX,
-      ey: endY,
-      ez: endZ,
-      hit,
-      ttl: 0.45,
-    };
-    if (this.debugRays.length < ThreeRenderer.MAX_XRAY_RAYS) {
-      this.debugRays.push(slot);
-    } else {
-      this.debugRays[this.debugRayWriteIdx] = slot;
-      this.debugRayWriteIdx = (this.debugRayWriteIdx + 1) % ThreeRenderer.MAX_XRAY_RAYS;
-    }
+    this.debugVisuals.recordDebugRay(originX, originY, originZ, endX, endY, endZ, hit);
   }
 
   getRenderStats(): RenderStats {
@@ -1831,7 +1240,7 @@ export class ThreeRenderer implements IRenderer {
         size.copy(bsize);
       }
     } else {
-      const b = this.instancedEntityBounds.get(entityId);
+      const b = this.batcher.getBounds(entityId);
       if (b) {
         targetPos = new THREE.Vector3(b.x, b.y, b.z);
         size.set(b.sx, b.sy, b.sz);
@@ -1885,8 +1294,7 @@ export class ThreeRenderer implements IRenderer {
   }
 
   attachGizmo(entityId: string | null): void {
-    this.activeSplineRoadId = null;
-    this.activeSplinePointIndex = null;
+    this.splineHandles.clearSelection();
     this.attachedEntityId = entityId;
     if (!this.transformControls) return;
 
@@ -2160,7 +1568,7 @@ export class ThreeRenderer implements IRenderer {
           const key = `${isBuilding ? 'build' : weaponSlot}:${weaponTier}`;
           if (!this.shoulderWeaponGroup || this.shoulderWeaponKey !== key) {
             this.disposeGroupMeshes(this.shoulderWeaponGroup);
-            const weapon = this.buildFpsWeaponModel(weaponSlot, weaponTier, isBuilding);
+            const weapon = buildFpsWeaponModel(weaponSlot, weaponTier, isBuilding);
             weapon.scale.setScalar(1.08);
             this.shoulderWeaponHolder.add(weapon);
             this.shoulderWeaponGroup = weapon;
@@ -2177,7 +1585,7 @@ export class ThreeRenderer implements IRenderer {
           const key = `${isBuilding ? 'build' : weaponSlot}:${weaponTier}`;
           if (!this.fpsWeaponGroup || this.fpsWeaponKey !== key) {
             this.disposeGroupMeshes(this.fpsWeaponGroup);
-            this.fpsWeaponGroup = this.buildFpsWeaponModel(weaponSlot, weaponTier, isBuilding);
+            this.fpsWeaponGroup = buildFpsWeaponModel(weaponSlot, weaponTier, isBuilding);
             this.fpsWeaponKey = key;
             this.threeScene.add(this.fpsWeaponGroup);
           }
@@ -2205,7 +1613,7 @@ export class ThreeRenderer implements IRenderer {
 
       if (busPhase === 'gliding') {
         if (!this.gliderMesh) {
-          this.gliderMesh = this.buildGliderMesh();
+          this.gliderMesh = buildGliderMesh();
           this.threeScene.add(this.gliderMesh);
         }
         this.gliderMesh.visible = true;
@@ -2588,682 +1996,6 @@ export class ThreeRenderer implements IRenderer {
     return getStaticBatchBucket(entity);
   }
 
-  private syncStaticPrimitiveBatches(
-    grouped: Map<string, { spec: StaticBatchBucketSpec; list: Entity[] }>
-  ): void {
-    for (const [key, batch] of this.staticBatches.entries()) {
-      if (!grouped.has(key)) {
-        batch.mesh.count = 0;
-        batch.entityIds = [];
-        batch.sig = undefined;
-      }
-    }
-
-    for (const [key, { spec, list }] of grouped.entries()) {
-      let batch = this.staticBatches.get(key);
-      const needed = list.length;
-      if (!batch || batch.capacity < needed) {
-        if (batch) {
-          this.threeScene.remove(batch.mesh);
-          batch.material.dispose();
-        }
-        const capacity = Math.max(32, Math.ceil(needed * 1.5));
-        const geo = this.getSharedGeometry(spec.type, 1, 1, 1, 0);
-        const mat = new THREE.MeshStandardMaterial({
-          color: 0xffffff,
-          metalness: spec.metalness,
-          roughness: spec.roughness,
-        });
-        const instMesh = new THREE.InstancedMesh(geo, mat, capacity);
-        instMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        instMesh.castShadow = spec.castShadow;
-        instMesh.receiveShadow = spec.receiveShadow;
-        instMesh.frustumCulled = false;
-        this.threeScene.add(instMesh);
-        batch = { mesh: instMesh, material: mat, entityIds: [], capacity };
-        this.staticBatches.set(key, batch);
-      }
-
-      let sig = needed;
-      for (let i = 0; i < needed; i++) {
-        const ent = list[i];
-        const t = ent.transform;
-        sig =
-          (Math.imul(sig, 31) +
-            ((t.x * 73856 +
-              t.y * 19349 +
-              t.z * 83492 +
-              t.rotationX * 1543 +
-              t.rotationY * 3191 +
-              t.rotationZ * 6271 +
-              t.width * t.scaleX * 1237 +
-              t.height * t.scaleY * 4561 +
-              t.depth * t.scaleZ * 7919) |
-              0)) |
-          0;
-        const col = ent.renderable.color || '#ffffff';
-        for (let c = 0; c < col.length; c++) {
-          sig = (Math.imul(sig, 31) + col.charCodeAt(c)) | 0;
-        }
-        if (batch.entityIds[i] !== ent.id) sig = (sig ^ (i + 1)) | 0;
-      }
-      const sameIds =
-        batch.entityIds.length === needed &&
-        list.every((e, i) => batch!.entityIds[i] === e.id);
-      if (sameIds && batch.sig === sig && batch.mesh.count === needed) {
-        for (let i = 0; i < needed; i++) {
-          const ent = list[i];
-          const t = ent.transform;
-          this.instancedEntityBounds.set(ent.id, {
-            x: t.x,
-            y: t.y,
-            z: t.z,
-            sx: t.width * t.scaleX,
-            sy: t.height * t.scaleY,
-            sz: t.depth * t.scaleZ,
-          });
-        }
-        continue;
-      }
-
-      batch.sig = sig;
-      batch.mesh.count = needed;
-      batch.entityIds = new Array<string>(needed);
-      for (let i = 0; i < needed; i++) {
-        const ent = list[i];
-        const t = ent.transform;
-        const sx = t.width * t.scaleX;
-        const sy = t.height * t.scaleY;
-        const sz = t.depth * t.scaleZ;
-        this.tempPos.set(t.x, t.y, t.z);
-        this.batchEuler.set(t.rotationX, t.rotationY, t.rotationZ);
-        this.batchQuat.setFromEuler(this.batchEuler);
-        this.tempScale.set(sx, sy, sz);
-        this.tempMatrix.compose(this.tempPos, this.batchQuat, this.tempScale);
-        batch.mesh.setMatrixAt(i, this.tempMatrix);
-        this.batchColor.set(ent.renderable.color || '#ffffff');
-        batch.mesh.setColorAt(i, this.batchColor);
-        batch.entityIds[i] = ent.id;
-        this.instancedEntityBounds.set(ent.id, { x: t.x, y: t.y, z: t.z, sx, sy, sz });
-      }
-      batch.mesh.instanceMatrix.needsUpdate = true;
-      if (batch.mesh.instanceColor) {
-        batch.mesh.instanceColor.needsUpdate = true;
-      }
-      batch.mesh.computeBoundingSphere();
-    }
-  }
-
-  private syncVoxelBatches(batchedByPreset: Map<VoxelBlockPreset, Entity[]>): void {
-    if (!this.voxelPack) return;
-
-    for (const [preset, batch] of this.voxelBatches.entries()) {
-      if (!batchedByPreset.has(preset)) {
-        batch.mesh.count = 0;
-        batch.entityIds = [];
-      }
-    }
-
-    const unitBoxGeo = this.getSharedGeometry('box3d', 1, 1, 1, 0);
-
-    for (const [preset, list] of batchedByPreset.entries()) {
-      let batch = this.voxelBatches.get(preset);
-      const needed = list.length;
-
-      if (!batch || batch.capacity < needed) {
-        if (batch) {
-          this.threeScene.remove(batch.mesh);
-        }
-        const capacity = Math.max(64, Math.ceil(needed * 1.5));
-        const mat = this.voxelPack.materials[preset];
-        const instMesh = new THREE.InstancedMesh(unitBoxGeo, mat, capacity);
-        instMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        instMesh.castShadow = true;
-        instMesh.receiveShadow = true;
-        instMesh.frustumCulled = false;
-        this.threeScene.add(instMesh);
-        batch = { mesh: instMesh, entityIds: [], capacity };
-        this.voxelBatches.set(preset, batch);
-      }
-
-      // 内容ハッシュが同一なら行列再計算とGPUアップロードを省略（毎フレーム数千個の再構築を回避）
-      let sig = needed;
-      for (let i = 0; i < needed; i++) {
-        const t = list[i].transform;
-        sig = (Math.imul(sig, 31) + ((t.x * 73856 + t.y * 19349 + t.z * 83492 +
-          t.width * t.scaleX * 1237 + t.height * t.scaleY * 4561 + t.depth * t.scaleZ * 7919) | 0)) | 0;
-        if (batch.entityIds[i] !== list[i].id) sig = (sig ^ (i + 1)) | 0;
-      }
-      const sameIds = batch.entityIds.length === needed &&
-        list.every((e, i) => batch!.entityIds[i] === e.id);
-      if (sameIds && batch.sig === sig && batch.mesh.count === needed) {
-        for (let i = 0; i < needed; i++) {
-          const ent = list[i];
-          const t = ent.transform;
-          this.instancedEntityBounds.set(ent.id, {
-            x: t.x, y: t.y, z: t.z,
-            sx: t.width * t.scaleX, sy: t.height * t.scaleY, sz: t.depth * t.scaleZ,
-          });
-        }
-        continue;
-      }
-      batch.sig = sig;
-      batch.mesh.count = needed;
-      batch.entityIds = new Array<string>(needed);
-
-      for (let i = 0; i < needed; i++) {
-        const ent = list[i];
-        const t = ent.transform;
-        const sx = t.width * t.scaleX;
-        const sy = t.height * t.scaleY;
-        const sz = t.depth * t.scaleZ;
-
-        this.tempPos.set(t.x, t.y, t.z);
-        this.tempScale.set(sx, sy, sz);
-        this.tempMatrix.compose(this.tempPos, this.tempQuat, this.tempScale);
-        batch.mesh.setMatrixAt(i, this.tempMatrix);
-        batch.entityIds[i] = ent.id;
-        this.instancedEntityBounds.set(ent.id, { x: t.x, y: t.y, z: t.z, sx, sy, sz });
-      }
-
-      batch.mesh.instanceMatrix.needsUpdate = true;
-      batch.mesh.computeBoundingSphere();
-    }
-  }
-
-  private syncColliderDebug(scene: Scene): void {
-    if (!this.debugCollidersVisible) return;
-
-    const seenIds = new Set<string>();
-
-    for (const entity of scene.getAll()) {
-      if (entity.renderable.type === 'pointLight' || entity.renderable.type === 'empty') continue;
-      seenIds.add(entity.id);
-
-      const t = entity.transform;
-      const sx = Math.max(0.05, t.width * Math.abs(t.scaleX));
-      const sy = Math.max(0.05, t.height * Math.abs(t.scaleY));
-      const sz = Math.max(0.05, t.depth * Math.abs(t.scaleZ));
-      const shape = entity.colliderShape;
-      const isTrigger = entity.isTrigger;
-
-      let rec = this.colliderDebugMap.get(entity.id);
-      if (!rec || rec.shape !== shape || rec.isTrigger !== isTrigger) {
-        if (rec) {
-          this.colliderDebugGroup.remove(rec.obj);
-        }
-        let obj: THREE.Object3D;
-        if (shape === 'sphere') {
-          obj = new THREE.Mesh(
-            this.debugSphereGeo,
-            isTrigger ? this.debugSphereTriggerMat : this.debugSphereSolidMat
-          );
-        } else if (shape === 'capsule') {
-          obj = new THREE.Mesh(
-            this.debugCapsuleGeo,
-            isTrigger ? this.debugSphereTriggerMat : this.debugSphereSolidMat
-          );
-        } else {
-          obj = new THREE.LineSegments(
-            this.debugBoxEdgesGeo,
-            isTrigger ? this.debugTriggerMat : this.debugSolidMat
-          );
-        }
-        this.colliderDebugGroup.add(obj);
-        rec = { shape, isTrigger, obj };
-        this.colliderDebugMap.set(entity.id, rec);
-      }
-
-      if (shape === 'sphere') {
-        const d = Math.max(sx, sy, sz);
-        rec.obj.position.set(t.x, t.y, t.z);
-        rec.obj.scale.set(d, d, d);
-      } else if (shape === 'capsule') {
-        const r = Math.max(0.05, Math.max(sx, sz) * 0.5);
-        rec.obj.position.set(t.x, t.y, t.z);
-        rec.obj.scale.set(r * 2, sy * 0.5, r * 2);
-      } else {
-        rec.obj.position.set(t.x, t.y, t.z);
-        rec.obj.rotation.set(t.rotationX, t.rotationY, t.rotationZ);
-        rec.obj.scale.set(sx, sy, sz);
-      }
-    }
-
-    for (const [id, rec] of this.colliderDebugMap.entries()) {
-      if (!seenIds.has(id)) {
-        this.colliderDebugGroup.remove(rec.obj);
-        this.colliderDebugMap.delete(id);
-      }
-    }
-  }
-
-  private syncWorldHpBars(scene: Scene): void {
-    const seenIds = new Set<string>();
-    const camQuat = this.activeCamera.quaternion;
-
-    for (const entity of scene.findByComponent('health')) {
-      if (
-        entity.renderable.type === 'pointLight' ||
-        entity.renderable.type === 'empty' ||
-        entity.renderable.visible === false
-      ) {
-        continue;
-      }
-      const health = getComponent<HealthBehavior>(entity, 'health');
-      if (!health || !health.showWorldHpBar || health.maxHp <= 0) continue;
-
-      seenIds.add(entity.id);
-      let rig = this.worldHpBarMap.get(entity.id);
-      if (!rig) {
-        const group = new THREE.Group();
-        const hpBg = new THREE.Mesh(this.hpBarPlaneGeo, this.hpBarBgMat);
-        const hpMat = new THREE.MeshBasicMaterial({ color: '#10b981' });
-        const hpFill = new THREE.Mesh(this.hpBarPlaneGeo, hpMat);
-        const shieldBg = new THREE.Mesh(this.hpBarPlaneGeo, this.hpBarBgMat);
-        const shieldFill = new THREE.Mesh(this.hpBarPlaneGeo, this.hpBarShieldMat);
-        hpFill.position.z = 0.005;
-        shieldFill.position.z = 0.005;
-        group.add(hpBg, hpFill, shieldBg, shieldFill);
-        this.worldHpBarGroup.add(group);
-        rig = { group, hpBg, hpFill, hpMat, shieldBg, shieldFill };
-        this.worldHpBarMap.set(entity.id, rig);
-      }
-
-      const t = entity.transform;
-      const sx = Math.max(0.2, t.width * Math.abs(t.scaleX));
-      const sy = Math.max(0.2, t.height * Math.abs(t.scaleY));
-      const sz = Math.max(0.2, t.depth * Math.abs(t.scaleZ));
-      const barW = Math.max(1.1, Math.min(2.8, Math.max(sx, sz) * 0.95));
-      const barH = 0.16;
-
-      rig.group.position.set(t.x, t.y + sy * 0.5 + 0.55, t.z);
-      rig.group.quaternion.copy(camQuat);
-
-      const hpRatio = Math.max(0, Math.min(1, health.hp / health.maxHp));
-      rig.hpBg.scale.set(barW + 0.08, barH + 0.06, 1);
-      rig.hpFill.visible = hpRatio > 0;
-      if (hpRatio > 0) {
-        rig.hpFill.scale.set(barW * hpRatio, barH, 1);
-        rig.hpFill.position.x = -barW * (1 - hpRatio) * 0.5;
-        rig.hpMat.color.set(
-          hpRatio > 0.5 ? '#10b981' : hpRatio > 0.25 ? '#f59e0b' : '#ef4444'
-        );
-      }
-
-      const maxShield = health.maxShield ?? 0;
-      const curShield = Math.max(0, health.shield ?? 0);
-      const hasShieldBar = maxShield > 0 && curShield > 0;
-      rig.shieldBg.visible = hasShieldBar;
-      rig.shieldFill.visible = hasShieldBar;
-      if (hasShieldBar) {
-        const shieldRatio = Math.max(0, Math.min(1, curShield / maxShield));
-        const shieldH = 0.11;
-        const shieldY = barH + 0.06;
-        rig.shieldBg.position.y = shieldY;
-        rig.shieldBg.scale.set(barW + 0.08, shieldH + 0.04, 1);
-        rig.shieldFill.position.y = shieldY;
-        rig.shieldFill.position.x = -barW * (1 - shieldRatio) * 0.5;
-        rig.shieldFill.scale.set(barW * shieldRatio, shieldH, 1);
-      }
-    }
-
-    for (const [id, rig] of this.worldHpBarMap.entries()) {
-      if (!seenIds.has(id)) {
-        this.worldHpBarGroup.remove(rig.group);
-        rig.hpMat.dispose();
-        this.worldHpBarMap.delete(id);
-      }
-    }
-  }
-
-  private syncBuildPreview(scene: Scene): void {
-    const builders = scene.findByComponent('buildGrid');
-    let activeBuilder: Entity | null = null;
-    let activeCfg: BuildGridBehavior | null = null;
-
-    for (const b of builders) {
-      const cfg = getComponent<BuildGridBehavior>(b, 'buildGrid');
-      if (cfg && cfg.enabled && cfg.active !== false && cfg.previewPlacement) {
-        activeBuilder = b;
-        activeCfg = cfg;
-        break;
-      }
-    }
-
-    if (!activeBuilder || !activeCfg || !activeCfg.previewPlacement) {
-      this.buildGhostGroup.visible = false;
-      this.buildGridHelper.visible = false;
-      return;
-    }
-
-    const p = activeCfg.previewPlacement;
-    this.buildGhostGroup.visible = true;
-    this.buildGhostGroup.position.set(p.x, p.y, p.z);
-    this.buildGhostGroup.rotation.set(p.rotationX, p.rotationY, p.rotationZ, 'XYZ');
-    this.buildGhostGroup.scale.set(p.width, p.height, p.depth);
-
-    if (activeCfg.previewValid) {
-      this.buildGhostFillMat.color.set('#38bdf8');
-      this.buildGhostFillMat.opacity = 0.36;
-      this.buildGhostWireMat.color.set('#7dd3fc');
-    } else if (activeCfg.previewReason === 'insufficient_material') {
-      const pulse = 0.28 + 0.3 * (0.5 + 0.5 * Math.sin(this.waterTime * 14));
-      this.buildGhostFillMat.color.set('#ef4444');
-      this.buildGhostFillMat.opacity = pulse;
-      this.buildGhostWireMat.color.set('#fca5a5');
-    } else {
-      this.buildGhostFillMat.color.set('#ef4444');
-      this.buildGhostFillMat.opacity = 0.44;
-      this.buildGhostWireMat.color.set('#f87171');
-    }
-
-    if (activeCfg.showGridOverlay) {
-      const cell = Math.max(1, activeCfg.cellSize || 4);
-      const scale = cell / this.buildGridHelperCellSize;
-      this.buildGridHelper.visible = true;
-      this.buildGridHelper.scale.set(scale, 1, scale);
-      const snapX = Math.round(activeBuilder.transform.x / cell) * cell;
-      const snapZ = Math.round(activeBuilder.transform.z / cell) * cell;
-      this.buildGridHelper.position.set(snapX, p.gy + 0.04, snapZ);
-    } else {
-      this.buildGridHelper.visible = false;
-    }
-  }
-
-  private syncSafeZoneVisual(scene: Scene, dt: number): void {
-    const zones = scene.findByComponent('safeZone');
-    let activeZone: SafeZoneBehavior | null = null;
-    for (const z of zones) {
-      const cfg = getComponent<SafeZoneBehavior>(z, 'safeZone');
-      if (cfg) {
-        activeZone = cfg;
-        break;
-      }
-    }
-
-    if (!activeZone) {
-      this.safeZoneMesh.visible = false;
-      this.safeZoneRingMesh.visible = false;
-      return;
-    }
-
-    const radius = Math.max(0.5, activeZone.currentRadius ?? activeZone.startRadius ?? 80);
-    const stormColor = activeZone.visualColor || '#9333ea';
-    this.safeZoneMesh.visible = true;
-    this.safeZoneMesh.position.set(activeZone.centerX, 30, activeZone.centerZ);
-    this.safeZoneMesh.scale.set(radius, 64, radius);
-    this.safeZoneMat.color.set(stormColor);
-    if (this.safeZoneTex) {
-      this.safeZoneTex.offset.x = (this.safeZoneTex.offset.x + dt * 0.25) % 1;
-      this.safeZoneTex.offset.y = (this.safeZoneTex.offset.y + dt * 0.08) % 1;
-    }
-
-    this.safeZoneRingMesh.visible = true;
-    this.safeZoneRingMesh.position.set(activeZone.centerX, 0.18, activeZone.centerZ);
-    this.safeZoneRingMesh.scale.set(radius, radius, 1);
-    this.safeZoneRingMat.color.set(stormColor);
-  }
-
-  private getOrCreateBotBubbleMaterial(state: BotAIState): THREE.SpriteMaterial {
-    const cached = this.botBubbleMaterials.get(state);
-    if (cached) return cached;
-
-    let mat: THREE.SpriteMaterial;
-    if (typeof document !== 'undefined') {
-      const canvas = document.createElement('canvas');
-      canvas.width = 256;
-      canvas.height = 64;
-      const c = canvas.getContext('2d');
-      if (c) {
-        const bg =
-          state === 'DEFEND'
-            ? 'rgba(180, 83, 9, 0.92)'
-            : state === 'ROTATE'
-              ? 'rgba(14, 116, 144, 0.92)'
-              : state === 'COMBAT'
-                ? 'rgba(185, 28, 28, 0.92)'
-                : 'rgba(30, 41, 59, 0.9)';
-        const label =
-          state === 'DEFEND'
-            ? '🛡 DEFEND'
-            : state === 'ROTATE'
-              ? '🌀 ROTATE'
-              : state === 'COMBAT'
-                ? '⚔ COMBAT'
-                : '🚶 ROAM';
-        c.fillStyle = bg;
-        c.fillRect(6, 6, 244, 52);
-        c.strokeStyle = '#f8fafc';
-        c.lineWidth = 3;
-        c.strokeRect(6, 6, 244, 52);
-        c.fillStyle = '#f8fafc';
-        c.font = 'bold 28px system-ui, sans-serif';
-        c.textAlign = 'center';
-        c.textBaseline = 'middle';
-        c.fillText(label, 128, 33);
-      }
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.needsUpdate = true;
-      mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
-    } else {
-      mat = new THREE.SpriteMaterial({ color: '#f8fafc', transparent: true });
-    }
-    this.botBubbleMaterials.set(state, mat);
-    return mat;
-  }
-
-  private syncBotThoughtBubbles(scene: Scene, dt: number): void {
-    this.botBubbleAccum += dt;
-    const refreshState = this.botBubbleAccum >= 0.1;
-    if (refreshState) {
-      this.botBubbleAccum = 0;
-    }
-
-    const seenIds = new Set<string>();
-    for (const bot of scene.findByComponent('botAI')) {
-      if (bot.renderable.visible === false) continue;
-      const cfg = getComponent<BotAIBehavior>(bot, 'botAI');
-      if (!cfg || !cfg.showThoughtBubble) continue;
-
-      const state: BotAIState = cfg.state ?? 'ROAM';
-      seenIds.add(bot.id);
-      let rec = this.botBubbleMap.get(bot.id);
-      if (!rec) {
-        const mat = this.getOrCreateBotBubbleMaterial(state);
-        const sprite = new THREE.Sprite(mat);
-        sprite.scale.set(2.2, 0.55, 1);
-        this.botBubbleGroup.add(sprite);
-        rec = { sprite, state };
-        this.botBubbleMap.set(bot.id, rec);
-      } else if (refreshState && rec.state !== state) {
-        rec.state = state;
-        rec.sprite.material = this.getOrCreateBotBubbleMaterial(state);
-      }
-
-      const sy = Math.max(0.4, bot.transform.height * Math.abs(bot.transform.scaleY));
-      rec.sprite.position.set(bot.transform.x, bot.transform.y + sy * 0.5 + 1.25, bot.transform.z);
-    }
-
-    if (refreshState) {
-      for (const [id, rec] of this.botBubbleMap.entries()) {
-        if (!seenIds.has(id)) {
-          this.botBubbleGroup.remove(rec.sprite);
-          this.botBubbleMap.delete(id);
-        }
-      }
-    }
-  }
-
-  private syncXRayOverlay(scene: Scene, dt: number): void {
-    if (!this.xrayEnabled) return;
-
-    // 1. Velocity (cyan) & Gravity (orange) vectors on dynamic entities
-    let vVerts = 0;
-    const maxV = ThreeRenderer.MAX_XRAY_VECTOR_VERTS;
-    const vPos = this.xrayVectorPositions;
-    const vCol = this.xrayVectorColors;
-
-    const pushLine = (
-      ax: number, ay: number, az: number,
-      bx: number, by: number, bz: number,
-      r: number, g: number, b: number
-    ): void => {
-      if (vVerts + 2 > maxV) return;
-      const i = vVerts * 3;
-      vPos[i] = ax;
-      vPos[i + 1] = ay;
-      vPos[i + 2] = az;
-      vPos[i + 3] = bx;
-      vPos[i + 4] = by;
-      vPos[i + 5] = bz;
-      vCol[i] = r;
-      vCol[i + 1] = g;
-      vCol[i + 2] = b;
-      vCol[i + 3] = r;
-      vCol[i + 4] = g;
-      vCol[i + 5] = b;
-      vVerts += 2;
-    };
-
-    for (const ent of scene.getAll()) {
-      if (ent.isStatic) continue;
-      const t = ent.transform;
-      const speedSq = ent.vx * ent.vx + ent.vy * ent.vy + ent.vz * ent.vz;
-      if (speedSq > 0.01) {
-        const scale = 0.25;
-        pushLine(
-          t.x, t.y, t.z,
-          t.x + ent.vx * scale, t.y + ent.vy * scale, t.z + ent.vz * scale,
-          0.13, 0.83, 0.93
-        );
-      }
-      if ((ent.gravityScale ?? 1) !== 0) {
-        const gLen = Math.min(2.6, Math.max(0.4, Math.abs(ent.gravityScale ?? 1) * 1.1));
-        const gDir = (ent.gravityScale ?? 1) >= 0 ? -1 : 1;
-        pushLine(t.x, t.y, t.z, t.x, t.y + gDir * gLen, t.z, 0.98, 0.45, 0.09);
-      }
-    }
-
-    (this.xrayVectorGeo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
-    (this.xrayVectorGeo.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
-    this.xrayVectorGeo.setDrawRange(0, vVerts);
-
-    // 2. Raycast ring buffer (green = hit, red = miss) + hit dots
-    let rVerts = 0;
-    let hVerts = 0;
-    const rPos = this.xrayRayPositions;
-    const rCol = this.xrayRayColors;
-    const hPos = this.xrayHitPositions;
-
-    for (let i = 0; i < this.debugRays.length; i++) {
-      const ray = this.debugRays[i];
-      if (ray.ttl <= 0) continue;
-      ray.ttl = Math.max(0, ray.ttl - dt);
-
-      const ri = rVerts * 3;
-      rPos[ri] = ray.ox;
-      rPos[ri + 1] = ray.oy;
-      rPos[ri + 2] = ray.oz;
-      rPos[ri + 3] = ray.ex;
-      rPos[ri + 4] = ray.ey;
-      rPos[ri + 5] = ray.ez;
-
-      const rr = ray.hit ? 0.29 : 0.97;
-      const rg = ray.hit ? 0.87 : 0.44;
-      const rb = ray.hit ? 0.5 : 0.44;
-      rCol[ri] = rr;
-      rCol[ri + 1] = rg;
-      rCol[ri + 2] = rb;
-      rCol[ri + 3] = rr;
-      rCol[ri + 4] = rg;
-      rCol[ri + 5] = rb;
-      rVerts += 2;
-
-      if (ray.hit) {
-        const hi = hVerts * 3;
-        hPos[hi] = ray.ex;
-        hPos[hi + 1] = ray.ey;
-        hPos[hi + 2] = ray.ez;
-        hVerts++;
-      }
-    }
-
-    (this.xrayRayGeo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
-    (this.xrayRayGeo.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
-    this.xrayRayGeo.setDrawRange(0, rVerts);
-    (this.xrayHitGeo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
-    this.xrayHitGeo.setDrawRange(0, hVerts);
-
-    // 3. SpatialHashGrid 4m cell overlay snapped around cameraTarget
-    const gx = Math.round(this.cameraTarget.x / 4) * 4;
-    const gz = Math.round(this.cameraTarget.z / 4) * 4;
-    this.xrayGridHelper.position.set(gx, 0.06, gz);
-  }
-
-  private refreshSplineHandleMaterials(): void {
-    for (let i = 0; i < this.splineHandleMeshes.length; i++) {
-      const m = this.splineHandleMeshes[i];
-      if (i === this.activeSplinePointIndex) {
-        m.material = this.splineHandleActiveMat;
-        m.scale.setScalar(1.25);
-      } else if (m.userData?.antiGravity) {
-        m.material = this.splineHandleAntiGravMat;
-        m.scale.setScalar(1.0);
-      } else {
-        m.material = this.splineHandleNormalMat;
-        m.scale.setScalar(1.0);
-      }
-    }
-  }
-
-  private syncSplineHandles(scene: Scene): void {
-    const selected = this.selectedEntityId ? scene.get(this.selectedEntityId) : undefined;
-    const roadCfg =
-      selected && selected.renderable.type === 'splineRoad3d' && !this.fpsActive
-        ? selected.renderable.splineRoad
-        : undefined;
-
-    if (!selected || !roadCfg || roadCfg.controlPoints.length === 0) {
-      if (this.activeSplineRoadId !== null) {
-        this.activeSplineRoadId = null;
-        this.activeSplinePointIndex = null;
-        this.transformControls?.detach();
-      }
-      this.splineHandleGroup.visible = false;
-      return;
-    }
-
-    this.splineHandleGroup.visible = true;
-    const pts = roadCfg.controlPoints;
-
-    while (this.splineHandleMeshes.length > pts.length) {
-      const removed = this.splineHandleMeshes.pop()!;
-      this.splineHandleGroup.remove(removed);
-    }
-    while (this.splineHandleMeshes.length < pts.length) {
-      const idx = this.splineHandleMeshes.length;
-      const mesh = new THREE.Mesh(this.splineHandleGeo, this.splineHandleNormalMat);
-      mesh.userData.splinePointIndex = idx;
-      mesh.userData.usesSharedGeometry = true;
-      mesh.userData.usesSharedMaterial = true;
-      this.splineHandleGroup.add(mesh);
-      this.splineHandleMeshes.push(mesh);
-    }
-
-    for (let i = 0; i < pts.length; i++) {
-      const pt = pts[i];
-      const mesh = this.splineHandleMeshes[i];
-      mesh.userData.splineRoadId = selected.id;
-      mesh.userData.splinePointIndex = i;
-      mesh.userData.antiGravity = Boolean(pt.meta?.antiGravity);
-      if (!(this.isDraggingGizmo && this.activeSplineRoadId === selected.id && this.activeSplinePointIndex === i)) {
-        mesh.position.set(pt.x, pt.y + 0.9, pt.z);
-      }
-    }
-
-    this.refreshSplineHandleMaterials();
-  }
-
   private syncEntities(scene: Scene, dt: number, interpolation?: RenderInterpolation): void {
     const entities = scene.getAll();
     const activeIndividualIds = new Set<string>();
@@ -3629,11 +2361,26 @@ export class ThreeRenderer implements IRenderer {
       }
     }
 
-    this.instancedEntityBounds.clear();
-    this.syncVoxelBatches(batchedByPreset);
-    this.syncStaticPrimitiveBatches(staticBatched);
-    this.syncColliderDebug(scene);
-    this.syncSplineHandles(scene);
+    this.batcher.clearBounds();
+    this.batcher.syncVoxelBatches(
+      this.threeScene,
+      this.voxelPack,
+      batchedByPreset,
+      (type, w, h, d, r) => this.getSharedGeometry(type, w, h, d, r)
+    );
+    this.batcher.syncStaticPrimitiveBatches(
+      this.threeScene,
+      staticBatched,
+      (type, w, h, d, r) => this.getSharedGeometry(type, w, h, d, r)
+    );
+    this.debugVisuals.syncColliderDebug(scene);
+    this.splineHandles.sync(
+      scene,
+      this.selectedEntityId,
+      this.fpsActive,
+      this.isDraggingGizmo,
+      this.transformControls
+    );
 
     if (this.selectionBoxes.length > 0) {
       for (const box of this.selectionBoxes) {
@@ -3981,7 +2728,7 @@ export class ThreeRenderer implements IRenderer {
     const rec = this.entityMeshes.get(entityId);
     if (!rec) return;
 
-    if (this.attachedEntityId === entityId && this.activeSplinePointIndex === null) {
+    if (this.attachedEntityId === entityId && this.splineHandles.getActivePointIndex() === null) {
       this.transformControls?.detach();
       this.attachedEntityId = null;
     }
@@ -4086,11 +2833,10 @@ export class ThreeRenderer implements IRenderer {
     this.syncParticles(particles);
 
     const shakeOffset = this.syncCamera(scene, dt, interpolation);
-    this.syncWorldHpBars(scene);
-    this.syncBuildPreview(scene);
-    this.syncSafeZoneVisual(scene, dt);
-    this.syncBotThoughtBubbles(scene, dt);
-    this.syncXRayOverlay(scene, dt);
+    for (const overlay of this.overlays) {
+      overlay.sync(scene, this.activeCamera, dt, this.waterTime);
+    }
+    this.debugVisuals.syncXRayOverlay(scene, this.cameraTarget, dt);
     if (this.skyDomeAssets) {
       this.skyDomeAssets.mesh.position.copy(this.activeCamera.position);
       updateSkyDomeUniforms(this.skyDomeAssets, this.waterTime, this.skyShaderLab);
@@ -4131,11 +2877,7 @@ export class ThreeRenderer implements IRenderer {
     this.fpsWeaponGroup = null;
     this.disposeGroupMeshes(this.gliderMesh);
     this.gliderMesh = null;
-    for (const batch of this.staticBatches.values()) {
-      this.threeScene.remove(batch.mesh);
-      batch.material.dispose();
-    }
-    this.staticBatches.clear();
+    this.batcher.dispose(this.threeScene);
 
     if (this.voxelHighlightBox) {
       this.threeScene.remove(this.voxelHighlightBox);
@@ -4183,81 +2925,11 @@ export class ThreeRenderer implements IRenderer {
     }
     this.selectionBoxes = [];
 
-    for (const batch of this.voxelBatches.values()) {
-      this.threeScene.remove(batch.mesh);
+    this.debugVisuals.dispose(this.threeScene);
+    for (const overlay of this.overlays) {
+      overlay.dispose(this.threeScene);
     }
-    this.voxelBatches.clear();
-    this.instancedEntityBounds.clear();
-
-    this.threeScene.remove(this.colliderDebugGroup);
-    for (const rec of this.colliderDebugMap.values()) {
-      this.colliderDebugGroup.remove(rec.obj);
-    }
-    this.colliderDebugMap.clear();
-    this.threeScene.remove(this.worldHpBarGroup);
-    for (const rig of this.worldHpBarMap.values()) {
-      this.worldHpBarGroup.remove(rig.group);
-      rig.hpMat.dispose();
-    }
-    this.worldHpBarMap.clear();
-    this.hpBarPlaneGeo.dispose();
-    this.hpBarBgMat.dispose();
-    this.hpBarShieldMat.dispose();
-    this.threeScene.remove(this.buildGhostGroup);
-    this.buildGhostBoxGeo.dispose();
-    this.buildGhostEdgesGeo.dispose();
-    this.buildGhostFillMat.dispose();
-    this.buildGhostWireMat.dispose();
-    this.threeScene.remove(this.buildGridHelper);
-    this.buildGridHelper.geometry.dispose();
-    if (Array.isArray(this.buildGridHelper.material)) {
-      this.buildGridHelper.material.forEach((m) => m.dispose());
-    } else {
-      this.buildGridHelper.material.dispose();
-    }
-    this.threeScene.remove(this.safeZoneMesh);
-    this.safeZoneGeo.dispose();
-    this.safeZoneMat.dispose();
-    if (this.safeZoneTex) {
-      this.safeZoneTex.dispose();
-      this.safeZoneTex = null;
-    }
-    this.threeScene.remove(this.safeZoneRingMesh);
-    this.safeZoneRingGeo.dispose();
-    this.safeZoneRingMat.dispose();
-    this.threeScene.remove(this.botBubbleGroup);
-    this.botBubbleMap.clear();
-    for (const mat of this.botBubbleMaterials.values()) {
-      mat.map?.dispose();
-      mat.dispose();
-    }
-    this.botBubbleMaterials.clear();
-    this.threeScene.remove(this.xrayGroup);
-    this.xrayVectorGeo.dispose();
-    this.xrayVectorMat.dispose();
-    this.xrayRayGeo.dispose();
-    this.xrayRayMat.dispose();
-    this.xrayHitGeo.dispose();
-    this.xrayHitMat.dispose();
-    this.xrayGridHelper.geometry.dispose();
-    if (Array.isArray(this.xrayGridHelper.material)) {
-      this.xrayGridHelper.material.forEach((m) => m.dispose());
-    } else {
-      this.xrayGridHelper.material.dispose();
-    }
-    this.threeScene.remove(this.splineHandleGroup);
-    this.splineHandleMeshes = [];
-    this.splineHandleGeo.dispose();
-    this.splineHandleNormalMat.dispose();
-    this.splineHandleAntiGravMat.dispose();
-    this.splineHandleActiveMat.dispose();
-    this.debugBoxEdgesGeo.dispose();
-    this.debugSphereGeo.dispose();
-    this.debugCapsuleGeo.dispose();
-    this.debugSolidMat.dispose();
-    this.debugTriggerMat.dispose();
-    this.debugSphereSolidMat.dispose();
-    this.debugSphereTriggerMat.dispose();
+    this.splineHandles.dispose(this.threeScene);
 
     for (const id of Array.from(this.entityMeshes.keys())) {
       this.removeEntityMesh(id);

@@ -1,5 +1,6 @@
 import { SoundManager } from '../audio/SoundManager';
 import { ParticleSystem } from '../fx/ParticleSystem';
+import type { CollisionEvent } from '../physics/Collision';
 import type { IPhysicsEngine } from '../physics/IPhysicsEngine';
 import { raycastScene } from '../physics/Raycast';
 import { SimpleAABBPhysics } from '../physics/SimpleAABBPhysics';
@@ -184,6 +185,7 @@ export class GameEngine {
 
   private lastCoalesceKey = '';
   private lastCoalesceTime = 0;
+  private suppressHistory = false;
 
   private levels: ProjectLevel[] = [];
   private activeLevelId = '';
@@ -768,6 +770,7 @@ export class GameEngine {
   }
 
   private pushHistoryCoalesced(coalesceKey: string, windowMs = 450): void {
+    if (this.suppressHistory) return;
     const now = performance.now();
     if (
       coalesceKey !== this.lastCoalesceKey ||
@@ -1045,11 +1048,11 @@ export class GameEngine {
   }
 
   /**
-   * Play 中に一時停止したまま正確に 1 固定フレーム（1/60s）だけ進める。
+   * Play 中に一時停止したまま正確に 1 固定フレーム（1/60s）だけ進め、衝突イベント一覧を返す。
    */
-  stepOneFrame(): void {
+  stepOneFrame(): CollisionEvent[] {
     if (this.mode !== 'play' || this.hud.phase !== 'playing') {
-      return;
+      return [];
     }
     this.isPaused = true;
     this.accumulator = 0;
@@ -1074,6 +1077,7 @@ export class GameEngine {
     this.notifyProfile();
     this.lastEntitySignature = this.computeEntitySignature();
     this.notifySnapshot();
+    return collisions;
   }
 
   setXRayEnabled(enabled: boolean): void {
@@ -1850,9 +1854,62 @@ export class GameEngine {
   }
 
   pushHistory(): void {
+    if (this.suppressHistory) return;
     this.lastCoalesceKey = '';
     this.history.push(this.scene.toJSON());
     this.notifySnapshot();
+  }
+
+  /**
+   * 複数操作を 1 回の Undo 履歴にまとめてアトミック実行する。
+   * shouldRollback が true または例外発生時は実行前 SceneJSON へ自動ロールバックし、履歴を汚さない。
+   */
+  async runAtomicBatch<T>(
+    fn: () => Promise<T> | T,
+    shouldRollback?: (result: T) => boolean
+  ): Promise<{ result: T; rolledBack: boolean }> {
+    const beforeSnap = this.scene.toJSON();
+    const prevSelectedId = this.selectedEntityId;
+    const prevSelectedIds = Array.from(this.selectedEntityIds);
+    const prevSuppress = this.suppressHistory;
+    this.suppressHistory = true;
+    this.lastCoalesceKey = '';
+
+    const rollback = (): void => {
+      this.scene.fromJSON(beforeSnap);
+      this.syncCustomAudioFromEnvironment();
+      this.selectedEntityIds = new Set(prevSelectedIds.filter((id) => this.scene.has(id)));
+      this.selectedEntityId =
+        prevSelectedId && this.scene.has(prevSelectedId)
+          ? prevSelectedId
+          : Array.from(this.selectedEntityIds)[0] ?? null;
+      if (this.renderer.setSelectedEntityIds) {
+        this.renderer.setSelectedEntityIds(Array.from(this.selectedEntityIds));
+      } else {
+        this.renderer.setSelectedEntityId(this.selectedEntityId);
+      }
+      this.renderer.attachGizmo(this.selectedEntityId);
+      this.physics.syncBodies?.(this.scene);
+      this.lastEntitySignature = this.computeEntitySignature();
+      this.notifySnapshot();
+    };
+
+    try {
+      const result = await fn();
+      if (shouldRollback?.(result)) {
+        rollback();
+        return { result, rolledBack: true };
+      }
+      this.history.push(beforeSnap);
+      this.lastEntitySignature = this.computeEntitySignature();
+      this.notifySnapshot();
+      return { result, rolledBack: false };
+    } catch (err) {
+      rollback();
+      throw err;
+    } finally {
+      this.suppressHistory = prevSuppress;
+    }
   }
 
   undo(): boolean {

@@ -9,7 +9,7 @@ import {
   type CameraPose,
   type IRenderer,
 } from '../index';
-import { getAssetById } from '../../games/AssetCatalog';
+import { ASSET_CATALOG, getAssetById } from '../../games/AssetCatalog';
 import { SandboxGame } from '../../games/SandboxGame';
 
 function createMockRenderer(
@@ -44,7 +44,7 @@ function createMockRenderer(
   };
 }
 
-describe('AI Integration Step 2: Local MCP Bridge & All 12 Tools', () => {
+describe('AI Integration Step 2: Local MCP Bridge & All 15 Tools', () => {
   beforeAll(async () => {
     await preloadPythonRuntime();
   });
@@ -419,6 +419,184 @@ def on_update(self, ctx, dt, collisions, state):
     expect(earlyData.hud.phase).toBe('clear');
     expect(earlyData.mode).toBe('edit');
     expect(engine.input.isDown('KeyW')).toBe(false);
+
+    engine.dispose();
+  });
+
+  it('supports get_ai_spec, list_assets, atomic apply_batch with rollback/single Undo, traceEvery, and collisionSummary', async () => {
+    const engine = new GameEngine({
+      container: {} as HTMLElement,
+      renderer: createMockRenderer(),
+      physics: new SimpleAABBPhysics(),
+      game: new SandboxGame(),
+    });
+    engine.setGame(new SandboxGame());
+
+    const opts = {
+      resolveAsset: (assetId: string, x: number, y: number, z: number) =>
+        getAssetById(assetId)?.buildEntities(x, y, z) ?? null,
+      listAssets: () =>
+        ASSET_CATALOG.map((a) => ({
+          id: a.id,
+          name: a.name,
+          category: a.category,
+          description: a.description,
+        })),
+    };
+
+    // get_ai_spec: defaults to core-only (no genre packs)
+    const coreSpec = await executeAIBridgeTool(engine, 'get_ai_spec', {}, opts);
+    expect(coreSpec.ok).toBe(true);
+    const coreData = coreSpec.data as { includePacks: string[]; specMarkdown: string };
+    expect(coreData.includePacks).toEqual(['core']);
+    expect(coreData.specMarkdown).toContain('## Core Behavior 一覧 (19 種');
+    expect(coreData.specMarkdown).not.toContain('Pack: Battle Royale');
+
+    const fullSpec = await executeAIBridgeTool(
+      engine,
+      'get_ai_spec',
+      { includePacks: ['core', 'royale'], includeAssets: true },
+      opts
+    );
+    expect(fullSpec.ok).toBe(true);
+    const fullData = fullSpec.data as { assetCount: number; specMarkdown: string };
+    expect(fullData.assetCount).toBe(ASSET_CATALOG.length);
+    expect(fullData.specMarkdown).toContain('Pack: Battle Royale');
+
+    const badSpec = await executeAIBridgeTool(
+      engine,
+      'get_ai_spec',
+      { includePacks: ['unknown'] },
+      opts
+    );
+    expect(badSpec.ok).toBe(false);
+
+    // list_assets: category and keyword filtering
+    const assetsAll = await executeAIBridgeTool(engine, 'list_assets', {}, opts);
+    expect(assetsAll.ok).toBe(true);
+    expect((assetsAll.data as { totalCount: number }).totalCount).toBe(ASSET_CATALOG.length);
+
+    const assetsFiltered = await executeAIBridgeTool(
+      engine,
+      'list_assets',
+      { category: 'nature', query: 'oak' },
+      opts
+    );
+    expect(assetsFiltered.ok).toBe(true);
+    const fAssets = (assetsFiltered.data as { assets: Array<{ id: string }> }).assets;
+    expect(fAssets.some((a) => a.id === 'tree_oak')).toBe(true);
+    expect(fAssets.every((a) => a.id.includes('oak') || a.id === 'tree_oak')).toBe(true);
+
+    // apply_batch rollback on invalid script (0 entities leaked, 0 history entries added)
+    const countBefore = engine.scene.getAll().length;
+    const failedBatch = await executeAIBridgeTool(
+      engine,
+      'apply_batch',
+      {
+        ops: [
+          {
+            op: 'spawn',
+            entities: [
+              {
+                id: 'temp_batch_ent',
+                name: 'Temp',
+                tag: 'prop',
+                transform: { x: 0, y: 1, z: 0, width: 1, height: 1, depth: 1 },
+                renderable: { type: 'box3d', color: '#ff0000' },
+              },
+            ],
+          },
+          { op: 'set_environment', environment: { skyPreset: 'night' } },
+          { op: 'set_script', id: 'temp_batch_ent', code: 'import os\nos.system("ls")' },
+        ],
+      },
+      opts
+    );
+    expect(failedBatch.ok).toBe(false);
+    expect((failedBatch.data as { rolledBack: boolean }).rolledBack).toBe(true);
+    expect(engine.scene.getAll().length).toBe(countBefore);
+    expect(engine.scene.has('temp_batch_ent')).toBe(false);
+    expect(engine.scene.getEnvironment().skyPreset).toBe('none');
+    expect(engine.getSnapshot().history.canUndo).toBe(false);
+
+    // apply_batch success commits as ONE single Undo step
+    const okBatch = await executeAIBridgeTool(
+      engine,
+      'apply_batch',
+      {
+        ops: [
+          {
+            op: 'spawn',
+            entities: [
+              {
+                id: 'batch_player',
+                name: 'BatchPlayer',
+                tag: 'player',
+                isStatic: false,
+                gravityScale: 1,
+                transform: { x: 0, y: 2.0, z: 0, width: 1, height: 1, depth: 1 },
+                renderable: { type: 'box3d', color: '#38bdf8' },
+              },
+            ],
+          },
+          { op: 'set_environment', environment: { skyPreset: 'morning' } },
+          {
+            op: 'set_script',
+            id: 'batch_player',
+            code: 'def on_start(self, ctx, state):\n    ctx.set_variable("batched", True)\n',
+          },
+          {
+            op: 'set_ui',
+            widget: { id: 'ui_b', type: 'label', label: 'OK', x: 5, y: 5 },
+          },
+        ],
+      },
+      opts
+    );
+    expect(okBatch.ok).toBe(true);
+    expect((okBatch.data as { appliedCount: number }).appliedCount).toBe(4);
+    expect(engine.scene.has('batch_player')).toBe(true);
+    expect(engine.scene.getEnvironment().skyPreset).toBe('morning');
+    expect(engine.scene.getUIWidgets()).toHaveLength(1);
+
+    // play_and_inspect with traceEvery & collisionSummary (falling onto Base Ground at y=-3.0)
+    const playTrace = await executeAIBridgeTool(
+      engine,
+      'play_and_inspect',
+      { frames: 50, stopAfter: true, traceEvery: 10 },
+      opts
+    );
+    expect(playTrace.ok).toBe(true);
+    const traceData = playTrace.data as {
+      variables: Record<string, unknown>;
+      entityStates: Array<{
+        id: string;
+        trace?: Array<[number, number, number, number, number, boolean]>;
+      }>;
+      collisionSummary?: Array<{
+        aTag: string;
+        bTag: string;
+        count: number;
+      }>;
+    };
+    expect(traceData.variables.batched).toBe(true);
+    const playerTrace = traceData.entityStates.find((e) => e.id === 'batch_player')?.trace;
+    expect(playerTrace).toBeDefined();
+    expect(playerTrace!.length).toBeGreaterThanOrEqual(3);
+    expect(playerTrace![0][0]).toBe(0);
+    expect(traceData.collisionSummary).toBeDefined();
+    expect(
+      traceData.collisionSummary!.some(
+        (c) => (c.aTag === 'player' && c.bTag === 'ground') || (c.aTag === 'ground' && c.bTag === 'player')
+      )
+    ).toBe(true);
+
+    // ONE single Undo reverts the entire 4-op batch
+    const singleUndo = await executeAIBridgeTool(engine, 'undo_last_action', {}, opts);
+    expect(singleUndo.ok).toBe(true);
+    expect(engine.scene.has('batch_player')).toBe(false);
+    expect(engine.scene.getEnvironment().skyPreset).toBe('none');
+    expect(engine.scene.getUIWidgets()).toHaveLength(0);
 
     engine.dispose();
   });
