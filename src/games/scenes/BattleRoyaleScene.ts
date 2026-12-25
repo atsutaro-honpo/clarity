@@ -7,7 +7,331 @@ import {
   createUIWidget,
   serializeEntity,
 } from '../../engine';
-import { BR_MATCH_CONTROLLER_SCRIPT, createBrFpsPlayer, SHOOTING_RANGE_RIFLE_SCRIPT } from './BrShared';
+import { createBrFpsPlayer } from './BrShared';
+
+export const BR_ROYALE_MATCH_CONTROLLER_SCRIPT = `def on_start(self, ctx, state):
+    state.total_bots = len(ctx.scene.find_by_tag("enemy"))
+    state.finished = False
+    ctx.set_variable("alive_count", state.total_bots + 1)
+    ctx.set_variable("elim_count", 0)
+
+def on_update(self, ctx, dt, collisions, state):
+    # バトルバスを西→東へ飛行させる
+    bus_parts = ctx.scene.find_by_tag("bus_part")
+    if len(bus_parts) > 0:
+        bus_body = ctx.scene.get("br_battle_bus")
+        if bus_body is None or bus_body.transform.x < 68.0:
+            dx = 7.5 * dt
+            for bp in bus_parts:
+                bp.transform.x = bp.transform.x + dx
+    if state.finished:
+        return
+    bots_alive = len(ctx.scene.find_by_tag("enemy"))
+    player_alive = ctx.scene.find_one_by_tag("player") is not None
+    elims = max(0, state.total_bots - bots_alive)
+    ctx.set_variable("alive_count", bots_alive + (1 if player_alive else 0))
+    ctx.set_variable("elim_count", elims)
+    if bots_alive == 0 and player_alive:
+        state.finished = True
+        ctx.sound.play_clear()
+        ctx.set_hud({"phase": "clear", "message": "VICTORY ROYALE!"})
+`;
+
+export const BR_ROYALE_PLAYER_SCRIPT = `import math
+
+def _tier_label(tier):
+    if tier >= 3:
+        return "金★"
+    if tier == 2:
+        return "紫"
+    return "緑"
+
+def _sync_weapon_hud(ctx, state):
+    s = state.weapon_slot
+    t1 = _tier_label(state.tiers[1])
+    t2 = _tier_label(state.tiers[2])
+    t3 = _tier_label(state.tiers[3])
+    w1 = f"[1] AR({t1})" if s != 1 else f"【1: AR({t1})】"
+    w2 = f"[2] SG({t2})" if s != 2 else f"【2: SG({t2})】"
+    w3 = f"[3] SMG({t3})" if s != 3 else f"【3: SMG({t3})】"
+    ctx.set_variable("weapon_slot", s)
+    ctx.set_variable("weapon_tier", state.tiers[s])
+    ctx.set_variable("weapon_hud", f"🔫 {w1}  {w2}  {w3}  · V視点")
+
+def _heal_player(player, ctx, hp_add, sh_add):
+    h = getattr(player.components, "health", None)
+    if h is None:
+        return
+    max_hp = float(getattr(h, "maxHp", 100))
+    max_sh = float(getattr(h, "maxShield", 100))
+    next_hp = min(max_hp, float(getattr(h, "hp", 100)) + hp_add)
+    next_sh = min(max_sh, float(getattr(h, "shield", 0)) + sh_add)
+    h.hp = next_hp
+    h.shield = next_sh
+    ctx.set_variable("player_hp", math.ceil(next_hp))
+    ctx.set_variable("player_shield", math.ceil(next_sh))
+
+def _spawn_loot(ctx, state, name, x, y, z, color, shape="box3d", emissive=None):
+    state.loot_seq = state.loot_seq + 1
+    ctx.scene.add(create_entity({
+        "id": f"br_drop_{state.loot_seq}",
+        "name": name,
+        "tag": "loot_pickup",
+        "transform": {"x": x, "y": y, "z": z, "width": 0.95, "height": 0.95, "depth": 0.95},
+        "renderable": {
+            "type": shape,
+            "color": color,
+            "emissive": emissive or color,
+            "emissiveIntensity": 1.15,
+            "metalness": 0.45,
+            "roughness": 0.25,
+            "castShadow": False,
+        },
+        "isStatic": False,
+        "isTrigger": True,
+        "gravityScale": 0,
+    }))
+
+def _emit_burst(ctx, x, y, z, color, count=10, speed=5.0):
+    ctx.particles.emit({
+        "x": x,
+        "y": y,
+        "z": z,
+        "color": color,
+        "count": count,
+        "speedMin": 1.5,
+        "speedMax": speed,
+        "size": 0.22,
+        "life": 0.45,
+        "spreadZ": 2.5,
+    })
+
+def on_start(self, ctx, state):
+    state.cooldown = 0.0
+    state.weapon_slot = 1
+    state.tiers = {1: 1, 2: 1, 3: 1}
+    state.fire_seq = 0
+    state.bus_phase = "riding"
+    state.bus_timer = 0.0
+    state.toast_timer = 0.0
+    state.loot_seq = 0
+    bus = ctx.scene.get("br_battle_bus")
+    if bus is not None:
+        self.transform.x = bus.transform.x
+        self.transform.y = bus.transform.y - 2.6
+        self.transform.z = bus.transform.z
+        self.gravityScale = 0
+        self.vx = 0
+        self.vy = 0
+        self.vz = 0
+    ctx.set_variable("bus_phase", "riding")
+    ctx.set_variable("weapon_fired_at", 0)
+    ctx.set_variable("royale_banner", "🚌 SPACE でバトルバスから降下！")
+    _sync_weapon_hud(ctx, state)
+
+def on_update(self, ctx, dt, collisions, state):
+    if state.toast_timer > 0.0:
+        state.toast_timer = max(0.0, state.toast_timer - dt)
+        if state.toast_timer == 0.0 and state.bus_phase == "landed":
+            ctx.set_variable("royale_banner", "")
+
+    # 武器切替（1: AR / 2: SG / 3: SMG）
+    next_slot = 0
+    if ctx.input.was_pressed("Digit1"):
+        next_slot = 1
+    elif ctx.input.was_pressed("Digit2"):
+        next_slot = 2
+    elif ctx.input.was_pressed("Digit3"):
+        next_slot = 3
+    if next_slot > 0 and next_slot != state.weapon_slot:
+        state.weapon_slot = next_slot
+        ctx.sound.play_tone(520 + next_slot * 70, 620, 0.05, "triangle", 0.09)
+        _sync_weapon_hud(ctx, state)
+
+    # 1) バトルバス降下フェーズ
+    if state.bus_phase == "riding":
+        state.bus_timer = state.bus_timer + dt
+        bus = ctx.scene.get("br_battle_bus")
+        if bus is not None:
+            self.transform.x = bus.transform.x
+            self.transform.y = bus.transform.y - 2.6
+            self.transform.z = bus.transform.z
+        self.gravityScale = 0
+        self.vx = 0
+        self.vy = 0
+        self.vz = 0
+        auto_drop = (bus is not None and bus.transform.x >= 6.0) or state.bus_timer >= 3.5
+        if ctx.input.was_pressed("Space") or auto_drop:
+            state.bus_phase = "gliding"
+            ctx.set_variable("bus_phase", "gliding")
+            ctx.set_variable("royale_banner", "🪂 グライダー降下中 — WASDで着地地点を選ぼう！")
+            ctx.sound.play_tone(480, 180, 0.25, "sine", 0.16)
+            _emit_burst(ctx, self.transform.x, self.transform.y, self.transform.z, "#38bdf8", 14, 6.0)
+        return
+
+    if state.bus_phase == "gliding":
+        self.gravityScale = 0.22
+        self.vx = self.vx * 1.45
+        self.vz = self.vz * 1.45
+        self.vy = max(self.vy, -6.2)
+        if self.grounded or self.transform.y <= 1.35:
+            state.bus_phase = "landed"
+            self.gravityScale = 1.0
+            ctx.set_variable("bus_phase", "landed")
+            ctx.set_variable("royale_banner", "⚔️ 着地完了！ラマや宝箱から装備を集めよう")
+            state.toast_timer = 2.6
+            ctx.sound.play_tone(180, 90, 0.14, "triangle", 0.15)
+        return
+
+    # 2) ルート拾得（回転＆2.6m以内で自動回収）
+    for item in ctx.scene.find_by_tag("loot_pickup"):
+        item.transform.rotationY = item.transform.rotationY + dt * 2.2
+        dx = item.transform.x - self.transform.x
+        dz = item.transform.z - self.transform.z
+        dy = abs(item.transform.y - self.transform.y)
+        if math.hypot(dx, dz) <= 2.6 and dy <= 3.0:
+            nm = str(item.name)
+            burst_col = "#38bdf8"
+            if "Gold" in nm:
+                state.tiers[1] = 3
+                state.weapon_slot = 1
+                burst_col = "#facc15"
+                ctx.set_variable("royale_banner", "✨ 金レジェンド SCAR 獲得！（威力UP）")
+            elif "Epic" in nm:
+                state.tiers[2] = max(state.tiers[2], 2)
+                state.tiers[3] = max(state.tiers[3], 2)
+                burst_col = "#c084fc"
+                ctx.set_variable("royale_banner", "💜 エピック武器 獲得！（SG/SMG強化）")
+            elif "Medkit" in nm:
+                _heal_player(self, ctx, 50, 50)
+                burst_col = "#4ade80"
+                ctx.set_variable("royale_banner", "❤️ メディキット +50 HP / +50 Shield！")
+            elif "Big Shield" in nm:
+                _heal_player(self, ctx, 20, 50)
+                burst_col = "#38bdf8"
+                ctx.set_variable("royale_banner", "🧪 ビッグシールド +50 Shield！")
+            else:
+                _heal_player(self, ctx, 0, 25)
+                burst_col = "#22d3ee"
+                ctx.set_variable("royale_banner", "🧪 ミニポーション +25 Shield！")
+            _emit_burst(ctx, item.transform.x, item.transform.y, item.transform.z, burst_col, 12, 5.5)
+            ctx.scene.remove(item.id)
+            ctx.sound.play_coin()
+            state.toast_timer = 2.6
+            _sync_weapon_hud(ctx, state)
+
+    # 3) 建築モード中は射撃しない
+    build_mode = str(ctx.get_variable("build_mode") or "combat")
+    if build_mode != "combat":
+        return
+
+    state.cooldown = max(0.0, state.cooldown - dt)
+    slot = state.weapon_slot
+    tier = state.tiers[slot]
+    if slot == 2:
+        fire_pressed = ctx.input.was_pressed("MouseLeft")
+    else:
+        fire_pressed = ctx.input.is_down("MouseLeft") or ctx.input.was_pressed("MouseLeft")
+    if not fire_pressed or state.cooldown > 0.0:
+        return
+
+    if slot == 1:
+        state.cooldown = 0.15
+        dmg = 24 + (tier - 1) * 5
+        max_dist = 85.0
+        pellets = [(0.0, 0.0)]
+        freq_a, freq_b = 420, 140
+        shake = 0.05
+    elif slot == 2:
+        state.cooldown = 0.68
+        dmg = 14 + (tier - 1) * 3
+        max_dist = 24.0
+        pellets = [(0.0, 0.0), (-0.055, 0.015), (0.055, 0.015), (-0.03, -0.045), (0.03, -0.045)]
+        freq_a, freq_b = 170, 55
+        shake = 0.14
+    else:
+        state.cooldown = 0.085
+        dmg = 14 + (tier - 1) * 3
+        max_dist = 45.0
+        alt = 0.02 if (state.fire_seq % 2 == 0) else -0.02
+        pellets = [(alt, 0.01)]
+        freq_a, freq_b = 580, 260
+        shake = 0.035
+
+    state.fire_seq = state.fire_seq + 1
+    ctx.set_variable("weapon_fired_at", state.fire_seq)
+    ctx.sound.play_tone(freq_a, freq_b, 0.07, "square" if slot == 2 else "triangle", 0.1)
+
+    aim = ctx.get_camera_aim_ray()
+    yaw = ctx.get_camera_yaw()
+    if aim is not None:
+        origin = aim["origin"]
+        base_dir = aim["direction"]
+    else:
+        origin = {
+            "x": self.transform.x,
+            "y": self.transform.y + self.transform.height * 0.35,
+            "z": self.transform.z,
+        }
+        base_dir = {"x": -math.sin(yaw), "y": 0.0, "z": -math.cos(yaw)}
+
+    rx = math.cos(yaw)
+    rz = -math.sin(yaw)
+    any_hit = False
+    any_defeat = False
+    for ox, oy in pellets:
+        dx = base_dir["x"] + rx * ox
+        dy = base_dir["y"] + oy
+        dz = base_dir["z"] + rz * ox
+        ln = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if ln < 1e-6:
+            continue
+        direction = {"x": dx / ln, "y": dy / ln, "z": dz / ln}
+        hit = ctx.raycast(origin, direction, {
+            "maxDistance": max_dist,
+            "excludeIds": [self.id],
+            "excludeTriggers": True,
+        })
+        if hit is None:
+            continue
+        any_hit = True
+        _emit_burst(ctx, hit.point.x, hit.point.y, hit.point.z, "#fde047", 4, 3.8)
+        res = apply_damage(hit.entity, dmg, "player", ctx, {"attackerPos": origin})
+        if res["defeated"]:
+            any_defeat = True
+            tn = str(hit.entity.name)
+            hx, hz = hit.point.x, hit.point.z
+            if "Slurp" in tn:
+                _heal_player(self, ctx, 10, 20)
+                _emit_burst(ctx, hx, 1.0, hz, "#22d3ee", 14, 6.0)
+                ctx.set_variable("royale_banner", "🧪 スラープ樽で +20 Shield / +10 HP！")
+                state.toast_timer = 2.4
+            elif "Llama" in tn:
+                _spawn_loot(ctx, state, "Gold SCAR (金)", hx - 0.8, 0.85, hz, "#facc15", "box3d")
+                _spawn_loot(ctx, state, "Big Shield (+50)", hx + 0.9, 0.85, hz, "#38bdf8", "cylinder3d")
+                _emit_burst(ctx, hx, 1.6, hz, "#e879f9", 20, 7.5)
+                ctx.set_variable("royale_banner", "🦙 ラマ撃破！金SCAR＆ビッグシールド出現！")
+                state.toast_timer = 2.8
+            elif "Supply Drop" in tn:
+                _spawn_loot(ctx, state, "Gold SCAR (金)", hx - 0.7, 0.85, hz, "#facc15", "box3d")
+                _spawn_loot(ctx, state, "Medkit (+50)", hx + 0.9, 0.85, hz, "#22c55e", "box3d")
+                ctx.set_variable("royale_banner", "📦 補給物資オープン！金装備ドロップ！")
+                state.toast_timer = 2.8
+            elif "Chest" in tn:
+                if state.loot_seq % 2 == 0:
+                    _spawn_loot(ctx, state, "Epic SMG (紫)", hx, 0.85, hz, "#a855f7", "box3d")
+                else:
+                    _spawn_loot(ctx, state, "Big Shield (+50)", hx, 0.85, hz, "#38bdf8", "cylinder3d")
+                ctx.set_variable("royale_banner", "✨ 宝箱オープン！ルートを拾おう！")
+                state.toast_timer = 2.4
+            elif hit.entity.tag == "enemy":
+                _spawn_loot(ctx, state, "Medkit (+50)", hit.entity.transform.x, 0.85, hit.entity.transform.z, "#22c55e", "box3d")
+                ctx.set_variable("royale_banner", f"💥 {tn} を撃破！")
+                state.toast_timer = 2.4
+
+    if any_hit:
+        ctx.shake_camera(0.18 if any_defeat else shake, 0.09)
+`;
 
 export function createMiniBattleRoyaleScene(): SceneJSON {
   const worldEntities: Entity[] = [];
@@ -36,6 +360,7 @@ export function createMiniBattleRoyaleScene(): SceneJSON {
       opacity?: number;
       castShadow?: boolean;
       receiveShadow?: boolean;
+      isStatic?: boolean;
       health?: {
         maxHp: number;
         onZeroEvent: string;
@@ -71,7 +396,7 @@ export function createMiniBattleRoyaleScene(): SceneJSON {
         castShadow: opts?.castShadow ?? !opts?.isTrigger,
         receiveShadow: opts?.receiveShadow ?? !opts?.isTrigger,
       },
-      isStatic: true,
+      isStatic: opts?.isStatic ?? true,
       isTrigger: opts?.isTrigger ?? false,
       components: opts?.health
         ? {
@@ -142,42 +467,42 @@ export function createMiniBattleRoyaleScene(): SceneJSON {
   });
 
   // ==================== 2. FLOATING BATTLE BUS OVERHEAD (y=29..41, z=-20) ====================
-  const bx = -4;
-  const by = 29.5;
-  const bz = -20;
+  const bx = -18;
+  const by = 27.5;
+  const bz = 14;
   // Royal-blue armored bus chassis
-  part('Battle Bus Body', 'decor', bx, by, bz, 11.5, 3.6, 4.4, '#1d4ed8', {
-    isTrigger: true,
+  part('Battle Bus Body', 'bus_part', bx, by, bz, 11.5, 3.6, 4.4, '#1d4ed8', {
+    isTrigger: true, isStatic: false, castShadow: false,
     metalness: 0.35,
     roughness: 0.38,
     id: 'br_battle_bus',
   });
-  part('Battle Bus Nose', 'decor', bx + 6.4, by - 0.55, bz, 2.0, 2.3, 3.8, '#1e40af', {
-    isTrigger: true,
+  part('Battle Bus Nose', 'bus_part', bx + 6.4, by - 0.55, bz, 2.0, 2.3, 3.8, '#1e40af', {
+    isTrigger: true, isStatic: false, castShadow: false,
     metalness: 0.38,
     roughness: 0.35,
   });
   // Iconic yellow trim stripe
-  part('Battle Bus Stripe', 'decor', bx + 0.1, by - 0.3, bz, 11.9, 0.52, 4.55, '#facc15', {
-    isTrigger: true,
+  part('Battle Bus Stripe', 'bus_part', bx + 0.1, by - 0.3, bz, 11.9, 0.52, 4.55, '#facc15', {
+    isTrigger: true, isStatic: false, castShadow: false,
     roughness: 0.4,
   });
   // Tinted side windows & front windshield
-  part('Bus Side Windows', 'decor', bx - 0.2, by + 0.78, bz, 9.6, 1.18, 4.56, '#0f172a', {
-    isTrigger: true,
+  part('Bus Side Windows', 'bus_part', bx - 0.2, by + 0.78, bz, 9.6, 1.18, 4.56, '#0f172a', {
+    isTrigger: true, isStatic: false, castShadow: false,
     metalness: 0.6,
     roughness: 0.15,
   });
-  part('Bus Windshield', 'decor', bx + 5.78, by + 0.72, bz, 0.32, 1.25, 3.6, '#38bdf8', {
-    isTrigger: true,
+  part('Bus Windshield', 'bus_part', bx + 5.78, by + 0.72, bz, 0.32, 1.25, 3.6, '#38bdf8', {
+    isTrigger: true, isStatic: false, castShadow: false,
     emissive: '#0284c7',
     emissiveIntensity: 0.45,
     roughness: 0.1,
   });
   // Glowing headlights
   for (const side of [-1.2, 1.2]) {
-    part('Bus Headlight', 'decor', bx + 7.45, by - 0.85, bz + side, 0.35, 0.55, 0.65, '#fef08a', {
-      isTrigger: true,
+    part('Bus Headlight', 'bus_part', bx + 7.45, by - 0.85, bz + side, 0.35, 0.55, 0.65, '#fef08a', {
+      isTrigger: true, isStatic: false, castShadow: false,
       emissive: '#facc15',
       emissiveIntensity: 2.0,
     });
@@ -185,27 +510,27 @@ export function createMiniBattleRoyaleScene(): SceneJSON {
   // Wheels underneath bus
   for (const wx of [-3.6, 3.8]) {
     for (const wz of [-2.2, 2.2]) {
-      part('Bus Wheel', 'decor', bx + wx, by - 1.9, bz + wz, 1.5, 1.5, 0.7, '#111827', {
+      part('Bus Wheel', 'bus_part', bx + wx, by - 1.9, bz + wz, 1.5, 1.5, 0.7, '#111827', {
         type: 'cylinder3d',
         rotationX: Math.PI / 2,
-        isTrigger: true,
+        isTrigger: true, isStatic: false, castShadow: false,
         roughness: 0.8,
       });
     }
   }
   // Twin rear jet thrusters + glowing cyan exhaust flames
   for (const side of [-1.15, 1.15]) {
-    part('Bus Thruster', 'decor', bx - 6.3, by - 0.35, bz + side, 1.4, 1.15, 1.15, '#334155', {
+    part('Bus Thruster', 'bus_part', bx - 6.3, by - 0.35, bz + side, 1.4, 1.15, 1.15, '#334155', {
       type: 'cylinder3d',
       rotationZ: Math.PI / 2,
-      isTrigger: true,
+      isTrigger: true, isStatic: false, castShadow: false,
       metalness: 0.65,
       roughness: 0.3,
     });
-    part('Bus Flame', 'decor', bx - 8.2, by - 0.35, bz + side, 1.05, 3.2, 1.05, '#38bdf8', {
+    part('Bus Flame', 'bus_part', bx - 8.2, by - 0.35, bz + side, 1.05, 3.2, 1.05, '#38bdf8', {
       type: 'cone3d',
       rotationZ: Math.PI / 2,
-      isTrigger: true,
+      isTrigger: true, isStatic: false, castShadow: false,
       emissive: '#0ea5e9',
       emissiveIntensity: 2.4,
     });
@@ -213,34 +538,34 @@ export function createMiniBattleRoyaleScene(): SceneJSON {
   // Steel roof struts + glowing cyan burner core
   for (const sx of [-1.3, 1.3]) {
     for (const sz of [-1.0, 1.0]) {
-      part('Balloon Strut', 'decor', bx + sx, by + 3.4, bz + sz, 0.22, 3.4, 0.22, '#64748b', {
-        isTrigger: true,
+      part('Balloon Strut', 'bus_part', bx + sx, by + 3.4, bz + sz, 0.22, 3.4, 0.22, '#64748b', {
+        isTrigger: true, isStatic: false, castShadow: false,
         metalness: 0.7,
       });
     }
   }
-  part('Burner Core', 'decor', bx, by + 3.5, bz, 1.3, 1.4, 1.3, '#22d3ee', {
+  part('Burner Core', 'bus_part', bx, by + 3.5, bz, 1.3, 1.4, 1.3, '#22d3ee', {
     type: 'sphere3d',
-    isTrigger: true,
+    isTrigger: true, isStatic: false, castShadow: false,
     emissive: '#06b6d4',
     emissiveIntensity: 2.5,
   });
   // Huge striped blue-and-gold Hot-Air Balloon
-  part('Battle Balloon', 'decor', bx, by + 8.9, bz, 9.6, 10.6, 9.6, '#1d4ed8', {
+  part('Battle Balloon', 'bus_part', bx, by + 8.9, bz, 9.6, 10.6, 9.6, '#1d4ed8', {
     type: 'sphere3d',
-    isTrigger: true,
+    isTrigger: true, isStatic: false, castShadow: false,
     roughness: 0.45,
     id: 'br_battle_balloon',
   });
-  part('Balloon Gold Band', 'decor', bx, by + 8.9, bz, 9.9, 1.5, 9.9, '#facc15', {
+  part('Balloon Gold Band', 'bus_part', bx, by + 8.9, bz, 9.9, 1.5, 9.9, '#facc15', {
     type: 'cylinder3d',
-    isTrigger: true,
+    isTrigger: true, isStatic: false, castShadow: false,
     emissive: '#ca8a04',
     emissiveIntensity: 0.35,
   });
-  part('Balloon Crown Ring', 'decor', bx, by + 11.9, bz, 7.6, 1.0, 7.6, '#f8fafc', {
+  part('Balloon Crown Ring', 'bus_part', bx, by + 11.9, bz, 7.6, 1.0, 7.6, '#f8fafc', {
     type: 'cylinder3d',
-    isTrigger: true,
+    isTrigger: true, isStatic: false, castShadow: false,
     roughness: 0.5,
   });
   // White clouds drifting around sky
@@ -531,6 +856,27 @@ export function createMiniBattleRoyaleScene(): SceneJSON {
     roughness: 0.2,
   });
 
+  // Pre-placed Floor Loot Pickups (auto-pickup within 2.6m)
+  const floorLoot: ReadonlyArray<readonly [string, string, number, number, string, Entity['renderable']['type']]> = [
+    ['br_loot_mini', 'Mini Shield (+25)', -4, 14, '#22d3ee', 'cylinder3d'],
+    ['br_loot_epic_smg', 'Epic SMG (紫)', -17, 3, '#a855f7', 'box3d'],
+    ['br_loot_gold_scar', 'Gold SCAR (金)', 0, -10, '#facc15', 'box3d'],
+    ['br_loot_big_shield', 'Big Shield (+50)', 15, 2, '#38bdf8', 'cylinder3d'],
+  ];
+  floorLoot.forEach(([id, label, x, z, color, shape]) => {
+    part(label, 'loot_pickup', x, 0.85, z, 0.95, 0.95, 0.95, color, {
+      id,
+      type: shape,
+      emissive: color,
+      emissiveIntensity: 1.15,
+      metalness: 0.45,
+      roughness: 0.25,
+      isTrigger: true,
+      isStatic: false,
+      castShadow: false,
+    });
+  });
+
   // ==================== 8. EXACTLY 3 STYLIZED 8-HEAD FORTNITE BOTS (tag: 'enemy') ====================
   const botConfigs: ReadonlyArray<{
     id: string;
@@ -698,12 +1044,15 @@ export function createMiniBattleRoyaleScene(): SceneJSON {
     isStatic: true,
     isTrigger: true,
     components: {
-      script: { enabled: true, language: 'python', code: BR_MATCH_CONTROLLER_SCRIPT },
+      script: { enabled: true, language: 'python', code: BR_ROYALE_MATCH_CONTROLLER_SCRIPT },
     },
   });
 
-  const player = createBrFpsPlayer('br', SHOOTING_RANGE_RIFLE_SCRIPT, true);
-  player.transform.z = 22;
+  const player = createBrFpsPlayer('br', BR_ROYALE_PLAYER_SCRIPT, true);
+  player.transform.x = -18;
+  player.transform.y = 24.9;
+  player.transform.z = 14;
+  player.gravityScale = 0;
 
   return {
     version: 2,
@@ -727,6 +1076,13 @@ export function createMiniBattleRoyaleScene(): SceneJSON {
       elim_count: 0,
       storm_status: 'ZONE WAIT 8s',
       build_mode: 'combat',
+      prefer_shoulder_view: true,
+      bus_phase: 'riding',
+      weapon_slot: 1,
+      weapon_tier: 1,
+      weapon_fired_at: 0,
+      royale_banner: '🚌 SPACE でバトルバスから降下！',
+      weapon_hud: '🔫 【1: AR(緑)】  [2] SG(緑)  [3] SMG(緑)  · V視点',
     },
     uiWidgets: [
       createUIWidget({ id: 'br_ch', type: 'crosshair', label: '+', x: 50, y: 50 }),
@@ -739,6 +1095,8 @@ export function createMiniBattleRoyaleScene(): SceneJSON {
       createUIWidget({ id: 'br_metal', type: 'label', label: '鉄', x: 20, y: 61, color: 'rgba(30, 41, 59, 0.92)', textColor: '#cbd5e1', bindVariable: 'metal' }),
       createUIWidget({ id: 'br_sh', type: 'bar', label: 'Shield', x: 2, y: 76, color: '#38bdf8', maxValue: 100, currentValue: 100, bindVariable: 'player_shield' }),
       createUIWidget({ id: 'br_hp', type: 'bar', label: 'HP', x: 2, y: 86, color: '#22c55e', maxValue: 100, currentValue: 100, bindVariable: 'player_hp' }),
+      createUIWidget({ id: 'br_banner', type: 'label', label: '', x: 50, y: 12, fontSize: 15, color: 'rgba(30, 27, 75, 0.9)', textColor: '#fef08a', bindVariable: 'royale_banner' }),
+      createUIWidget({ id: 'br_weapon', type: 'label', label: '', x: 50, y: 90, fontSize: 13, color: 'rgba(15, 23, 42, 0.92)', textColor: '#f8fafc', bindVariable: 'weapon_hud' }),
       createUIWidget({ id: 'br_hotbar', type: 'hotbar', hotbarMode: 'build', label: 'Build', x: 80, y: 82 }),
     ],
     entities: [...worldEntities, ...bots, zone, controller, player].map(serializeEntity),

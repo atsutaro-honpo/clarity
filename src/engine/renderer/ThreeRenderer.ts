@@ -33,6 +33,7 @@ import type {
   VoxelActionPayload,
 } from './IRenderer';
 import { computeFocusCameraPosition, createPrimitiveGeometry, lerpAngle } from './PrimitiveGeometries';
+import { getStaticBatchBucket, type StaticBatchBucketSpec } from './StaticBatchUtils';
 import {
   type SkyDomeAssets,
   type SkyShaderLabParams,
@@ -180,6 +181,20 @@ export class ThreeRenderer implements IRenderer {
     VoxelBlockPreset,
     { mesh: THREE.InstancedMesh; entityIds: string[]; capacity: number; sig?: number }
   >();
+  // 汎用静的プリミティブ用 InstancedMesh 自動バッチング（ドローコール＆三角形数を大幅削減）
+  private readonly staticBatches = new Map<
+    string,
+    {
+      mesh: THREE.InstancedMesh;
+      material: THREE.MeshStandardMaterial;
+      entityIds: string[];
+      capacity: number;
+      sig?: number;
+    }
+  >();
+  private readonly batchEuler = new THREE.Euler();
+  private readonly batchQuat = new THREE.Quaternion();
+  private readonly batchColor = new THREE.Color();
   private readonly instancedEntityBounds = new Map<
     string,
     { x: number; y: number; z: number; sx: number; sy: number; sz: number }
@@ -374,8 +389,27 @@ export class ThreeRenderer implements IRenderer {
   /** V キーで切替える肩越し（三人称）視点。FPS 系サンプルで自キャラを表示する */
   private shoulderView = false;
   private shoulderHero: THREE.Group | null = null;
+  private appliedPreferShoulder = false;
+  private shoulderWalkPhase = 0;
+  private shoulderParts: {
+    leftLeg: THREE.Mesh;
+    rightLeg: THREE.Mesh;
+    leftArm: THREE.Mesh;
+    rightArm: THREE.Mesh;
+    weaponMesh: THREE.Mesh;
+    weaponMat: THREE.MeshStandardMaterial;
+  } | null = null;
+  private fpsWeaponGroup: THREE.Group | null = null;
+  private fpsWeaponKey = '';
+  private lastWeaponFireAt = 0;
+  private weaponRecoil = 0;
+  private gliderMesh: THREE.Group | null = null;
   private readonly shoulderDir = new THREE.Vector3();
   private readonly shoulderRight = new THREE.Vector3();
+  private readonly weaponUp = new THREE.Vector3();
+  private readonly weaponOffset = new THREE.Vector3();
+  private readonly weaponRecoilEuler = new THREE.Euler();
+  private readonly weaponRecoilQuat = new THREE.Quaternion();
   private fpsTouchLookId: number | null = null;
   private fpsTouchLastX = 0;
   private fpsTouchLastY = 0;
@@ -793,26 +827,163 @@ export class ThreeRenderer implements IRenderer {
     return this.shoulderView;
   }
 
+  private disposeGroupMeshes(group: THREE.Group | null): void {
+    if (!group) return;
+    this.threeScene.remove(group);
+    group.traverse((o) => {
+      if (o instanceof THREE.Mesh) {
+        o.geometry.dispose();
+        if (Array.isArray(o.material)) {
+          o.material.forEach((m) => m.dispose());
+        } else {
+          o.material.dispose();
+        }
+      }
+    });
+  }
+
+  private getWeaponTierColor(tier: number): string {
+    if (tier >= 3) return '#facc15';
+    if (tier === 2) return '#a855f7';
+    return '#22c55e';
+  }
+
   private buildShoulderHero(): THREE.Group {
     const g = new THREE.Group();
-    const mk = (w: number, h: number, d: number, color: string, x: number, y: number, z: number): void => {
+    const mk = (
+      w: number,
+      h: number,
+      d: number,
+      color: string,
+      x: number,
+      y: number,
+      z: number,
+      metalness = 0.1,
+      roughness = 0.55
+    ): THREE.Mesh => {
       const m = new THREE.Mesh(
         new THREE.BoxGeometry(w, h, d),
-        new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.1 })
+        new THREE.MeshStandardMaterial({ color, roughness, metalness })
       );
       m.position.set(x, y, z);
       m.castShadow = true;
       g.add(m);
+      return m;
     };
-    mk(0.28, 0.8, 0.3, '#1e3a8a', -0.15, 0.4, 0); // 脚L
-    mk(0.28, 0.8, 0.3, '#1e3a8a', 0.15, 0.4, 0); // 脚R
+    const leftLeg = mk(0.28, 0.8, 0.3, '#1e3a8a', -0.15, 0.4, 0);
+    const rightLeg = mk(0.28, 0.8, 0.3, '#1e3a8a', 0.15, 0.4, 0);
     mk(0.7, 0.75, 0.38, '#2563eb', 0, 1.18, 0); // 胴体
-    mk(0.24, 0.7, 0.26, '#f59e0b', -0.48, 1.15, 0); // 腕L
-    mk(0.24, 0.7, 0.26, '#f59e0b', 0.48, 1.15, 0); // 腕R
+    const leftArm = mk(0.24, 0.7, 0.26, '#f59e0b', -0.48, 1.15, 0);
+    const rightArm = mk(0.24, 0.7, 0.26, '#f59e0b', 0.48, 1.15, 0);
     mk(0.5, 0.5, 0.5, '#fcd9b6', 0, 1.8, 0); // 頭
     mk(0.54, 0.2, 0.54, '#7c3aed', 0, 2.1, 0); // キャップ
     mk(0.45, 0.55, 0.2, '#334155', 0, 1.25, 0.28); // バックパック
-    mk(0.12, 0.12, 0.7, '#111827', 0.5, 1.2, -0.45); // 武器
+    const weaponMesh = mk(0.13, 0.14, 0.82, '#38bdf8', 0.5, 1.22, -0.48, 0.55, 0.3);
+    this.shoulderParts = {
+      leftLeg,
+      rightLeg,
+      leftArm,
+      rightArm,
+      weaponMesh,
+      weaponMat: weaponMesh.material as THREE.MeshStandardMaterial,
+    };
+    return g;
+  }
+
+  private buildFpsWeaponModel(slot: number, tier: number, isBuilding: boolean): THREE.Group {
+    const g = new THREE.Group();
+    const accent = this.getWeaponTierColor(tier);
+    const mk = (
+      w: number,
+      h: number,
+      d: number,
+      color: string,
+      x: number,
+      y: number,
+      z: number,
+      emissive?: string,
+      emissiveIntensity = 0
+    ): THREE.Mesh => {
+      const mat = new THREE.MeshStandardMaterial({
+        color,
+        roughness: 0.35,
+        metalness: emissive ? 0.2 : 0.55,
+        emissive: emissive ? new THREE.Color(emissive) : undefined,
+        emissiveIntensity,
+      });
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      m.position.set(x, y, z);
+      m.castShadow = false;
+      m.receiveShadow = false;
+      g.add(m);
+      return m;
+    };
+
+    if (isBuilding) {
+      mk(0.28, 0.2, 0.025, '#0f172a', 0, 0, 0);
+      mk(0.24, 0.16, 0.03, '#38bdf8', 0, 0, -0.005, '#0ea5e9', 0.85);
+      mk(0.06, 0.06, 0.06, '#fef08a', -0.08, -0.08, 0.02);
+      return g;
+    }
+
+    if (slot === 2) {
+      // Pump Shotgun
+      mk(0.11, 0.12, 0.44, '#334155', 0, 0, -0.1);
+      mk(0.06, 0.06, 0.42, '#0f172a', 0, 0.04, -0.44);
+      mk(0.09, 0.07, 0.22, accent, 0, -0.03, -0.35, accent, 0.25);
+      mk(0.08, 0.16, 0.14, '#1e293b', 0, -0.09, 0.06);
+      return g;
+    }
+
+    if (slot === 3) {
+      // Compact SMG
+      mk(0.08, 0.1, 0.34, '#1e293b', 0, 0, -0.08);
+      mk(0.045, 0.045, 0.26, '#0f172a', 0, 0.02, -0.32);
+      mk(0.04, 0.18, 0.07, accent, 0, -0.12, -0.14, accent, 0.25);
+      mk(0.084, 0.025, 0.24, accent, 0, 0.055, -0.08, accent, 0.35);
+      return g;
+    }
+
+    // Slot 1: Assault Rifle / Gold SCAR
+    mk(0.09, 0.11, 0.46, '#334155', 0, 0, -0.12);
+    mk(0.096, 0.03, 0.38, accent, 0, 0.06, -0.12, accent, 0.3);
+    mk(0.045, 0.045, 0.38, '#0f172a', 0, 0.02, -0.48);
+    const mag = mk(0.05, 0.18, 0.08, '#1e293b', 0, -0.12, -0.18);
+    mag.rotation.x = 0.22;
+    mk(0.07, 0.09, 0.18, '#475569', 0, -0.02, 0.16);
+    return g;
+  }
+
+  private buildGliderMesh(): THREE.Group {
+    const g = new THREE.Group();
+    const mk = (
+      w: number,
+      h: number,
+      d: number,
+      color: string,
+      x: number,
+      y: number,
+      z: number,
+      rz = 0
+    ): THREE.Mesh => {
+      const m = new THREE.Mesh(
+        new THREE.BoxGeometry(w, h, d),
+        new THREE.MeshStandardMaterial({ color, roughness: 0.42, metalness: 0.2 })
+      );
+      m.position.set(x, y, z);
+      m.rotation.z = rz;
+      m.castShadow = false;
+      g.add(m);
+      return m;
+    };
+    // Delta wing canopy with gold trim + crossbar
+    mk(3.6, 0.14, 1.35, '#0284c7', 0, 0.9, 0);
+    mk(1.2, 0.16, 1.4, '#facc15', 0, 0.93, 0);
+    mk(1.6, 0.12, 1.15, '#38bdf8', -1.8, 0.72, 0.1, 0.24);
+    mk(1.6, 0.12, 1.15, '#38bdf8', 1.8, 0.72, 0.1, -0.24);
+    mk(0.08, 0.95, 0.08, '#334155', -0.45, 0.45, 0);
+    mk(0.08, 0.95, 0.08, '#334155', 0.45, 0.45, 0);
+    mk(1.2, 0.08, 0.08, '#f8fafc', 0, 0.0, 0);
     return g;
   }
 
@@ -854,6 +1025,11 @@ export class ThreeRenderer implements IRenderer {
         targets.push(batch.mesh);
       }
     }
+    for (const batch of this.staticBatches.values()) {
+      if (batch.mesh.count > 0) {
+        targets.push(batch.mesh);
+      }
+    }
 
     const intersects = this.raycaster.intersectObjects(targets, true);
     this.raycaster.far = Infinity;
@@ -865,21 +1041,31 @@ export class ThreeRenderer implements IRenderer {
         ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld).round()
         : new THREE.Vector3(0, 1, 0);
 
-      // InstancedMesh ヒット判定
+      // InstancedMesh ヒット判定（ボクセル・静的プリミティブ共通）
       if (hit.object instanceof THREE.InstancedMesh && hit.instanceId !== undefined) {
+        let matchedId: string | undefined;
         for (const batch of this.voxelBatches.values()) {
           if (batch.mesh === hit.object) {
-            const entityId = batch.entityIds[hit.instanceId];
-            const b = entityId ? this.instancedEntityBounds.get(entityId) : undefined;
-            if (entityId && b) {
-              return {
-                entityId,
-                position: new THREE.Vector3(b.x, b.y, b.z),
-                scale: new THREE.Vector3(b.sx, b.sy, b.sz),
-                normal,
-              };
+            matchedId = batch.entityIds[hit.instanceId];
+            break;
+          }
+        }
+        if (!matchedId) {
+          for (const batch of this.staticBatches.values()) {
+            if (batch.mesh === hit.object) {
+              matchedId = batch.entityIds[hit.instanceId];
+              break;
             }
           }
+        }
+        const b = matchedId ? this.instancedEntityBounds.get(matchedId) : undefined;
+        if (matchedId && b) {
+          return {
+            entityId: matchedId,
+            position: new THREE.Vector3(b.x, b.y, b.z),
+            scale: new THREE.Vector3(b.sx, b.sy, b.sz),
+            normal,
+          };
         }
         continue;
       }
@@ -1024,6 +1210,11 @@ export class ThreeRenderer implements IRenderer {
         targets.push(batch.mesh);
       }
     }
+    for (const batch of this.staticBatches.values()) {
+      if (batch.mesh.count > 0) {
+        targets.push(batch.mesh);
+      }
+    }
 
     const intersects = this.raycaster.intersectObjects(targets, true);
     let hitEntityId: string | null = null;
@@ -1034,6 +1225,14 @@ export class ThreeRenderer implements IRenderer {
           if (batch.mesh === hit.object) {
             hitEntityId = batch.entityIds[hit.instanceId] ?? null;
             break;
+          }
+        }
+        if (!hitEntityId) {
+          for (const batch of this.staticBatches.values()) {
+            if (batch.mesh === hit.object) {
+              hitEntityId = batch.entityIds[hit.instanceId] ?? null;
+              break;
+            }
           }
         }
         if (hitEntityId) {
@@ -1188,6 +1387,15 @@ export class ThreeRenderer implements IRenderer {
       if (this.renderer && document.pointerLockElement === this.renderer.domElement) {
         document.exitPointerLock?.();
       }
+      this.appliedPreferShoulder = false;
+      this.shoulderView = false;
+      this.lastWeaponFireAt = 0;
+      this.weaponRecoil = 0;
+      if (this.shoulderHero) this.shoulderHero.visible = false;
+    if (this.fpsWeaponGroup) this.fpsWeaponGroup.visible = false;
+    if (this.gliderMesh) this.gliderMesh.visible = false;
+      if (this.fpsWeaponGroup) this.fpsWeaponGroup.visible = false;
+      if (this.gliderMesh) this.gliderMesh.visible = false;
       if (this.voxelHighlightBox) {
         this.voxelHighlightBox.visible = false;
       }
@@ -1559,7 +1767,7 @@ export class ThreeRenderer implements IRenderer {
     }
   }
 
-  private syncCamera(dt: number, interpolation?: RenderInterpolation): THREE.Vector3 {
+  private syncCamera(scene: Scene, dt: number, interpolation?: RenderInterpolation): THREE.Vector3 {
     if (this.cameraPoseOverride) {
       const p = this.cameraPoseOverride;
       const prev = interpolation?.prevCameraPose;
@@ -1648,14 +1856,36 @@ export class ThreeRenderer implements IRenderer {
       this.perspCamera.position.copy(target);
       this.perspCamera.rotation.set(this.fpsPitch, this.fpsYaw, 0);
 
+      if (!this.appliedPreferShoulder) {
+        this.appliedPreferShoulder = true;
+        this.shoulderView = scene.getVariable('prefer_shoulder_view') === true;
+      }
+      const busPhase = String(scene.getVariable('bus_phase') ?? '');
+      const weaponSlot = Number(scene.getVariable('weapon_slot') ?? 0);
+      const weaponTier = Number(scene.getVariable('weapon_tier') ?? 1);
+      const buildModeRaw = String(scene.getVariable('build_mode') ?? 'combat');
+      const isBuilding =
+        buildModeRaw === 'wall' || buildModeRaw === 'floor' || buildModeRaw === 'ramp';
+      const firedAt = Number(scene.getVariable('weapon_fired_at') ?? 0);
+      if (firedAt > this.lastWeaponFireAt) {
+        this.lastWeaponFireAt = firedAt;
+        this.weaponRecoil = 1;
+      } else {
+        this.weaponRecoil = Math.max(0, this.weaponRecoil - dt * 9);
+      }
+      const isAirborneBus = busPhase === 'riding' || busPhase === 'gliding';
+
       if (this.shoulderView) {
-        // 肩越し視点: 視線の後方・右上にカメラを引き、自キャラの簡易モデルを表示
+        // 肩越し視点: 視線の後方・右上にカメラを引き、自キャラと装備を表示
         this.perspCamera.getWorldDirection(this.shoulderDir);
         this.shoulderRight.set(Math.cos(this.fpsYaw), 0, -Math.sin(this.fpsYaw));
+        const backDist = isAirborneBus ? -4.8 : -3.4;
+        const rightDist = isAirborneBus ? 0.5 : 0.85;
+        const upOffset = isAirborneBus ? 0.95 : 0.35;
         this.perspCamera.position
-          .addScaledVector(this.shoulderDir, -3.4)
-          .addScaledVector(this.shoulderRight, 0.85);
-        this.perspCamera.position.y += 0.35;
+          .addScaledVector(this.shoulderDir, backDist)
+          .addScaledVector(this.shoulderRight, rightDist);
+        this.perspCamera.position.y += upOffset;
         if (!this.shoulderHero) {
           this.shoulderHero = this.buildShoulderHero();
           this.threeScene.add(this.shoulderHero);
@@ -1663,8 +1893,68 @@ export class ThreeRenderer implements IRenderer {
         this.shoulderHero.visible = true;
         this.shoulderHero.position.set(target.x, target.y - 1.6, target.z);
         this.shoulderHero.rotation.y = this.fpsYaw;
-      } else if (this.shoulderHero) {
-        this.shoulderHero.visible = false;
+        if (this.shoulderParts) {
+          const moving = this.playerHorizontalSpeed > 0.3 && !isAirborneBus;
+          if (moving) {
+            this.shoulderWalkPhase += dt * 10;
+          } else {
+            this.shoulderWalkPhase *= 0.85;
+          }
+          const swing = moving ? Math.sin(this.shoulderWalkPhase) * 0.45 : 0;
+          this.shoulderParts.leftLeg.rotation.x = swing;
+          this.shoulderParts.rightLeg.rotation.x = -swing;
+          this.shoulderParts.leftArm.rotation.x = busPhase === 'gliding' ? -2.4 : -swing * 0.7;
+          this.shoulderParts.rightArm.rotation.x = busPhase === 'gliding' ? -2.4 : swing * 0.5;
+          this.shoulderParts.weaponMesh.visible = weaponSlot >= 1 && !isAirborneBus;
+          this.shoulderParts.weaponMat.color.set(this.getWeaponTierColor(weaponTier));
+        }
+        if (this.fpsWeaponGroup) this.fpsWeaponGroup.visible = false;
+      } else {
+        if (this.shoulderHero) this.shoulderHero.visible = false;
+        if (weaponSlot >= 1 && !isAirborneBus) {
+          const key = `${isBuilding ? 'build' : weaponSlot}:${weaponTier}`;
+          if (!this.fpsWeaponGroup || this.fpsWeaponKey !== key) {
+            this.disposeGroupMeshes(this.fpsWeaponGroup);
+            this.fpsWeaponGroup = this.buildFpsWeaponModel(weaponSlot, weaponTier, isBuilding);
+            this.fpsWeaponKey = key;
+            this.threeScene.add(this.fpsWeaponGroup);
+          }
+          this.fpsWeaponGroup.visible = true;
+          this.perspCamera.getWorldDirection(this.shoulderDir);
+          this.shoulderRight.set(Math.cos(this.fpsYaw), 0, -Math.sin(this.fpsYaw));
+          this.weaponUp.crossVectors(this.shoulderRight, this.shoulderDir).normalize();
+          const walkBob =
+            this.playerHorizontalSpeed > 0.3 ? Math.sin(this.waterTime * 11) * 0.015 : 0;
+          this.weaponOffset
+            .copy(this.perspCamera.position)
+            .addScaledVector(this.shoulderDir, 0.62 - this.weaponRecoil * 0.11)
+            .addScaledVector(this.shoulderRight, 0.32)
+            .addScaledVector(this.weaponUp, -0.26 + walkBob + this.weaponRecoil * 0.03);
+          this.fpsWeaponGroup.position.copy(this.weaponOffset);
+          this.weaponRecoilEuler.set(this.weaponRecoil * 0.18, 0, 0);
+          this.weaponRecoilQuat.setFromEuler(this.weaponRecoilEuler);
+          this.fpsWeaponGroup.quaternion
+            .copy(this.perspCamera.quaternion)
+            .multiply(this.weaponRecoilQuat);
+        } else if (this.fpsWeaponGroup) {
+          this.fpsWeaponGroup.visible = false;
+        }
+      }
+
+      if (busPhase === 'gliding') {
+        if (!this.gliderMesh) {
+          this.gliderMesh = this.buildGliderMesh();
+          this.threeScene.add(this.gliderMesh);
+        }
+        this.gliderMesh.visible = true;
+        this.gliderMesh.position.set(
+          target.x,
+          target.y + (this.shoulderView ? 0.95 : 1.15),
+          target.z
+        );
+        this.gliderMesh.rotation.set(0.06, this.fpsYaw, Math.sin(this.waterTime * 3) * 0.08);
+      } else if (this.gliderMesh) {
+        this.gliderMesh.visible = false;
       }
 
       if (this.activeCamera !== this.perspCamera) {
@@ -1999,9 +2289,127 @@ export class ThreeRenderer implements IRenderer {
     return true;
   }
 
+  private getStaticBatchBucketForRenderer(entity: Entity): StaticBatchBucketSpec | null {
+    if (this.selectedEntityIds.has(entity.id) || this.attachedEntityId === entity.id) {
+      return null;
+    }
+    if (
+      (this.realisticWater && isWaterEntity(entity)) ||
+      (this.realisticEnvironment && detectSurfaceKind(entity) !== null)
+    ) {
+      return null;
+    }
+    return getStaticBatchBucket(entity);
+  }
+
+  private syncStaticPrimitiveBatches(
+    grouped: Map<string, { spec: StaticBatchBucketSpec; list: Entity[] }>
+  ): void {
+    for (const [key, batch] of this.staticBatches.entries()) {
+      if (!grouped.has(key)) {
+        batch.mesh.count = 0;
+        batch.entityIds = [];
+        batch.sig = undefined;
+      }
+    }
+
+    for (const [key, { spec, list }] of grouped.entries()) {
+      let batch = this.staticBatches.get(key);
+      const needed = list.length;
+      if (!batch || batch.capacity < needed) {
+        if (batch) {
+          this.threeScene.remove(batch.mesh);
+          batch.material.dispose();
+        }
+        const capacity = Math.max(32, Math.ceil(needed * 1.5));
+        const geo = this.getSharedGeometry(spec.type, 1, 1, 1, 0);
+        const mat = new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          metalness: spec.metalness,
+          roughness: spec.roughness,
+        });
+        const instMesh = new THREE.InstancedMesh(geo, mat, capacity);
+        instMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        instMesh.castShadow = spec.castShadow;
+        instMesh.receiveShadow = spec.receiveShadow;
+        instMesh.frustumCulled = false;
+        this.threeScene.add(instMesh);
+        batch = { mesh: instMesh, material: mat, entityIds: [], capacity };
+        this.staticBatches.set(key, batch);
+      }
+
+      let sig = needed;
+      for (let i = 0; i < needed; i++) {
+        const ent = list[i];
+        const t = ent.transform;
+        sig =
+          (Math.imul(sig, 31) +
+            ((t.x * 73856 +
+              t.y * 19349 +
+              t.z * 83492 +
+              t.rotationX * 1543 +
+              t.rotationY * 3191 +
+              t.rotationZ * 6271 +
+              t.width * t.scaleX * 1237 +
+              t.height * t.scaleY * 4561 +
+              t.depth * t.scaleZ * 7919) |
+              0)) |
+          0;
+        const col = ent.renderable.color || '#ffffff';
+        for (let c = 0; c < col.length; c++) {
+          sig = (Math.imul(sig, 31) + col.charCodeAt(c)) | 0;
+        }
+        if (batch.entityIds[i] !== ent.id) sig = (sig ^ (i + 1)) | 0;
+      }
+      const sameIds =
+        batch.entityIds.length === needed &&
+        list.every((e, i) => batch!.entityIds[i] === e.id);
+      if (sameIds && batch.sig === sig && batch.mesh.count === needed) {
+        for (let i = 0; i < needed; i++) {
+          const ent = list[i];
+          const t = ent.transform;
+          this.instancedEntityBounds.set(ent.id, {
+            x: t.x,
+            y: t.y,
+            z: t.z,
+            sx: t.width * t.scaleX,
+            sy: t.height * t.scaleY,
+            sz: t.depth * t.scaleZ,
+          });
+        }
+        continue;
+      }
+
+      batch.sig = sig;
+      batch.mesh.count = needed;
+      batch.entityIds = new Array<string>(needed);
+      for (let i = 0; i < needed; i++) {
+        const ent = list[i];
+        const t = ent.transform;
+        const sx = t.width * t.scaleX;
+        const sy = t.height * t.scaleY;
+        const sz = t.depth * t.scaleZ;
+        this.tempPos.set(t.x, t.y, t.z);
+        this.batchEuler.set(t.rotationX, t.rotationY, t.rotationZ);
+        this.batchQuat.setFromEuler(this.batchEuler);
+        this.tempScale.set(sx, sy, sz);
+        this.tempMatrix.compose(this.tempPos, this.batchQuat, this.tempScale);
+        batch.mesh.setMatrixAt(i, this.tempMatrix);
+        this.batchColor.set(ent.renderable.color || '#ffffff');
+        batch.mesh.setColorAt(i, this.batchColor);
+        batch.entityIds[i] = ent.id;
+        this.instancedEntityBounds.set(ent.id, { x: t.x, y: t.y, z: t.z, sx, sy, sz });
+      }
+      batch.mesh.instanceMatrix.needsUpdate = true;
+      if (batch.mesh.instanceColor) {
+        batch.mesh.instanceColor.needsUpdate = true;
+      }
+      batch.mesh.computeBoundingSphere();
+    }
+  }
+
   private syncVoxelBatches(batchedByPreset: Map<VoxelBlockPreset, Entity[]>): void {
     if (!this.voxelPack) return;
-    this.instancedEntityBounds.clear();
 
     for (const [preset, batch] of this.voxelBatches.entries()) {
       if (!batchedByPreset.has(preset)) {
@@ -2574,6 +2982,7 @@ export class ThreeRenderer implements IRenderer {
     const entities = scene.getAll();
     const activeIndividualIds = new Set<string>();
     const batchedByPreset = new Map<VoxelBlockPreset, Entity[]>();
+    const staticBatched = new Map<string, { spec: StaticBatchBucketSpec; list: Entity[] }>();
 
     this.waterTime += dt;
     this.hasPlayerInScene = false;
@@ -2626,6 +3035,16 @@ export class ThreeRenderer implements IRenderer {
           batchedByPreset.set(preset, bucket);
         }
         bucket.push(entity);
+        continue;
+      }
+      const staticSpec = this.getStaticBatchBucketForRenderer(entity);
+      if (staticSpec) {
+        let bucket = staticBatched.get(staticSpec.key);
+        if (!bucket) {
+          bucket = { spec: staticSpec, list: [] };
+          staticBatched.set(staticSpec.key, bucket);
+        }
+        bucket.list.push(entity);
         continue;
       }
 
@@ -2916,7 +3335,9 @@ export class ThreeRenderer implements IRenderer {
       }
     }
 
+    this.instancedEntityBounds.clear();
     this.syncVoxelBatches(batchedByPreset);
+    this.syncStaticPrimitiveBatches(staticBatched);
     this.syncColliderDebug(scene);
     this.syncSplineHandles(scene);
 
@@ -3370,7 +3791,7 @@ export class ThreeRenderer implements IRenderer {
     this.syncEntities(scene, dt, interpolation);
     this.syncParticles(particles);
 
-    const shakeOffset = this.syncCamera(dt, interpolation);
+    const shakeOffset = this.syncCamera(scene, dt, interpolation);
     this.syncWorldHpBars(scene);
     this.syncBuildPreview(scene);
     this.syncSafeZoneVisual(scene, dt);
@@ -3409,16 +3830,18 @@ export class ThreeRenderer implements IRenderer {
     }
     window.removeEventListener('mousemove', this.handleFpsMouseMove);
     window.removeEventListener('keydown', this.handleShoulderKey);
-    if (this.shoulderHero) {
-      this.threeScene.remove(this.shoulderHero);
-      this.shoulderHero.traverse((o) => {
-        if (o instanceof THREE.Mesh) {
-          o.geometry.dispose();
-          (o.material as THREE.Material).dispose();
-        }
-      });
-      this.shoulderHero = null;
+    this.disposeGroupMeshes(this.shoulderHero);
+    this.shoulderHero = null;
+    this.shoulderParts = null;
+    this.disposeGroupMeshes(this.fpsWeaponGroup);
+    this.fpsWeaponGroup = null;
+    this.disposeGroupMeshes(this.gliderMesh);
+    this.gliderMesh = null;
+    for (const batch of this.staticBatches.values()) {
+      this.threeScene.remove(batch.mesh);
+      batch.material.dispose();
     }
+    this.staticBatches.clear();
 
     if (this.voxelHighlightBox) {
       this.threeScene.remove(this.voxelHighlightBox);

@@ -3,6 +3,7 @@ import type {
   TutorialCategory,
   TutorialDefinition,
 } from '../games/TutorialScenes';
+import { SampleThumbnail } from './SampleThumbnails';
 
 export interface SampleGalleryModalProps {
   activeTutorialId: string | null;
@@ -276,25 +277,15 @@ export const SampleGalleryModal: React.FC<SampleGalleryModalProps> = ({
                           boxShadow: isActive ? '0 0 0 2px rgba(56,189,248,0.45)' : '0 8px 22px rgba(0,0,0,0.28)',
                         }}
                       >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-                          <span style={{ fontSize: 28, lineHeight: 1 }}>{feat.emoji}</span>
-                          <span
-                            style={{
-                              fontSize: 11,
-                              fontWeight: 700,
-                              padding: '2px 8px',
-                              borderRadius: 999,
-                              background: 'rgba(15, 23, 42, 0.72)',
-                              color: feat.accent,
-                              border: `1px solid ${feat.border}`,
-                              whiteSpace: 'nowrap',
-                            }}
-                          >
-                            {feat.tag}
-                          </span>
-                        </div>
+                        <SampleThumbnail
+                          tutorialId={feat.id}
+                          title={feat.title}
+                          height={122}
+                          badge={feat.tag}
+                          accent={feat.accent}
+                        />
                         <strong style={{ fontSize: 15, color: '#f8fafc', lineHeight: 1.3 }}>
-                          {feat.title}
+                          {feat.emoji} {feat.title}
                         </strong>
                         <p
                           style={{
@@ -449,26 +440,15 @@ export const SampleGalleryModal: React.FC<SampleGalleryModalProps> = ({
                             gap: 6,
                           }}
                         >
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6 }}>
-                            <strong style={{ fontSize: 13.5, color: '#f8fafc', lineHeight: 1.35 }}>
-                              {tut.title}
-                            </strong>
-                            <span
-                              style={{
-                                fontSize: 10.5,
-                                fontWeight: 700,
-                                padding: '2px 7px',
-                                borderRadius: 999,
-                                background: '#1e293b',
-                                color: '#7dd3fc',
-                                border: '1px solid #334155',
-                                whiteSpace: 'nowrap',
-                                flexShrink: 0,
-                              }}
-                            >
-                              {tut.badge}
-                            </span>
-                          </div>
+                          <SampleThumbnail
+                            tutorialId={tut.id}
+                            title={tut.title}
+                            height={88}
+                            badge={tut.badge}
+                          />
+                          <strong style={{ fontSize: 13.5, color: '#f8fafc', lineHeight: 1.35 }}>
+                            {tut.title}
+                          </strong>
                           <div style={{ fontSize: 11.5, color: '#6ee7b7', fontWeight: 600 }}>
                             🎯 {tut.goal}
                           </div>

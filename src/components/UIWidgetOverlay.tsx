@@ -295,10 +295,15 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
             );
           }
 
-          const isBanner = w.bindVariable === 'kart_banner';
+          const isKartBanner = w.bindVariable === 'kart_banner';
+          const isRoyaleBanner = w.bindVariable === 'royale_banner';
+          const isWeaponHud = w.bindVariable === 'weapon_hud';
+          const isBanner = isKartBanner || isRoyaleBanner;
+          const isCenteredPill = isBanner || isWeaponHud;
           const isRankTouch = hasTouchControls && mode === 'play' && w.bindVariable === 'kart_rank';
-          const isBottomTouchShift = hasTouchControls && mode === 'play' && w.y >= 70 && !isRankTouch;
-          const isRightMobileAnchor = isMobile && mode === 'play' && !isBanner && !isRankTouch && w.x >= 75;
+          const isBottomTouchShift =
+            hasTouchControls && mode === 'play' && w.y >= 70 && !isRankTouch && !isWeaponHud;
+          const isRightMobileAnchor = isMobile && mode === 'play' && !isCenteredPill && !isRankTouch && w.x >= 75;
 
           const basePos: React.CSSProperties = {
             position: 'absolute',
@@ -310,7 +315,7 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
               : {
                   ...(isRightMobileAnchor
                     ? { right: 'max(10px, env(safe-area-inset-right))' }
-                    : isBanner
+                    : isCenteredPill
                       ? { left: '50%', transform: 'translateX(-50%)' }
                       : { left: `${w.x}%` }),
                   top: isBottomTouchShift
@@ -432,32 +437,36 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
               : w.label;
 
           const baseFontSize = w.fontSize ?? 15;
-          const labelFontSize = isBanner
+          const labelFontSize = isKartBanner
             ? isMobile
               ? 20
               : (w.fontSize ?? 28)
-            : isRightMobileAnchor
-              ? Math.round(baseFontSize * 0.8)
-              : baseFontSize;
+            : isCenteredPill && isMobile
+              ? Math.max(11, Math.round(baseFontSize * 0.85))
+              : isRightMobileAnchor
+                ? Math.round(baseFontSize * 0.8)
+                : baseFontSize;
 
           return (
             <div
               key={w.id}
               style={{
                 ...basePos,
-                padding: '6px 12px',
-                borderRadius: 6,
+                padding: isCenteredPill && !isKartBanner ? '5px 12px' : '6px 12px',
+                borderRadius: isCenteredPill && !isKartBanner ? 999 : 6,
                 background: w.color,
                 color: w.textColor,
                 fontSize: labelFontSize,
                 fontWeight: 700,
                 pointerEvents: 'none',
-                ...(isBanner
+                ...(isCenteredPill
                   ? {
                       whiteSpace: 'nowrap',
                       maxWidth: 'calc(100% - 24px)',
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
+                      border: '1px solid rgba(255,255,255,0.22)',
+                      boxShadow: '0 4px 14px rgba(0,0,0,0.35)',
                     }
                   : undefined),
               }}
