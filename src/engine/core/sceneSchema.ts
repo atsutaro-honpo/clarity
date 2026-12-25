@@ -465,6 +465,260 @@ export function validateSceneJSON(
   };
 }
 
+export interface SceneDiagnostic {
+  severity: 'warning' | 'info';
+  code: string;
+  path: string;
+  message: string;
+  entityId?: string;
+}
+
+export interface SceneDiagnosticsResult extends SceneValidationResult {
+  diagnostics: SceneDiagnostic[];
+  stats: {
+    entityCount: number;
+    triggerCount: number;
+    scriptCount: number;
+    uiWidgetCount: number;
+    playerCount: number;
+  };
+}
+
+/**
+ * スキーマ検証・Python AST 安全検証に加え、空間配置・トリガー・UI バインド等の
+ * ゲームプレイ向け静的診断を実行する（AI の一発成功率＆自己修復用）。
+ */
+export function diagnoseScene(
+  sceneOrJson: Scene | SceneJSON | unknown,
+  options: ValidateSceneOptions = {}
+): SceneDiagnosticsResult {
+  const isSceneObj =
+    typeof sceneOrJson === 'object' &&
+    sceneOrJson !== null &&
+    'toJSON' in sceneOrJson &&
+    typeof (sceneOrJson as { toJSON?: unknown }).toJSON === 'function';
+  const rawInput: unknown = isSceneObj
+    ? (sceneOrJson as Scene).toJSON()
+    : sceneOrJson;
+
+  const base = validateSceneJSON(rawInput, options);
+  const diagnostics: SceneDiagnostic[] = [];
+
+  if (
+    typeof rawInput !== 'object' ||
+    rawInput === null ||
+    !Array.isArray((rawInput as { entities?: unknown }).entities)
+  ) {
+    return {
+      ...base,
+      diagnostics,
+      stats: {
+        entityCount: 0,
+        triggerCount: 0,
+        scriptCount: 0,
+        uiWidgetCount: 0,
+        playerCount: 0,
+      },
+    };
+  }
+
+  const json = rawInput as SceneJSON;
+  const entities = Array.isArray(json.entities) ? json.entities : [];
+  const uiWidgets = Array.isArray(json.uiWidgets) ? json.uiWidgets : [];
+  const vars = isPlainObject(json.variables) ? json.variables : {};
+
+  let triggerCount = 0;
+  let scriptCount = 0;
+  let playerCount = 0;
+  let hasSplineRoad = false;
+
+  const solidBounds: Array<{
+    id: string;
+    name: string;
+    type: string;
+    x: number;
+    y: number;
+    z: number;
+    hx: number;
+    hy: number;
+    hz: number;
+  }> = [];
+
+  const exactStaticKeys = new Map<string, { id: string; name: string }>();
+
+  for (const e of entities) {
+    if (!e || typeof e !== 'object' || !e.transform || !e.renderable) continue;
+    const t = e.transform;
+    const comps = isPlainObject(e.components) ? e.components : {};
+    const tagLower = typeof e.tag === 'string' ? e.tag.trim().toLowerCase() : '';
+
+    if (e.isTrigger) triggerCount++;
+    if (comps.script) scriptCount++;
+    if (tagLower === 'player' || comps.playerControl) playerCount++;
+    if (e.renderable.type === 'splineRoad3d') hasSplineRoad = true;
+
+    // 1. 座標外れ値チェック
+    if (
+      Math.abs(t.x) > 1000 ||
+      Math.abs(t.y) > 1000 ||
+      Math.abs(t.z) > 1000
+    ) {
+      diagnostics.push({
+        severity: 'warning',
+        code: 'out_of_bounds',
+        path: `$.entities[id=${e.id}].transform`,
+        entityId: e.id,
+        message: `Entity "${e.name}" の座標が極端です (${round2(t.x)}, ${round2(t.y)}, ${round2(t.z)})`,
+      });
+    }
+
+    // 2. Python 実行時エラーの残留チェック
+    const scriptObj = comps.script as { lastError?: unknown } | undefined;
+    if (scriptObj && typeof scriptObj.lastError === 'string' && scriptObj.lastError.trim()) {
+      diagnostics.push({
+        severity: 'warning',
+        code: 'script_runtime_error',
+        path: `$.entities[id=${e.id}].components.script.lastError`,
+        entityId: e.id,
+        message: `Entity "${e.name}" に前回実行時のスクリプトエラーがあります: ${scriptObj.lastError}`,
+      });
+    }
+
+    // 3. 同一位置・同一サイズの静的ソリッド重複チェック
+    const hx = (Math.abs(t.width * (t.scaleX ?? 1)) || 0.5) * 0.5;
+    const hy = (Math.abs(t.height * (t.scaleY ?? 1)) || 0.5) * 0.5;
+    const hz = (Math.abs(t.depth * (t.scaleZ ?? 1)) || 0.5) * 0.5;
+    if (e.isStatic && !e.isTrigger && e.renderable.type !== 'empty' && e.renderable.type !== 'pointLight') {
+      solidBounds.push({
+        id: e.id,
+        name: e.name,
+        type: e.renderable.type,
+        x: t.x,
+        y: t.y,
+        z: t.z,
+        hx,
+        hy,
+        hz,
+      });
+      const dupKey = [
+        e.renderable.type,
+        Math.round(t.x * 20),
+        Math.round(t.y * 20),
+        Math.round(t.z * 20),
+        Math.round(hx * 20),
+        Math.round(hy * 20),
+        Math.round(hz * 20),
+      ].join(':');
+      const prev = exactStaticKeys.get(dupKey);
+      if (prev) {
+        diagnostics.push({
+          severity: 'warning',
+          code: 'duplicate_solid_position',
+          path: `$.entities[id=${e.id}].transform`,
+          entityId: e.id,
+          message: `"${e.name}" が "${prev.name}" (${prev.id}) とほぼ同一座標・サイズで重複しています。`,
+        });
+      } else {
+        exactStaticKeys.set(dupKey, { id: e.id, name: e.name });
+      }
+    }
+  }
+
+  // 4. プレイヤー未配置（情報）
+  if (playerCount === 0 && entities.length > 0) {
+    diagnostics.push({
+      severity: 'info',
+      code: 'missing_player',
+      path: '$.entities',
+      message: 'player タグまたは playerControl を持つ Entity がありません。',
+    });
+  }
+
+  // 5. 浮遊ギミック／未接続トリガーチェック
+  for (const e of entities) {
+    if (!e || typeof e !== 'object' || !e.transform || !e.renderable) continue;
+    const tagLower = typeof e.tag === 'string' ? e.tag.trim().toLowerCase() : '';
+    const comps = isPlainObject(e.components) ? e.components : {};
+    const t = e.transform;
+
+    if (
+      !hasSplineRoad &&
+      (tagLower === 'coin' || tagLower === 'goal' || tagLower === 'jumppad' || tagLower === 'boostpad')
+    ) {
+      const entityBottom = t.y - Math.abs(t.height * (t.scaleY ?? 1)) * 0.5;
+      let hasFloorBelow = false;
+      for (const s of solidBounds) {
+        if (s.id === e.id) continue;
+        const withinXZ =
+          Math.abs(t.x - s.x) <= s.hx + 1.0 && Math.abs(t.z - s.z) <= s.hz + 1.0;
+        const floorTop = s.y + s.hy;
+        const gap = entityBottom - floorTop;
+        if (withinXZ && gap >= -0.8 && gap <= 4.0) {
+          hasFloorBelow = true;
+          break;
+        }
+      }
+      if (!hasFloorBelow && solidBounds.length > 0) {
+        diagnostics.push({
+          severity: 'warning',
+          code: 'floating_collectible',
+          path: `$.entities[id=${e.id}].transform`,
+          entityId: e.id,
+          message: `"${e.name}" (tag=${e.tag}) の直下 4m 以内に床／足場が見つかりません。`,
+        });
+      }
+    }
+
+    if (
+      e.isTrigger &&
+      scriptCount === 0 &&
+      (tagLower === 'coin' || tagLower === 'goal' || tagLower === 'jumppad' || tagLower === 'boostpad') &&
+      !comps.collectible &&
+      !comps.goal &&
+      !comps.jumpPad &&
+      !comps.triggerAction &&
+      !comps.blueprint &&
+      !comps.hazard
+    ) {
+      diagnostics.push({
+        severity: 'warning',
+        code: 'trigger_without_handler',
+        path: `$.entities[id=${e.id}].components`,
+        entityId: e.id,
+        message: `トリガー "${e.name}" (tag=${e.tag}) に対応する Behavior または Script がありません。`,
+      });
+    }
+  }
+
+  // 6. UIWidget bindVariable 未初期化チェック
+  for (let i = 0; i < uiWidgets.length; i++) {
+    const w = uiWidgets[i];
+    if (w && typeof w.bindVariable === 'string' && w.bindVariable.trim()) {
+      const key = w.bindVariable.trim();
+      if (!(key in vars)) {
+        diagnostics.push({
+          severity: 'info',
+          code: 'unbound_ui_variable',
+          path: `$.uiWidgets[${i}].bindVariable`,
+          message: `UIWidget "${w.label || w.id}" が参照する変数 "${key}" は初期 variables に未定義です。`,
+        });
+      }
+    }
+  }
+
+  return {
+    ...base,
+    diagnostics,
+    stats: {
+      entityCount: entities.length,
+      triggerCount,
+      scriptCount,
+      uiWidgetCount: uiWidgets.length,
+      playerCount,
+    },
+  };
+}
+
 export interface SceneEntitySummary {
   id: string;
   name: string;

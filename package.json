@@ -25,6 +25,7 @@
     "test:watch": "vitest",
     "test:e2e": "node e2e/smoke.e2e.mjs",
     "test:mcp": "node e2e/mcp.e2e.mjs",
+    "verify:scene": "node scripts/clarity-verify.mjs",
     "mcp": "node scripts/clarity-mcp-server.mjs",
     "preview": "vite preview"
   },

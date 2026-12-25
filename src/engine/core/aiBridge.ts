@@ -9,6 +9,7 @@ import { explainPythonError } from './pythonCoach';
 import { serializeEntity, type SkyPreset, type WorldEnvironment } from './Scene';
 import {
   type AISpecAssetEntry,
+  diagnoseScene,
   generateAISpecMarkdown,
   getSceneSummary,
   validateSceneJSON,
@@ -42,6 +43,8 @@ export interface AIBridgeStateSnapshot {
   lastToolName: string | null;
   lastToolAt: number | null;
   toolCallCount: number;
+  reconnectAttempt: number;
+  autoReconnect: boolean;
   lastDiff: SceneDiffReport | null;
   recentActivities: readonly AIBridgeActivityEntry[];
 }
@@ -448,6 +451,24 @@ export async function executeAIBridgeTool(
 
     case 'get_scene_summary': {
       return { ok: true, data: getSceneSummary(engine.scene) };
+    }
+
+    case 'validate_scene': {
+      const checkPythonSafety = args.checkPythonSafety !== false;
+      const report = diagnoseScene(engine.scene, { checkPythonSafety });
+      return { ok: true, data: report };
+    }
+
+    case 'export_scene': {
+      const sceneJson = engine.scene.toJSON();
+      return {
+        ok: true,
+        data: {
+          scene: sceneJson,
+          entityCount: sceneJson.entities.length,
+          uiWidgetCount: sceneJson.uiWidgets?.length ?? 0,
+        },
+      };
     }
 
     case 'get_entity': {
@@ -1125,9 +1146,14 @@ export async function executeAIBridgeTool(
  * ブラウザ側オプトイン接続クライアント（127.0.0.1 / localhost のみ許可）。
  */
 export class ClarityAIBridgeClient {
+  private static readonly MAX_RECONNECT_ATTEMPTS = 12;
   private ws: WebSocket | null = null;
   private status: AIBridgeConnectionStatus = 'disconnected';
   private url = 'ws://127.0.0.1:4175';
+  private lastToken = '';
+  private autoReconnect = false;
+  private reconnectAttempt = 0;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private lastError: string | null = null;
   private lastToolName: string | null = null;
   private lastToolAt: number | null = null;
@@ -1155,6 +1181,8 @@ export class ClarityAIBridgeClient {
       lastToolName: this.lastToolName,
       lastToolAt: this.lastToolAt,
       toolCallCount: this.toolCallCount,
+      reconnectAttempt: this.reconnectAttempt,
+      autoReconnect: this.autoReconnect,
       lastDiff: this.lastDiff,
       recentActivities: [...this.recentActivities],
     };
@@ -1175,7 +1203,88 @@ export class ClarityAIBridgeClient {
     }
   }
 
-  connect(rawUrl: string, token: string): void {
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  private scheduleReconnect(): void {
+    if (!this.autoReconnect || !this.lastToken || !isLocalhostWebSocketUrl(this.url)) {
+      return;
+    }
+    if (this.reconnectAttempt >= ClarityAIBridgeClient.MAX_RECONNECT_ATTEMPTS) {
+      this.autoReconnect = false;
+      this.status = 'error';
+      this.lastError =
+        'MCP サーバーへの自動再接続上限に達しました（サーバー状態・トークンを確認してください）。';
+      this.emit();
+      return;
+    }
+    this.reconnectAttempt++;
+    const delayMs = Math.min(5000, Math.round(1000 * Math.pow(1.5, this.reconnectAttempt - 1)));
+    this.status = 'connecting';
+    this.lastError = `MCP サーバーへ再接続中 (${this.reconnectAttempt}/${ClarityAIBridgeClient.MAX_RECONNECT_ATTEMPTS})...`;
+    this.emit();
+    this.clearReconnectTimer();
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.autoReconnect && this.lastToken) {
+        this.openSocket(this.url, this.lastToken);
+      }
+    }, delayMs);
+  }
+
+  private openSocket(trimmedUrl: string, trimmedToken: string): void {
+    const connectUrl = new URL(trimmedUrl);
+    connectUrl.searchParams.set('token', trimmedToken);
+    this.url = trimmedUrl;
+    this.status = 'connecting';
+    this.emit();
+
+    const ws = new WebSocket(connectUrl.toString());
+    this.ws = ws;
+
+    ws.onopen = () => {
+      if (this.ws !== ws) return;
+      this.clearReconnectTimer();
+      this.reconnectAttempt = 0;
+      this.status = 'connected';
+      this.lastError = null;
+      this.emit();
+      // MCP 接続時に Pyodide をバックグラウンドで事前ロードし、初回 set_entity_script の待ち時間を短縮する
+      void preloadPythonRuntime().catch(() => {});
+    };
+
+    ws.onerror = () => {
+      if (this.ws !== ws) return;
+      if (!this.autoReconnect) {
+        this.status = 'error';
+        this.lastError = 'ローカル MCP ブリッジへの接続に失敗しました（URL・ポート・トークンを確認）。';
+        this.emit();
+      }
+    };
+
+    ws.onclose = () => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      if (this.autoReconnect) {
+        this.scheduleReconnect();
+        return;
+      }
+      if (this.status !== 'error') {
+        this.status = 'disconnected';
+      }
+      this.emit();
+    };
+
+    ws.onmessage = (event) => {
+      void this.handleMessage(ws, String(event.data));
+    };
+  }
+
+  connect(rawUrl: string, token: string, options?: { autoReconnect?: boolean }): void {
     this.disconnect();
     const trimmedUrl = rawUrl.trim();
     const trimmedToken = token.trim();
@@ -1193,43 +1302,11 @@ export class ClarityAIBridgeClient {
       return;
     }
 
-    const connectUrl = new URL(trimmedUrl);
-    connectUrl.searchParams.set('token', trimmedToken);
-    this.url = trimmedUrl;
-    this.status = 'connecting';
+    this.lastToken = trimmedToken;
+    this.autoReconnect = options?.autoReconnect ?? true;
+    this.reconnectAttempt = 0;
     this.lastError = null;
-    this.emit();
-
-    const ws = new WebSocket(connectUrl.toString());
-    this.ws = ws;
-
-    ws.onopen = () => {
-      this.status = 'connected';
-      this.lastError = null;
-      this.emit();
-      // MCP 接続時に Pyodide をバックグラウンドで事前ロードし、初回 set_entity_script の待ち時間を短縮する
-      void preloadPythonRuntime().catch(() => {});
-    };
-
-    ws.onerror = () => {
-      this.status = 'error';
-      this.lastError = 'ローカル MCP ブリッジへの接続に失敗しました（URL・ポート・トークンを確認）。';
-      this.emit();
-    };
-
-    ws.onclose = () => {
-      if (this.ws === ws) {
-        this.ws = null;
-        if (this.status !== 'error') {
-          this.status = 'disconnected';
-        }
-        this.emit();
-      }
-    };
-
-    ws.onmessage = (event) => {
-      void this.handleMessage(ws, String(event.data));
-    };
+    this.openSocket(trimmedUrl, trimmedToken);
   }
 
   private async handleMessage(ws: WebSocket, raw: string): Promise<void> {
@@ -1286,6 +1363,10 @@ export class ClarityAIBridgeClient {
   }
 
   disconnect(): void {
+    this.autoReconnect = false;
+    this.reconnectAttempt = 0;
+    this.lastToken = '';
+    this.clearReconnectTimer();
     const prev = this.ws;
     this.ws = null;
     if (prev) {

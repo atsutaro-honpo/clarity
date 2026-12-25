@@ -118,8 +118,34 @@ export const WorldTab: React.FC<WorldTabProps> = React.memo(
     const [selectedTimeOfDay, setSelectedTimeOfDay] = useState<TimeOfDayKey>('day');
     const [audioNotice, setAudioNotice] = useState('');
     const [showGlossary, setShowGlossary] = useState(false);
-    const [mcpUrl, setMcpUrl] = useState('ws://127.0.0.1:4175');
-    const [mcpToken, setMcpToken] = useState('');
+    const [mcpUrl, setMcpUrl] = useState(() => {
+      try {
+        if (typeof window !== 'undefined') {
+          const raw = window.sessionStorage.getItem('clarity_mcp_session_v1');
+          if (raw) {
+            const parsed = JSON.parse(raw) as { url?: unknown };
+            if (typeof parsed.url === 'string' && parsed.url.trim()) return parsed.url;
+          }
+        }
+      } catch {
+        // ignore storage errors
+      }
+      return 'ws://127.0.0.1:4175';
+    });
+    const [mcpToken, setMcpToken] = useState(() => {
+      try {
+        if (typeof window !== 'undefined') {
+          const raw = window.sessionStorage.getItem('clarity_mcp_session_v1');
+          if (raw) {
+            const parsed = JSON.parse(raw) as { token?: unknown };
+            if (typeof parsed.token === 'string') return parsed.token;
+          }
+        }
+      } catch {
+        // ignore storage errors
+      }
+      return '';
+    });
     const [mcpRequireConfirm, setMcpRequireConfirm] = useState<boolean>(() => {
       try {
         if (typeof window !== 'undefined') {
@@ -1397,7 +1423,9 @@ export const WorldTab: React.FC<WorldTabProps> = React.memo(
               )}
             </div>
             {aiBridgeState?.lastError && (
-              <div style={{ fontSize: 11.5, color: '#fca5a5' }}>{aiBridgeState.lastError}</div>
+              <div style={{ fontSize: 11.5, color: aiBridgeState.reconnectAttempt > 0 ? '#fde047' : '#fca5a5' }}>
+                {aiBridgeState.lastError}
+              </div>
             )}
             {aiBridgeState?.lastToolName && (
               <div style={{ fontSize: 11.5, color: '#7dd3fc' }}>

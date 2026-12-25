@@ -44,7 +44,7 @@ function createMockRenderer(
   };
 }
 
-describe('AI Integration Step 2: Local MCP Bridge & All 18 Tools', () => {
+describe('AI Integration Step 2: Local MCP Bridge & All 20 Tools', () => {
   beforeAll(async () => {
     await preloadPythonRuntime();
   });
@@ -721,6 +721,116 @@ def on_update(self, ctx, dt, collisions, state):
     expect(loadSpy).toHaveBeenCalledWith('kart-grand-prix', { autoPlay: true });
     expect((loaded.data as { entityCount: number; mode: string }).entityCount).toBe(210);
     expect((loaded.data as { mode: string }).mode).toBe('play');
+
+    engine.dispose();
+  });
+
+  it('supports validate_scene spatial diagnostics, export_scene, and auto-reconnect backoff', async () => {
+    const engine = new GameEngine({
+      container: {} as HTMLElement,
+      renderer: createMockRenderer(),
+      physics: new SimpleAABBPhysics(),
+      game: new SandboxGame(),
+    });
+    engine.setGame(new SandboxGame());
+
+    // Place a floating unhandled trigger coin, a duplicate solid box, and an unbound UI widget
+    await executeAIBridgeTool(engine, 'spawn_entities', {
+      entities: [
+        {
+          id: 'dup_a',
+          name: 'DupA',
+          tag: 'prop',
+          isStatic: true,
+          transform: { x: 10, y: 1, z: 0, width: 2, height: 2, depth: 2 },
+          renderable: { type: 'box3d', color: '#94a3b8' },
+        },
+        {
+          id: 'dup_b',
+          name: 'DupB',
+          tag: 'prop',
+          isStatic: true,
+          transform: { x: 10, y: 1, z: 0, width: 2, height: 2, depth: 2 },
+          renderable: { type: 'box3d', color: '#94a3b8' },
+        },
+        {
+          id: 'float_coin',
+          name: 'FloatCoin',
+          tag: 'coin',
+          isStatic: true,
+          isTrigger: true,
+          transform: { x: 50, y: 20, z: 50, width: 1, height: 1, depth: 1 },
+          renderable: { type: 'sphere3d', color: '#facc15' },
+        },
+      ],
+    });
+    await executeAIBridgeTool(engine, 'set_ui_widget', {
+      widget: { id: 'ui_missing_var', type: 'label', label: 'Score', bindVariable: 'no_such_var', x: 2, y: 2 },
+    });
+
+    const valRes = await executeAIBridgeTool(engine, 'validate_scene', {});
+    expect(valRes.ok).toBe(true);
+    const valData = valRes.data as {
+      valid: boolean;
+      diagnostics: Array<{ code: string }>;
+      stats: { entityCount: number; triggerCount: number; uiWidgetCount: number };
+    };
+    expect(valData.valid).toBe(true);
+    expect(valData.stats.triggerCount).toBe(1);
+    expect(valData.stats.uiWidgetCount).toBe(1);
+    const codes = new Set(valData.diagnostics.map((d) => d.code));
+    expect(codes.has('duplicate_solid_position')).toBe(true);
+    expect(codes.has('floating_collectible')).toBe(true);
+    expect(codes.has('trigger_without_handler')).toBe(true);
+    expect(codes.has('unbound_ui_variable')).toBe(true);
+    expect(codes.has('missing_player')).toBe(true);
+
+    const expRes = await executeAIBridgeTool(engine, 'export_scene', {});
+    expect(expRes.ok).toBe(true);
+    const expData = expRes.data as {
+      scene: { version: number; entities: unknown[] };
+      entityCount: number;
+    };
+    expect(expData.scene.version).toBe(2);
+    expect(expData.entityCount).toBe(engine.scene.getAll().length);
+
+    // Auto-reconnect on unexpected socket close, cancelled cleanly by disconnect()
+    const origWS = (globalThis as { WebSocket?: unknown }).WebSocket;
+    let openCount = 0;
+    let lastInstance: { onclose?: () => void; onopen?: () => void; close: () => void } | null = null;
+    class FakeWebSocket {
+      readyState = 0;
+      onopen?: () => void;
+      onclose?: () => void;
+      onerror?: () => void;
+      onmessage?: (ev: { data: unknown }) => void;
+      constructor(_url: string) {
+        openCount++;
+        lastInstance = this;
+      }
+      close(): void {
+        this.readyState = 3;
+      }
+      send(): void {}
+    }
+    vi.useFakeTimers();
+    (globalThis as { WebSocket?: unknown }).WebSocket = FakeWebSocket;
+    try {
+      const client = new ClarityAIBridgeClient(engine);
+      client.connect('ws://127.0.0.1:4175', 'tok', { autoReconnect: true });
+      expect(openCount).toBe(1);
+      lastInstance!.onclose?.();
+      expect(client.getSnapshot().reconnectAttempt).toBe(1);
+      expect(client.getSnapshot().autoReconnect).toBe(true);
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(openCount).toBe(2);
+      client.disconnect();
+      expect(client.getSnapshot().autoReconnect).toBe(false);
+      expect(client.getSnapshot().reconnectAttempt).toBe(0);
+    } finally {
+      (globalThis as { WebSocket?: unknown }).WebSocket = origWS;
+      vi.useRealTimers();
+    }
 
     engine.dispose();
   });

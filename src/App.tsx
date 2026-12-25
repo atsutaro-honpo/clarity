@@ -105,6 +105,8 @@ export const App: React.FC = () => {
     lastToolName: null,
     lastToolAt: null,
     toolCallCount: 0,
+    reconnectAttempt: 0,
+    autoReconnect: false,
     lastDiff: null,
     recentActivities: [],
   });
@@ -430,6 +432,25 @@ export const App: React.FC = () => {
     });
     aiBridgeRef.current = aiBridge;
     const unsubBridge = aiBridge.onChange(setAiBridgeState);
+
+    // 同一タブでの HMR / リロード時は sessionStorage に保持されたローカル MCP 接続情報を自動復元
+    try {
+      if (typeof window !== 'undefined') {
+        const savedConfirm = window.localStorage.getItem('clarity_mcp_require_confirm_v1');
+        if (savedConfirm === '0') aiBridge.setRequireConfirm(false);
+        else if (savedConfirm === '1') aiBridge.setRequireConfirm(true);
+
+        const rawSession = window.sessionStorage.getItem('clarity_mcp_session_v1');
+        if (rawSession) {
+          const parsed = JSON.parse(rawSession) as { url?: unknown; token?: unknown };
+          if (typeof parsed.url === 'string' && typeof parsed.token === 'string' && parsed.token.trim()) {
+            aiBridge.connect(parsed.url, parsed.token, { autoReconnect: true });
+          }
+        }
+      }
+    } catch {
+      // sessionStorage / localStorage 利用不可環境では自動再接続をスキップ
+    }
 
     void engine.start().then(async () => {
       try {
@@ -1097,9 +1118,28 @@ export const App: React.FC = () => {
           aiBridgeState={aiBridgeState}
           onConnectAIBridge={(url, token, requireConfirm) => {
             aiBridgeRef.current?.setRequireConfirm(requireConfirm);
-            aiBridgeRef.current?.connect(url, token);
+            try {
+              if (typeof window !== 'undefined') {
+                window.sessionStorage.setItem(
+                  'clarity_mcp_session_v1',
+                  JSON.stringify({ url: url.trim(), token: token.trim() })
+                );
+              }
+            } catch {
+              // ignore storage errors
+            }
+            aiBridgeRef.current?.connect(url, token, { autoReconnect: true });
           }}
-          onDisconnectAIBridge={() => aiBridgeRef.current?.disconnect()}
+          onDisconnectAIBridge={() => {
+            try {
+              if (typeof window !== 'undefined') {
+                window.sessionStorage.removeItem('clarity_mcp_session_v1');
+              }
+            } catch {
+              // ignore storage errors
+            }
+            aiBridgeRef.current?.disconnect();
+          }}
           onSetAIBridgeConfirm={(requireConfirm) =>
             aiBridgeRef.current?.setRequireConfirm(requireConfirm)
           }

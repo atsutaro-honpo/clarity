@@ -126,10 +126,13 @@ export {
   type PhysicsFeelPreset,
 } from './core/educationPresets';
 export {
+  diagnoseScene,
   generateAISpecMarkdown,
   getSceneSummary,
   validateSceneJSON,
   type AISpecAssetEntry,
+  type SceneDiagnostic,
+  type SceneDiagnosticsResult,
   type SceneEntitySummary,
   type SceneSchemaIssue,
   type SceneSummary,

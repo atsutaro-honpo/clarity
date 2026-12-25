@@ -72,6 +72,27 @@ const MCP_TOOLS = [
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
+    name: 'validate_scene',
+    description:
+      '現在のシーンに対し、スキーマ検証・Python AST 安全検証・空間/ゲームプレイ静的診断（浮遊アイテム・重複配置・未接続トリガー・未初期化変数など）を実行する。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        checkPythonSafety: {
+          type: 'boolean',
+          description: 'Pyodide AST 安全検証を実行するか（デフォルト true）',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'export_scene',
+    description:
+      '現在のシーンの SceneJSON (version: 2) を取得する。ヘッドレス検証 CLI (npm run verify:scene) への保存や差分比較に使用する。',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
     name: 'get_entity',
     description:
       '指定 ID の Entity の詳細（Transform / Renderable / 物理 / Python スクリプト全文 / childrenIds）を取得する。',
