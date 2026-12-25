@@ -6,6 +6,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   animateCharacterRig,
   buildCharacterRig,
@@ -918,9 +919,65 @@ export class ThreeRenderer implements IRenderer {
     return rig;
   }
 
+  private mergeStaticGroupByMaterial(group: THREE.Group): THREE.Group {
+    const buckets = new Map<THREE.Material, THREE.Mesh[]>();
+    for (const child of group.children) {
+      if (child instanceof THREE.Mesh && child.children.length === 0 && !Array.isArray(child.material)) {
+        const list = buckets.get(child.material);
+        if (list) list.push(child);
+        else buckets.set(child.material, [child]);
+      }
+    }
+    for (const [mat, meshes] of buckets) {
+      if (meshes.length < 2) continue;
+      const geos: THREE.BufferGeometry[] = [];
+      for (const m of meshes) {
+        m.updateMatrix();
+        const geo = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+        geo.applyMatrix4(m.matrix);
+        geos.push(geo);
+      }
+      const merged = mergeGeometries(geos, false);
+      for (const geo of geos) geo.dispose();
+      if (!merged) continue;
+      for (const m of meshes) {
+        group.remove(m);
+        m.geometry.dispose();
+      }
+      const combined = new THREE.Mesh(merged, mat);
+      combined.castShadow = false;
+      combined.receiveShadow = false;
+      group.add(combined);
+    }
+    return group;
+  }
+
   private buildFpsWeaponModel(slot: number, tier: number, isBuilding: boolean): THREE.Group {
     const g = new THREE.Group();
     const accent = this.getWeaponTierColor(tier);
+    const mats = new Map<string, THREE.MeshStandardMaterial>();
+    const getMat = (
+      color: string,
+      roughness: number,
+      metalness: number,
+      emissive?: string,
+      emissiveIntensity = 0
+    ): THREE.MeshStandardMaterial => {
+      const mFinal = emissive ? Math.min(metalness, 0.25) : metalness;
+      const key = `${color}|${roughness}|${mFinal}|${emissive ?? ''}|${emissiveIntensity}`;
+      let mat = mats.get(key);
+      if (!mat) {
+        mat = new THREE.MeshStandardMaterial({
+          color,
+          roughness,
+          metalness: mFinal,
+          emissive: emissive ? new THREE.Color(emissive) : undefined,
+          emissiveIntensity,
+        });
+        mats.set(key, mat);
+      }
+      return mat;
+    };
     const mkBox = (
       w: number,
       h: number,
@@ -934,14 +991,10 @@ export class ThreeRenderer implements IRenderer {
       metalness = 0.55,
       roughness = 0.34
     ): THREE.Mesh => {
-      const mat = new THREE.MeshStandardMaterial({
-        color,
-        roughness,
-        metalness: emissive ? Math.min(metalness, 0.25) : metalness,
-        emissive: emissive ? new THREE.Color(emissive) : undefined,
-        emissiveIntensity,
-      });
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      const m = new THREE.Mesh(
+        new THREE.BoxGeometry(w, h, d),
+        getMat(color, roughness, metalness, emissive, emissiveIntensity)
+      );
       m.position.set(x, y, z);
       m.castShadow = false;
       m.receiveShadow = false;
@@ -959,14 +1012,10 @@ export class ThreeRenderer implements IRenderer {
       emissive?: string,
       emissiveIntensity = 0
     ): THREE.Mesh => {
-      const mat = new THREE.MeshStandardMaterial({
-        color,
-        roughness: 0.28,
-        metalness: emissive ? 0.25 : 0.72,
-        emissive: emissive ? new THREE.Color(emissive) : undefined,
-        emissiveIntensity,
-      });
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, len, 10), mat);
+      const m = new THREE.Mesh(
+        new THREE.CylinderGeometry(rt, rb, len, 10),
+        getMat(color, 0.28, 0.72, emissive, emissiveIntensity)
+      );
       m.rotation.x = Math.PI / 2;
       m.position.set(x, y, z);
       m.castShadow = false;
@@ -988,7 +1037,7 @@ export class ThreeRenderer implements IRenderer {
       mkBox(0.22, 0.008, 0.036, '#e0f2fe', 0, 0.025, -0.008, '#7dd3fc', 1.1);
       mkBox(0.008, 0.14, 0.036, '#e0f2fe', 0, 0, -0.008, '#7dd3fc', 1.1);
       mkBox(0.06, 0.06, 0.05, '#fef08a', -0.08, -0.08, 0.02, '#facc15', 0.45);
-      return g;
+      return this.mergeStaticGroupByMaterial(g);
     }
 
     if (slot === 2) {
@@ -1001,7 +1050,7 @@ export class ThreeRenderer implements IRenderer {
       mkBox(0.018, 0.022, 0.018, accent, 0, 0.078, -0.62, accent, 1.0);
       mkBox(0.076, 0.15, 0.16, '#1e293b', 0, -0.085, 0.08);
       mkBox(0.068, 0.088, 0.2, '#475569', 0, -0.022, 0.22);
-      return g;
+      return this.mergeStaticGroupByMaterial(g);
     }
 
     if (slot === 3) {
@@ -1013,7 +1062,7 @@ export class ThreeRenderer implements IRenderer {
       mkBox(0.088, 0.022, 0.26, accent, 0, 0.052, -0.07, accent, 0.35);
       addHoloSight(0.066, -0.05);
       mkBox(0.032, 0.042, 0.16, '#475569', 0, 0.01, 0.16);
-      return g;
+      return this.mergeStaticGroupByMaterial(g);
     }
 
     // Slot 1: Assault Rifle / Gold SCAR（円筒バレル・マズル・レール・ホロサイト・チークパッド）
@@ -1035,11 +1084,34 @@ export class ThreeRenderer implements IRenderer {
     // ストック＆チークパッド
     mkBox(0.068, 0.088, 0.2, '#475569', 0, -0.018, 0.19);
     mkBox(0.058, 0.032, 0.14, '#1e293b', 0, 0.038, 0.18);
-    return g;
+    return this.mergeStaticGroupByMaterial(g);
   }
 
   private buildGliderMesh(): THREE.Group {
     const g = new THREE.Group();
+    const mats = new Map<string, THREE.MeshStandardMaterial>();
+    const getMat = (
+      color: string,
+      roughness: number,
+      metalness: number,
+      emissive?: string,
+      emissiveIntensity = 0
+    ): THREE.MeshStandardMaterial => {
+      const mFinal = emissive ? 0.2 : metalness;
+      const key = `${color}|${roughness}|${mFinal}|${emissive ?? ''}|${emissiveIntensity}`;
+      let mat = mats.get(key);
+      if (!mat) {
+        mat = new THREE.MeshStandardMaterial({
+          color,
+          roughness,
+          metalness: mFinal,
+          emissive: emissive ? new THREE.Color(emissive) : undefined,
+          emissiveIntensity,
+        });
+        mats.set(key, mat);
+      }
+      return mat;
+    };
     const mk = (
       w: number,
       h: number,
@@ -1055,13 +1127,7 @@ export class ThreeRenderer implements IRenderer {
     ): THREE.Mesh => {
       const m = new THREE.Mesh(
         new THREE.BoxGeometry(w, h, d),
-        new THREE.MeshStandardMaterial({
-          color,
-          roughness: 0.36,
-          metalness: emissive ? 0.2 : 0.32,
-          emissive: emissive ? new THREE.Color(emissive) : undefined,
-          emissiveIntensity,
-        })
+        getMat(color, 0.36, 0.32, emissive, emissiveIntensity)
       );
       m.position.set(x, y, z);
       m.rotation.set(0, ry, rz);
@@ -1078,23 +1144,14 @@ export class ThreeRenderer implements IRenderer {
     mk(0.08, 0.42, 0.82, '#facc15', -2.72, 0.82, 0.42, 0.32, 0.22);
     mk(0.08, 0.42, 0.82, '#facc15', 2.72, 0.82, 0.42, -0.32, -0.22);
     // ツイン発光シアン・ジェットポッド（後端）
+    const podMat = getMat('#1e293b', 0.3, 0.65);
+    const jetMat = getMat('#67e8f9', 0.2, 0.2, '#22d3ee', 1.5);
     for (const side of [-1, 1] as const) {
-      const podMat = new THREE.MeshStandardMaterial({
-        color: '#1e293b',
-        roughness: 0.3,
-        metalness: 0.65,
-      });
       const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, 0.62, 12), podMat);
       pod.rotation.x = Math.PI / 2;
       pod.position.set(side * 0.95, 0.8, 0.62);
       g.add(pod);
 
-      const jetMat = new THREE.MeshStandardMaterial({
-        color: '#67e8f9',
-        emissive: new THREE.Color('#22d3ee'),
-        emissiveIntensity: 1.5,
-        roughness: 0.2,
-      });
       const jet = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.08, 0.14, 10), jetMat);
       jet.rotation.x = Math.PI / 2;
       jet.position.set(side * 0.95, 0.8, 0.94);
@@ -1104,7 +1161,7 @@ export class ThreeRenderer implements IRenderer {
     mk(0.075, 0.96, 0.075, '#334155', -0.46, 0.46, 0, -0.1);
     mk(0.075, 0.96, 0.075, '#334155', 0.46, 0.46, 0, 0.1);
     mk(1.24, 0.08, 0.08, '#f8fafc', 0, 0.0, 0);
-    return g;
+    return this.mergeStaticGroupByMaterial(g);
   }
 
   private readonly handleFpsMouseMove = (event: MouseEvent): void => {
@@ -2107,13 +2164,17 @@ export class ThreeRenderer implements IRenderer {
         if (this.transformControls) this.transformControls.camera = this.activeCamera;
       }
 
-      // 狙っているブロックの黒いワイヤーフレーム枠を更新
+      // 狙っているブロックの黒いワイヤーフレーム枠を更新（voxelBuilder のあるシーン限定）
       if (this.voxelHighlightBox) {
-        const hit = this.raycastCenterVoxel(6.5);
-        if (hit) {
-          this.voxelHighlightBox.visible = true;
-          this.voxelHighlightBox.position.copy(hit.position);
-          this.voxelHighlightBox.scale.copy(hit.scale);
+        if (scene.findByComponent('voxelBuilder').length > 0) {
+          const hit = this.raycastCenterVoxel(6.5);
+          if (hit) {
+            this.voxelHighlightBox.visible = true;
+            this.voxelHighlightBox.position.copy(hit.position);
+            this.voxelHighlightBox.scale.copy(hit.scale);
+          } else {
+            this.voxelHighlightBox.visible = false;
+          }
         } else {
           this.voxelHighlightBox.visible = false;
         }
