@@ -262,23 +262,37 @@ describe('Blocka Kart GP (generic Script + SplinePath + Minimap)', () => {
     expect(sawLakitu).toBe(false);
   }, 30000);
 
-  it('drives a kart assembled purely from AssetCatalog (race_track + race_kart) with zero script errors', () => {
+  it('drives a kart assembled purely from AssetCatalog (race_track + race_kart + race_boost_pad) upright with helmet attached', () => {
     const { ctx, press, release } = createKartTestContext();
     const behaviors = new BehaviorSystem();
 
     const trackOpts = getAssetById('race_track')!.buildEntities(0, 0, 0);
     const kartOpts = getAssetById('race_kart')!.buildEntities(0, 0, 36);
-    for (const opt of [...trackOpts, ...kartOpts]) {
+    const boostOpts = getAssetById('race_boost_pad')!.buildEntities(12.06, 0.09, 34.21);
+    boostOpts[0].transform = {
+      ...boostOpts[0].transform,
+      rotationY: -1.2979,
+    };
+    for (const opt of [...trackOpts, ...kartOpts, ...boostOpts]) {
       ctx.scene.add(createEntity(opt));
     }
 
     const kart = ctx.scene.findOneByTag('player')!;
+    const helmet = ctx.scene.getAll().find((e) => e.name === 'Driver Helmet')!;
     const startX = kart.transform.x;
     const startZ = kart.transform.z;
 
-    for (let i = 0; i < 120; i++) {
+    // Euler XYZ 回転行列からローカル +Y (上方向ベクトル) の Y 成分を算出
+    const localUpY = (rx: number, ry: number, rz: number): number =>
+      Math.cos(rx) * Math.cos(rz) - Math.sin(rx) * Math.sin(ry) * Math.sin(rz);
+
+    let maxSpeedKmh = 0;
+    let minUpY = 1;
+    let hitSouthHeading = false;
+
+    for (let i = 0; i < 150; i++) {
       press('KeyW');
-      if (i > 60 && i < 90) {
+      if (i >= 45 && i < 90) {
         press('Space');
         press('KeyD');
       } else {
@@ -288,11 +302,65 @@ describe('Blocka Kart GP (generic Script + SplinePath + Minimap)', () => {
       const cols = stepPhysics(ctx.scene.getAll(), 1 / 60);
       behaviors.update(ctx, 1 / 60, cols);
       ctx.input.endFrame();
+
+      const upY = localUpY(
+        kart.transform.rotationX,
+        kart.transform.rotationY,
+        kart.transform.rotationZ
+      );
+      if (upY < minUpY) minUpY = upY;
+      if (kart.vz > 1.0) hitSouthHeading = true;
+
+      const kmh = Number.parseInt(String(ctx.getVariable('kart_speed')), 10) || 0;
+      if (kmh > maxSpeedKmh) maxSpeedKmh = kmh;
     }
 
     expect((kart.components.script as { lastError?: string }).lastError).toBeUndefined();
     const moved = Math.hypot(kart.transform.x - startX, kart.transform.z - startZ);
     expect(moved).toBeGreaterThan(3);
     expect(String(ctx.getVariable('kart_speed'))).toContain('km/h');
+    // 南向き (+Z) に旋回しても上下反転せず上向き (+Y) を維持すること
+    expect(hitSouthHeading).toBe(true);
+    expect(minUpY).toBeGreaterThan(0.5);
+    // isStatic 親カートに追従して Driver Helmet がカート頭上に留まること
+    const helmetDist = Math.hypot(
+      helmet.transform.x - kart.transform.x,
+      helmet.transform.z - kart.transform.z
+    );
+    expect(helmetDist).toBeLessThan(0.5);
+    expect(helmet.transform.y).toBeGreaterThan(kart.transform.y + 0.4);
+    // Boost Pad (12.06, 34.21) またはミニターボで通常最高速 (32 m/s = 115 km/h) を超えること
+    expect(maxSpeedKmh).toBeGreaterThan(130);
+  });
+
+  it('boosts speed immediately when a race_kart drives over a race_boost_pad', () => {
+    const { ctx, press } = createKartTestContext();
+    const behaviors = new BehaviorSystem();
+
+    const trackOpts = getAssetById('race_track')!.buildEntities(0, 0, 0);
+    const kartOpts = getAssetById('race_kart')!.buildEntities(0, 0, 36);
+    const boostOpts = getAssetById('race_boost_pad')!.buildEntities(12.06, 0.09, 34.21);
+    boostOpts[0].transform = {
+      ...boostOpts[0].transform,
+      rotationY: -1.2979,
+    };
+    for (const opt of [...trackOpts, ...kartOpts, ...boostOpts]) {
+      ctx.scene.add(createEntity(opt));
+    }
+
+    const kart = ctx.scene.findOneByTag('player')!;
+    let maxSpeedKmh = 0;
+    for (let i = 0; i < 80; i++) {
+      press('KeyW');
+      const cols = stepPhysics(ctx.scene.getAll(), 1 / 60);
+      behaviors.update(ctx, 1 / 60, cols);
+      ctx.input.endFrame();
+      const kmh = Number.parseInt(String(ctx.getVariable('kart_speed')), 10) || 0;
+      if (kmh > maxSpeedKmh) maxSpeedKmh = kmh;
+    }
+
+    expect((kart.components.script as { lastError?: string }).lastError).toBeUndefined();
+    // 通常最高速 115 km/h を大きく上回るブースト（44 m/s ≈ 158 km/h）が出ること
+    expect(maxSpeedKmh).toBeGreaterThan(150);
   });
 });

@@ -44,7 +44,7 @@ function createMockRenderer(
   };
 }
 
-describe('AI Integration Step 2: Local MCP Bridge & All 15 Tools', () => {
+describe('AI Integration Step 2: Local MCP Bridge & All 18 Tools', () => {
   beforeAll(async () => {
     await preloadPythonRuntime();
   });
@@ -597,6 +597,130 @@ def on_update(self, ctx, dt, collisions, state):
     expect(engine.scene.has('batch_player')).toBe(false);
     expect(engine.scene.getEnvironment().skyPreset).toBe('none');
     expect(engine.scene.getUIWidgets()).toHaveLength(0);
+
+    engine.dispose();
+  });
+
+  it('supports non-blocking async confirmAction, delete_ui_widget, clear_scene, and load_sample', async () => {
+    const engine = new GameEngine({
+      container: {} as HTMLElement,
+      renderer: createMockRenderer(),
+      physics: new SimpleAABBPhysics(),
+      game: new SandboxGame(),
+    });
+    engine.setGame(new SandboxGame());
+
+    const mockSamples = [
+      { id: 'kart-grand-prix', title: 'Blocka Kart GP', category: 'script' },
+    ];
+    const loadSpy = vi.fn(async (sampleId: string, opts?: { autoPlay?: boolean }) => {
+      if (sampleId !== 'kart-grand-prix') return null;
+      return {
+        id: sampleId,
+        title: 'Blocka Kart GP',
+        entityCount: 210,
+        uiWidgetCount: 11,
+        mode: opts?.autoPlay ? ('play' as const) : ('edit' as const),
+      };
+    });
+
+    const opts = {
+      listSamples: () => mockSamples,
+      loadSample: loadSpy,
+    };
+
+    // 1. Non-blocking async confirmAction: read-only get_scene_summary resolves while mutating tool waits
+    let releaseConfirm!: (allowed: boolean) => void;
+    const pendingMutation = executeAIBridgeTool(
+      engine,
+      'set_ui_widget',
+      { widget: { id: 'ui_async', type: 'label', label: 'Async', x: 1, y: 1 } },
+      {
+        ...opts,
+        requireConfirm: true,
+        confirmAction: () =>
+          new Promise<boolean>((resolve) => {
+            releaseConfirm = resolve;
+          }),
+      }
+    );
+    const readWhilePending = await executeAIBridgeTool(engine, 'get_scene_summary', {}, opts);
+    expect(readWhilePending.ok).toBe(true);
+    expect(engine.scene.getUIWidget('ui_async')).toBeUndefined();
+    releaseConfirm(true);
+    const mutationDone = await pendingMutation;
+    expect(mutationDone.ok).toBe(true);
+    expect(engine.scene.getUIWidget('ui_async')).toBeDefined();
+
+    // 2. delete_ui_widget: missing ID fails cleanly without polluting Undo; valid ID deletes & Undo restores
+    const badDel = await executeAIBridgeTool(engine, 'delete_ui_widget', { id: 'missing' }, opts);
+    expect(badDel.ok).toBe(false);
+
+    const okDel = await executeAIBridgeTool(engine, 'delete_ui_widget', { id: 'ui_async' }, opts);
+    expect(okDel.ok).toBe(true);
+    expect((okDel.data as { uiWidgetCount: number }).uiWidgetCount).toBe(0);
+    expect(engine.scene.getUIWidget('ui_async')).toBeUndefined();
+
+    await executeAIBridgeTool(engine, 'undo_last_action', {}, opts);
+    expect(engine.scene.getUIWidget('ui_async')).toBeDefined();
+
+    // 3. apply_batch delete_ui
+    const batchDel = await executeAIBridgeTool(
+      engine,
+      'apply_batch',
+      { ops: [{ op: 'delete_ui', id: 'ui_async' }] },
+      opts
+    );
+    expect(batchDel.ok).toBe(true);
+    expect(engine.scene.getUIWidget('ui_async')).toBeUndefined();
+    await executeAIBridgeTool(engine, 'undo_last_action', {}, opts);
+    expect(engine.scene.getUIWidget('ui_async')).toBeDefined();
+
+    // 4. clear_scene (entities-only keeps UIWidget; all: true clears UIWidget + env + variables)
+    engine.scene.setVariable('score', 50);
+    engine.updateEnvironment({ skyPreset: 'sunset' });
+    const clearEnts = await executeAIBridgeTool(engine, 'clear_scene', { all: false }, opts);
+    expect(clearEnts.ok).toBe(true);
+    expect((clearEnts.data as { entityCount: number; uiWidgetCount: number }).entityCount).toBe(0);
+    expect((clearEnts.data as { entityCount: number; uiWidgetCount: number }).uiWidgetCount).toBe(1);
+
+    await executeAIBridgeTool(engine, 'undo_last_action', {}, opts);
+    expect(engine.scene.getAll().length).toBeGreaterThan(0);
+
+    const clearAll = await executeAIBridgeTool(engine, 'clear_scene', { all: true }, opts);
+    expect(clearAll.ok).toBe(true);
+    expect((clearAll.data as { entityCount: number; uiWidgetCount: number }).entityCount).toBe(0);
+    expect((clearAll.data as { entityCount: number; uiWidgetCount: number }).uiWidgetCount).toBe(0);
+    expect(engine.scene.getEnvironment().skyPreset).toBe('none');
+    expect(engine.scene.getVariable('score')).toBeUndefined();
+
+    await executeAIBridgeTool(engine, 'undo_last_action', {}, opts);
+    expect(engine.scene.getAll().length).toBeGreaterThan(0);
+    expect(engine.scene.getUIWidgets()).toHaveLength(1);
+    expect(engine.scene.getEnvironment().skyPreset).toBe('sunset');
+
+    // 5. load_sample: invalid/empty returns availableSamples, valid loads cleanly
+    const missingSample = await executeAIBridgeTool(
+      engine,
+      'load_sample',
+      { sampleId: 'nonexistent' },
+      opts
+    );
+    expect(missingSample.ok).toBe(false);
+    expect((missingSample.data as { availableSamples: unknown[] }).availableSamples).toEqual(
+      mockSamples
+    );
+
+    const loaded = await executeAIBridgeTool(
+      engine,
+      'load_sample',
+      { sampleId: 'kart-grand-prix', autoPlay: true },
+      opts
+    );
+    expect(loaded.ok).toBe(true);
+    expect(loadSpy).toHaveBeenCalledWith('kart-grand-prix', { autoPlay: true });
+    expect((loaded.data as { entityCount: number; mode: string }).entityCount).toBe(210);
+    expect((loaded.data as { mode: string }).mode).toBe('play');
 
     engine.dispose();
   });

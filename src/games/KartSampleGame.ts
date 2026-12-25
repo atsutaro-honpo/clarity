@@ -598,9 +598,9 @@ def on_update(self, ctx, dt, collisions, state):
             if k.lakitu_grace > 0.0:
                 wall_lim = CONFIG["road_half_width"] + 2.0
             elif k.in_anti_grav:
-                wall_lim = 12.2
+                wall_lim = 11.5
             else:
-                wall_lim = 13.8
+                wall_lim = 12.1
 
             if abs_lat > wall_lim:
                 clamped_lat = wall_lim if proj.lateral > 0 else -wall_lim
@@ -1408,7 +1408,7 @@ export function createKartGrandPrixScene(): SceneJSON {
   addSuburbHouse('SuburbHouse_1', 64, -4, '#ef4444');
   addSuburbHouse('SuburbHouse_2', 78, -22, '#2563eb');
   addSuburbHouse('SuburbHouse_3', 84, -46, '#f97316');
-  addSuburbHouse('SuburbHouse_4', 44, -108, '#16a34a');
+  addSuburbHouse('SuburbHouse_4', 34, -106, '#16a34a');
   addSuburbHouse('SuburbHouse_5', 14, -110, '#ef4444');
   addSuburbHouse('SuburbHouse_6', -14, 96, '#2563eb');
 
@@ -1441,7 +1441,7 @@ export function createKartGrandPrixScene(): SceneJSON {
     [-86, 98, 52, 16],
     [-138, 12, 46, 14],
     [-124, -84, 54, 18],
-    [52, -124, 50, 16],
+    [68, -132, 50, 16],
   ];
   hills.forEach(([hx, hz, hs, hh], i) => {
     if (!isClearOfTrack(hx, hz, ROAD_HALF_WIDTH + hs * 0.25)) return;
@@ -1502,7 +1502,7 @@ export function createKartGrandPrixScene(): SceneJSON {
     [16, 46, 1.1], [28, 36, 1.2], [44, 18, 1.0], [58, 12, 1.3],
     [82, 10, 1.15], [92, -16, 1.25], [96, -34, 1.1], [78, -62, 1.35],
     [52, -16, 1.0], [28, -56, 1.2], [12, -96, 1.3], [-14, -98, 1.15],
-    [42, -104, 1.2], [72, -104, 1.35], [108, -82, 1.4], [142, -48, 1.3],
+    [48, -102, 1.2], [72, -104, 1.35], [108, -82, 1.4], [142, -48, 1.3],
     [144, 18, 1.2], [124, 58, 1.35], [88, 92, 1.3], [46, 98, 1.2],
     [8, 96, 1.15], [-38, 92, 1.3], [-76, 82, 1.25], [-116, 62, 1.35],
     [-124, -12, 1.2], [-108, -58, 1.3], [-82, -74, 1.25], [-46, -104, 1.15],

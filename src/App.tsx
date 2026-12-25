@@ -188,7 +188,63 @@ export const App: React.FC = () => {
   const [pendingAutosave, setPendingAutosave] = useState<AutosaveRecord | null>(null);
   const [lastAutosaveAt, setLastAutosaveAt] = useState<number | null>(null);
   const [consoleLogs, setConsoleLogs] = useState<readonly ConsoleLogEntry[]>([]);
+  const [pendingAIConfirm, setPendingAIConfirm] = useState<{
+    id: number;
+    toolName: string;
+    summaryJa: string;
+    queueLength: number;
+  } | null>(null);
+  const aiConfirmQueueRef = useRef<
+    Array<{
+      id: number;
+      toolName: string;
+      summaryJa: string;
+      resolve: (allowed: boolean) => void;
+    }>
+  >([]);
+  const nextAIConfirmIdRef = useRef(1);
+  const loadTutorialRef = useRef<
+    ((tutorial: TutorialDefinition, options?: { autoPlay?: boolean }) => Promise<void>) | null
+  >(null);
   const autosaveArmedRef = useRef(false);
+
+  const flushAIConfirmUI = useCallback((): void => {
+    const head = aiConfirmQueueRef.current[0];
+    setPendingAIConfirm(
+      head
+        ? {
+            id: head.id,
+            toolName: head.toolName,
+            summaryJa: head.summaryJa,
+            queueLength: aiConfirmQueueRef.current.length,
+          }
+        : null
+    );
+  }, []);
+
+  const resolveCurrentAIConfirm = useCallback(
+    (allowed: boolean): void => {
+      const head = aiConfirmQueueRef.current.shift();
+      if (head) {
+        head.resolve(allowed);
+      }
+      flushAIConfirmUI();
+    },
+    [flushAIConfirmUI]
+  );
+
+  useEffect(() => {
+    if (!pendingAIConfirm) return;
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        resolveCurrentAIConfirm(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [pendingAIConfirm, resolveCurrentAIConfirm]);
 
   const getScene = useCallback(() => engineRef.current?.scene ?? null, []);
 
@@ -338,8 +394,39 @@ export const App: React.FC = () => {
           category: a.category,
           description: a.description,
         })),
-      confirmAction: (_tool, summaryJa) =>
-        typeof window !== 'undefined' ? window.confirm(summaryJa) : false,
+      listSamples: async () => {
+        const { TUTORIAL_SCENES } = await import('./games/TutorialScenes');
+        return TUTORIAL_SCENES.map((t) => ({
+          id: t.id,
+          title: t.title,
+          category: t.category,
+          summary: t.summary,
+        }));
+      },
+      loadSample: async (sampleId, opts) => {
+        const { TUTORIAL_SCENES } = await import('./games/TutorialScenes');
+        const target = TUTORIAL_SCENES.find((t) => t.id === sampleId);
+        if (!target || !loadTutorialRef.current) return null;
+        await loadTutorialRef.current(target, { autoPlay: Boolean(opts?.autoPlay) });
+        const snap = engine.getSnapshot();
+        return {
+          id: target.id,
+          title: target.title,
+          entityCount: snap.entities.length,
+          uiWidgetCount: snap.uiWidgets.length,
+          mode: snap.mode,
+        };
+      },
+      confirmAction: (toolName, summaryJa) =>
+        new Promise<boolean>((resolve) => {
+          aiConfirmQueueRef.current.push({
+            id: nextAIConfirmIdRef.current++,
+            toolName,
+            summaryJa,
+            resolve,
+          });
+          flushAIConfirmUI();
+        }),
     });
     aiBridgeRef.current = aiBridge;
     const unsubBridge = aiBridge.onChange(setAiBridgeState);
@@ -409,6 +496,10 @@ export const App: React.FC = () => {
     });
 
     return () => {
+      while (aiConfirmQueueRef.current.length > 0) {
+        aiConfirmQueueRef.current.shift()?.resolve(false);
+      }
+      setPendingAIConfirm(null);
       unsubHud();
       unsubSnap();
       unsubVars();
@@ -515,10 +606,10 @@ export const App: React.FC = () => {
     return engine.setPhysicsEngine(new SimpleAABBPhysics());
   };
 
-  const handleLoadTutorial = (
+  const handleLoadTutorial = async (
     tutorial: TutorialDefinition,
     options?: { autoPlay?: boolean }
-  ): void => {
+  ): Promise<void> => {
     const engine = engineRef.current;
     if (!engine) return;
     setShowSampleGallery(false);
@@ -548,14 +639,14 @@ export const App: React.FC = () => {
     if (options?.autoPlay) {
       closeAllMobileSheets();
       if (tutorial.recommendedPhysics === 'rapier') {
-        void physicsReady.then(() => {
-          engineRef.current?.play();
-        });
+        await physicsReady;
+        engineRef.current?.play();
       } else {
         engine.play();
       }
     }
   };
+  loadTutorialRef.current = handleLoadTutorial;
 
   const handleSelectPhysics = (key: PhysicsKey): void => {
     void applyPhysicsByKey(key);
@@ -1288,6 +1379,76 @@ export const App: React.FC = () => {
         onOpenVfxStudio={() => setShowVfxStudio(true)}
         onOpenObjectStudio={() => setShowObjectStudio(true)}
       />
+
+      {pendingAIConfirm && (
+        <div
+          role="dialog"
+          aria-modal="false"
+          aria-label="MCP 変更の確認"
+          style={{
+            position: 'fixed',
+            top: 56,
+            right: 16,
+            width: 'min(380px, calc(100vw - 32px))',
+            zIndex: 1200,
+            padding: 14,
+            borderRadius: 10,
+            background: 'rgba(15, 23, 42, 0.96)',
+            border: '1px solid #38bdf8',
+            boxShadow: '0 12px 32px rgba(0, 0, 0, 0.5)',
+            color: '#e2e8f0',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <span style={{ fontSize: 13, fontWeight: 700, color: '#7dd3fc' }}>
+              🤖 AI (MCP) 変更の確認
+            </span>
+            <span style={{ fontSize: 11, color: '#94a3b8' }}>
+              {pendingAIConfirm.toolName}
+              {pendingAIConfirm.queueLength > 1 ? ` (+${pendingAIConfirm.queueLength - 1})` : ''}
+            </span>
+          </div>
+          <div style={{ fontSize: 12.5, lineHeight: 1.5, color: '#f1f5f9' }}>
+            {pendingAIConfirm.summaryJa}
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <button
+              type="button"
+              onClick={() => resolveCurrentAIConfirm(false)}
+              style={{
+                padding: '6px 12px',
+                borderRadius: 6,
+                border: '1px solid #475569',
+                background: '#1e293b',
+                color: '#cbd5e1',
+                fontSize: 12,
+                cursor: 'pointer',
+              }}
+            >
+              キャンセル (Esc)
+            </button>
+            <button
+              type="button"
+              onClick={() => resolveCurrentAIConfirm(true)}
+              style={{
+                padding: '6px 12px',
+                borderRadius: 6,
+                border: '1px solid #38bdf8',
+                background: '#0284c7',
+                color: '#f8fafc',
+                fontSize: 12,
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              実行する
+            </button>
+          </div>
+        </div>
+      )}
 
       <HelpTooltipLayer />
     </div>

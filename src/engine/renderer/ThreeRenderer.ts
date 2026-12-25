@@ -434,9 +434,9 @@ export class ThreeRenderer implements IRenderer {
     this.renderPass = new RenderPass(this.threeScene, this.activeCamera);
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(this.width, this.height),
-      0.38,
-      0.35,
-      0.96
+      0.34,
+      0.32,
+      1.15
     );
     this.bloomPass.enabled = this.bloomEnabled;
     const outputPass = new OutputPass();

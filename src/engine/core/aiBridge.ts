@@ -46,11 +46,31 @@ export interface AIBridgeStateSnapshot {
   recentActivities: readonly AIBridgeActivityEntry[];
 }
 
+export interface AISampleEntry {
+  id: string;
+  title: string;
+  category: string;
+  summary?: string;
+}
+
+export interface AILoadSampleResult {
+  id: string;
+  title: string;
+  entityCount: number;
+  uiWidgetCount: number;
+  mode: 'edit' | 'play';
+}
+
 export interface AIBridgeToolOptions {
   resolveAsset?: (assetId: string, x: number, y: number, z: number) => CreateEntityOptions[] | null;
   listAssets?: () => readonly AISpecAssetEntry[];
+  listSamples?: () => Promise<readonly AISampleEntry[]> | readonly AISampleEntry[];
+  loadSample?: (
+    sampleId: string,
+    options?: { autoPlay?: boolean }
+  ) => Promise<AILoadSampleResult | null> | AILoadSampleResult | null;
   requireConfirm?: boolean;
-  confirmAction?: (toolName: string, summaryJa: string) => boolean;
+  confirmAction?: (toolName: string, summaryJa: string) => boolean | Promise<boolean>;
 }
 
 const MUTATING_TOOLS = new Set([
@@ -59,7 +79,10 @@ const MUTATING_TOOLS = new Set([
   'delete_entity',
   'set_entity_script',
   'set_ui_widget',
+  'delete_ui_widget',
   'set_environment',
+  'clear_scene',
+  'load_sample',
   'apply_batch',
   'undo_last_action',
 ]);
@@ -71,6 +94,7 @@ const BATCH_OP_TO_TOOL: Record<string, string> = {
   delete: 'delete_entity',
   set_script: 'set_entity_script',
   set_ui: 'set_ui_widget',
+  delete_ui: 'delete_ui_widget',
   set_environment: 'set_environment',
 };
 
@@ -332,8 +356,8 @@ export function isLocalhostWebSocketUrl(rawUrl: string): boolean {
 }
 
 /**
- * 外部 AI (MCP) から受け取った 15 種の AI 制作・検証ツール要求を、
- * 安全ゲート（Python AST / Scene スキーマ / Undo 記録 / 任意確認）経由で実行する。
+ * 外部 AI (MCP) から受け取った 18 種の AI 制作・検証ツール要求を、
+ * 安全ゲート（Python AST / Scene スキーマ / Undo 記録 / 非ブロッキング確認）経由で実行する。
  */
 export async function executeAIBridgeTool(
   engine: GameEngine,
@@ -342,7 +366,7 @@ export async function executeAIBridgeTool(
   options: AIBridgeToolOptions = {}
 ): Promise<AIBridgeToolResult> {
   if (options.requireConfirm && MUTATING_TOOLS.has(name) && options.confirmAction) {
-    const allowed = options.confirmAction(
+    const allowed = await options.confirmAction(
       name,
       `外部 AI がツール「${name}」でシーンまたはスクリプトを変更しようとしています。実行しますか？（Undo で戻せます）`
     );
@@ -605,6 +629,70 @@ export async function executeAIBridgeTool(
       return { ok: true, data: { widgetId: created.id, action: 'added' } };
     }
 
+    case 'delete_ui_widget': {
+      const id = typeof args.id === 'string' ? args.id.trim() : '';
+      if (!id) {
+        return { ok: false, error: '削除する UIWidget の id を指定してください。' };
+      }
+      if (!engine.scene.getUIWidget(id)) {
+        return { ok: false, error: `対象 UIWidget が見つかりません: "${id}"` };
+      }
+      engine.removeUIWidget(id);
+      return {
+        ok: true,
+        data: {
+          deletedId: id,
+          uiWidgetCount: engine.scene.getUIWidgets().length,
+          ...(includeSummary ? { summary: getSceneSummary(engine.scene) } : {}),
+        },
+      };
+    }
+
+    case 'clear_scene': {
+      const all = args.all === true;
+      engine.clearScene({ all });
+      return {
+        ok: true,
+        data: {
+          clearedAll: all,
+          entityCount: engine.scene.getAll().length,
+          uiWidgetCount: engine.scene.getUIWidgets().length,
+          ...(includeSummary ? { summary: getSceneSummary(engine.scene) } : {}),
+        },
+      };
+    }
+
+    case 'load_sample': {
+      if (!options.loadSample) {
+        return { ok: false, error: 'サンプルローダーが未設定です。' };
+      }
+      const sampleId = typeof args.sampleId === 'string' ? args.sampleId.trim() : '';
+      if (!sampleId) {
+        const availableSamples = options.listSamples ? await options.listSamples() : [];
+        return {
+          ok: false,
+          error: 'sampleId を指定してください。',
+          data: { availableSamples },
+        };
+      }
+      const loaded = await options.loadSample(sampleId, { autoPlay: args.autoPlay === true });
+      if (!loaded) {
+        const availableSamples = options.listSamples ? await options.listSamples() : [];
+        return {
+          ok: false,
+          error: `サンプルが見つかりません: "${sampleId}"`,
+          data: { availableSamples },
+        };
+      }
+      return {
+        ok: true,
+        data: {
+          ...loaded,
+          ...(includeSummary ? { summary: getSceneSummary(engine.scene) } : {}),
+        },
+      };
+    }
+
     case 'set_environment': {
       const parsed = parseEnvironmentPatch(args.environment, engine.scene.getEnvironment());
       if (!parsed.patch) {
@@ -661,6 +749,8 @@ export async function executeAIBridgeTool(
             const subRes = await executeAIBridgeTool(engine, item.toolName, item.opArgs, {
               resolveAsset: options.resolveAsset,
               listAssets: options.listAssets,
+              listSamples: options.listSamples,
+              loadSample: options.loadSample,
               requireConfirm: false,
             });
             if (!subRes.ok) {
@@ -1162,6 +1252,8 @@ export class ClarityAIBridgeClient {
     const result = await executeAIBridgeTool(this.engine, msg.tool, msg.args ?? {}, {
       resolveAsset: this.options.resolveAsset,
       listAssets: this.options.listAssets,
+      listSamples: this.options.listSamples,
+      loadSample: this.options.loadSample,
       requireConfirm: this.requireConfirm,
       confirmAction: this.options.confirmAction,
     });

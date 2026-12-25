@@ -1513,10 +1513,15 @@ export class GameEngine {
     return removed;
   }
 
-  clearScene(): void {
+  clearScene(options?: { all?: boolean }): void {
     this.pushHistory();
     this.clearSelectionState();
-    this.scene.clear();
+    if (options?.all) {
+      this.scene.clearAll();
+      this.syncCustomAudioFromEnvironment();
+    } else {
+      this.scene.clear();
+    }
     this.particles.clear();
     this.physics.reset?.();
     this.lastEntitySignature = this.computeEntitySignature();

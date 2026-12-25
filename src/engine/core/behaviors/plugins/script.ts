@@ -1,5 +1,6 @@
 import { type Entity, getComponent } from '../../Entity';
 import { type ScriptBehavior, ScriptRuntime } from '../../ScriptRuntime';
+import { hasTransformChanged, snapshotTransform } from '../shared';
 import type { BehaviorPlugin } from '../types';
 
 export function createScriptPlugin(): BehaviorPlugin {
@@ -29,6 +30,8 @@ export function createScriptPlugin(): BehaviorPlugin {
       for (const ent of scriptEntities) {
         const script = getComponent<ScriptBehavior>(ent, 'script');
         if (!script) continue;
+        // isStatic 親 Entity を Script で直接動かした場合も子パーツ（例: Driver Helmet）を追従させる
+        const prevTransform = ent.isStatic ? snapshotTransform(ent.transform) : null;
         scriptRuntime.stepEntity(
           ent,
           script,
@@ -37,6 +40,10 @@ export function createScriptPlugin(): BehaviorPlugin {
           collisions,
           collisionMap.get(ent.id) ?? []
         );
+        if (prevTransform && hasTransformChanged(prevTransform, ent.transform)) {
+          ctx.scene.propagateParentTransformDelta(ent.id, prevTransform, ent.transform);
+          ent.physicsDirty = true;
+        }
       }
     },
   };

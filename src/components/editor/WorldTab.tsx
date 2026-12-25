@@ -120,7 +120,18 @@ export const WorldTab: React.FC<WorldTabProps> = React.memo(
     const [showGlossary, setShowGlossary] = useState(false);
     const [mcpUrl, setMcpUrl] = useState('ws://127.0.0.1:4175');
     const [mcpToken, setMcpToken] = useState('');
-    const [mcpRequireConfirm, setMcpRequireConfirm] = useState(true);
+    const [mcpRequireConfirm, setMcpRequireConfirm] = useState<boolean>(() => {
+      try {
+        if (typeof window !== 'undefined') {
+          const saved = window.localStorage.getItem('clarity_mcp_require_confirm_v1');
+          if (saved === '0') return false;
+          if (saved === '1') return true;
+        }
+      } catch {
+        // localStorage 利用不可環境では既定値（確認あり）を使用
+      }
+      return true;
+    });
     const [showDiffDetails, setShowDiffDetails] = useState(true);
     const [replayTimeline, setReplayTimeline] = useState<SceneJSON[] | null>(null);
     const [replayIndex, setReplayIndex] = useState(0);
@@ -1354,6 +1365,13 @@ export const WorldTab: React.FC<WorldTabProps> = React.memo(
                 onChange={(e) => {
                   const next = e.target.checked;
                   setMcpRequireConfirm(next);
+                  try {
+                    if (typeof window !== 'undefined') {
+                      window.localStorage.setItem('clarity_mcp_require_confirm_v1', next ? '1' : '0');
+                    }
+                  } catch {
+                    // ignore storage errors
+                  }
                   onSetAIBridgeConfirm?.(next);
                 }}
               />

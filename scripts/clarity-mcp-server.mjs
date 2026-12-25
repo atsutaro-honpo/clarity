@@ -151,6 +151,58 @@ const MCP_TOOLS = [
     },
   },
   {
+    name: 'delete_ui_widget',
+    description: '指定 ID の UIWidget を削除する（Undo 記録付き）。',
+    inputSchema: {
+      type: 'object',
+      required: ['id'],
+      properties: {
+        id: { type: 'string' },
+        includeSummary: {
+          type: 'boolean',
+          description: '応答に全 scene summary を含めるか（デフォルト false、全体確認は get_scene_summary を推奨）',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'clear_scene',
+    description: '現在のシーンの Entity を一括消去する。all: true で UIWidget・変数・環境設定もリセット（Undo 記録付き）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        all: {
+          type: 'boolean',
+          description: 'true の場合は UIWidget・変数・環境も初期状態へ戻す（デフォルト false）',
+        },
+        includeSummary: {
+          type: 'boolean',
+          description: '応答に全 scene summary を含めるか（デフォルト false、全体確認は get_scene_summary を推奨）',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'load_sample',
+    description:
+      '内蔵サンプル（例: kart-grand-prix, br-battle-royale, native-blockacraft, open-world-first-game 等）をそのまま読み込む。未知または空の sampleId を渡すと利用可能な一覧を返す。',
+    inputSchema: {
+      type: 'object',
+      required: ['sampleId'],
+      properties: {
+        sampleId: { type: 'string', description: '例: kart-grand-prix, br-battle-royale, open-world-first-game' },
+        autoPlay: { type: 'boolean', description: '読み込み後に自動で Play モードへ入るか（デフォルト false）' },
+        includeSummary: {
+          type: 'boolean',
+          description: '応答に全 scene summary を含めるか（デフォルト false、全体確認は get_scene_summary を推奨）',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'set_environment',
     description:
       'シーン環境（backgroundColor / skyPreset / bgmPreset / fogEnabled / fogColor / fogNear / fogFar / ambientIntensity）を更新する（Undo 記録付き）。',
@@ -179,14 +231,14 @@ const MCP_TOOLS = [
   {
     name: 'apply_batch',
     description:
-      'spawn / update / delete / set_script / set_ui / set_environment の複数操作（最大 50 件）を 1 回の Undo 履歴・失敗時自動ロールバック付きでアトミック実行する。',
+      'spawn / update / delete / set_script / set_ui / delete_ui / set_environment の複数操作（最大 50 件）を 1 回の Undo 履歴・失敗時自動ロールバック付きでアトミック実行する。',
     inputSchema: {
       type: 'object',
       required: ['ops'],
       properties: {
         ops: {
           type: 'array',
-          description: '各要素は { op: "spawn"|"update"|"delete"|"set_script"|"set_ui"|"set_environment", ...対応ツール引数 }',
+          description: '各要素は { op: "spawn"|"update"|"delete"|"set_script"|"set_ui"|"delete_ui"|"set_environment", ...対応ツール引数 }',
           items: { type: 'object' },
         },
         includeSummary: {

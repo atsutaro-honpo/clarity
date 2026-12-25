@@ -37,6 +37,7 @@ def on_start(self, ctx, state):
     state.road_half = 8.0
     state.yaw = self.transform.rotationY or 0.0
     state.up = {"x": 0.0, "y": 1.0, "z": 0.0}
+    state.boost_pads = ctx.scene.find_by_tag("boostpad")
 
     road = next(
         (
@@ -105,7 +106,7 @@ def on_update(self, ctx, dt, collisions, state):
             ctx.sound.play_tone(340, 880, 0.2, "sawtooth", 0.14)
         state.drift = 0.0
 
-    turn_rate = 2.6 if drift_hold else 1.9
+    turn_rate = 2.05 if drift_hold else 1.85
     speed_factor = min(1.0, abs(state.speed) / 8.0)
     state.yaw -= steer * turn_rate * speed_factor * dt
 
@@ -121,20 +122,29 @@ def on_update(self, ctx, dt, collisions, state):
         s = proj.sample
         lim = state.road_half - 1.1
         lat = max(-lim, min(lim, proj.lateral))
+        if abs(proj.lateral) > lim:
+            track_yaw = math.atan2(-s.tx, -s.tz)
+            diff = ((track_yaw - state.yaw + math.pi) % (math.pi * 2.0)) - math.pi
+            state.yaw += diff * min(1.0, dt * 7.0)
+            fx = -math.sin(state.yaw)
+            fz = -math.cos(state.yaw)
+            if state.speed > 16.0:
+                state.speed *= max(0.88, 1.0 - dt * 1.8)
         nx = s.x + s.rx * lat + s.ux * 0.6
         ny = s.y + s.ry * lat + s.uy * 0.6
         nz = s.z + s.rz * lat + s.uz * 0.6
         dot = fx * s.ux + fz * s.uz
         pfx, pfy, pfz = fx - dot * s.ux, -dot * s.uy, fz - dot * s.uz
         pl = math.hypot(pfx, pfy, pfz) or 1.0
-        rx = s.uy * (pfz / pl) - s.uz * (pfy / pl)
-        ry = s.uz * (pfx / pl) - s.ux * (pfz / pl)
-        rz = s.ux * (pfy / pl) - s.uy * (pfx / pl)
+        pfx, pfy, pfz = pfx / pl, pfy / pl, pfz / pl
+        rx = pfy * s.uz - pfz * s.uy
+        ry = pfz * s.ux - pfx * s.uz
+        rz = pfx * s.uy - pfy * s.ux
         rl = math.hypot(rx, ry, rz) or 1.0
         eul = basis_to_euler_xyz(
             rx / rl, ry / rl, rz / rl,
             s.ux, s.uy, s.uz,
-            pfx / pl, pfy / pl, pfz / pl,
+            pfx, pfy, pfz,
         )
         self.transform.rotationX = eul.rotation_x
         self.transform.rotationY = eul.rotation_y
@@ -142,6 +152,27 @@ def on_update(self, ctx, dt, collisions, state):
         state.up = {"x": s.ux, "y": s.uy, "z": s.uz}
     else:
         self.transform.rotationY = state.yaw
+
+    for pad in state.boost_pads:
+        pt = pad.transform
+        dx = nx - pt.x
+        dy = ny - pt.y
+        dz = nz - pt.z
+        if abs(dy) > 2.2:
+            continue
+        ang = pt.rotationY or 0.0
+        ca = math.cos(ang)
+        sa = math.sin(ang)
+        lx = dx * ca - dz * sa
+        lz = dx * sa + dz * ca
+        hw = (pt.width or 4.0) * 0.5 + 0.9
+        hd = (pt.depth or 6.0) * 0.5 + 0.9
+        if abs(lx) <= hw and abs(lz) <= hd:
+            if state.boost_t < 0.7:
+                ctx.sound.play_tone(340, 880, 0.2, "sawtooth", 0.14)
+            state.boost_t = max(state.boost_t, 0.9)
+            state.speed = max(state.speed, 44.0)
+            break
 
     self.transform.x = nx
     self.transform.y = ny
