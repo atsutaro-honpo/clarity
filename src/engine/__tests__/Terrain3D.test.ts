@@ -6,8 +6,12 @@ import {
   SimpleAABBPhysics,
   RapierPhysics,
   buildTerrainMesh,
+  clampCameraAboveTerrain,
+  computeMinimapPlot,
+  computeOpenWorldCameraFar,
   createDefaultTerrainConfig,
   createEntity,
+  createUIWidget,
   diagnoseScene,
   disposeTerrainRig,
   executeAIBridgeTool,
@@ -21,10 +25,14 @@ import {
   sampleTerrainLocalHeight,
   sampleTerrainNormal,
   validateSceneJSON,
+  type CameraPose,
+  type GameContext,
   type IRenderer,
 } from '../index';
+import { ChaseCameraRunner } from '../core/behaviors/plugins/chaseCamera';
 import { getAssetById } from '../../games/AssetCatalog';
 import { SandboxGame } from '../../games/SandboxGame';
+import { createOpenWorldHighlandsQuestScene } from '../../games/scenes/OpenWorldQuestScene';
 
 function createNullRenderer(): IRenderer {
   return {
@@ -468,4 +476,146 @@ describe('terrain3d heightmap math, physics, raycast, Rapier, mesh, and AI schem
     expect(batchRes.ok).toBe(true);
     expect(engine.scene.findByTag('coin').length).toBe(8);
   });
+
+  it('prevents camera clipping into terrain3d slopes and computes open-world far plane dynamically', () => {
+    // 1. Direct floor clamping & null-outside-terrain passthrough
+    expect(clampCameraAboveTerrain(0, 10, 0, () => 4, { minClearance: 1.2 })).toBe(10);
+    expect(clampCameraAboveTerrain(0, 3, 0, () => 6, { minClearance: 1.2 })).toBeCloseTo(7.2, 5);
+    expect(clampCameraAboveTerrain(500, -5, 500, () => null, { minClearance: 1.2 })).toBe(-5);
+
+    // 2. Intermediate hill crest between target (z=0, y=1) and camera (z=10, y=3)
+    const crestSampler = (_x: number, z: number): number => (z >= 4 && z <= 8 ? 5 : 0);
+    const liftedY = clampCameraAboveTerrain(0, 3, 10, crestSampler, {
+      minClearance: 1.2,
+      target: { x: 0, y: 1, z: 0 },
+      crestClearance: 0.5,
+      maxCrestLift: 12,
+    });
+    expect(liftedY).toBeGreaterThan(8);
+    expect(liftedY).toBeLessThanOrEqual(15);
+
+    // 3. computeOpenWorldCameraFar preserves small FPS far and expands for 360m-420m terrains
+    const boxOnly = [
+      createEntity({
+        id: 'floor',
+        transform: { x: 0, y: 0, z: 0, width: 40, height: 1, depth: 40 },
+        isStatic: true,
+      }),
+    ];
+    expect(computeOpenWorldCameraFar(boxOnly, 220, false, 0)).toBe(220);
+    expect(computeOpenWorldCameraFar(boxOnly, 220, true, 240)).toBeGreaterThanOrEqual(380);
+
+    const alpineTerrain = createTestTerrain({ width: 420, depth: 420, heightScale: 34 });
+    const fpsFar = computeOpenWorldCameraFar([alpineTerrain], 220, true, 240);
+    expect(fpsFar).toBeGreaterThanOrEqual(750);
+    expect(fpsFar).toBeLessThanOrEqual(2400);
+
+    // 4. ChaseCameraRunner stays above steep rising hills behind the player
+    const scene = new Scene();
+    const hillTerrain = createTestTerrain({
+      seed: 99,
+      width: 240,
+      depth: 240,
+      heightScale: 28,
+      flatCenterRadius: 0,
+    });
+    scene.add(hillTerrain);
+
+    // Find a spot where z + 10 (behind a player facing -Z with rotationY = 0) rises steeply above player ground
+    let testX = 0;
+    let testZ = 0;
+    let bestSlopeRise = -Infinity;
+    for (let x = -80; x <= 80; x += 8) {
+      for (let z = -80; z <= 60; z += 8) {
+        const hPlayer = sampleTerrainHeight(hillTerrain, x, z)!;
+        const hBehind = sampleTerrainHeight(hillTerrain, x, z + 10)!;
+        if (hBehind - hPlayer > bestSlopeRise) {
+          bestSlopeRise = hBehind - hPlayer;
+          testX = x;
+          testZ = z;
+        }
+      }
+    }
+    expect(bestSlopeRise).toBeGreaterThan(5);
+
+    const hAtPlayer = sampleTerrainHeight(hillTerrain, testX, testZ)!;
+    const player = scene.add(
+      createEntity({
+        id: 'player_chase',
+        tag: 'player',
+        transform: { x: testX, y: hAtPlayer + 1, z: testZ, width: 1, height: 2, depth: 1, rotationY: 0 },
+        components: {
+          chaseCamera: { distance: 10, height: 3, lookAhead: 6, stiffness: 10 },
+        },
+      }),
+    );
+
+    const runner = new ChaseCameraRunner();
+    let lastPose: CameraPose | null = null;
+    const mockCtx = {
+      scene,
+      input: { isDown: () => false },
+      getTerrainHeight: (x: number, z: number) => sampleSceneTerrainHeight(scene.getAll(), x, z)?.y ?? null,
+      setCameraPose: (pose: CameraPose | null) => {
+        lastPose = pose;
+      },
+    } as unknown as GameContext;
+
+    // Step several frames while player moves downhill
+    for (let step = 0; step < 12; step++) {
+      player.transform.z -= 1.2;
+      player.transform.y = sampleTerrainHeight(hillTerrain, player.transform.x, player.transform.z)! + 1;
+      runner.update(mockCtx, 1 / 60);
+      expect(lastPose).not.toBeNull();
+      const groundAtCam = sampleTerrainHeight(hillTerrain, lastPose!.x, lastPose!.z)!;
+      expect(lastPose!.y).toBeGreaterThanOrEqual(groundAtCam + 1.19);
+    }
+  });
+
+  it('computes open-world radar & overview minimap plots with terrain elevation grid, heading, and rim-clamped landmarks', () => {
+    const questJson = createOpenWorldHighlandsQuestScene();
+    const scene = new Scene();
+    scene.fromJSON(questJson);
+
+    const radarWidget = scene.getUIWidgets().find((w) => w.type === 'minimap');
+    expect(radarWidget).toBeDefined();
+
+    // Auto/Radar mode centers on player, builds elevation grid, and clamps distant goal to rim
+    const plot = computeMinimapPlot(scene, radarWidget!);
+    expect(plot.mode).toBe('radar');
+    expect(plot.hasTerrain).toBe(true);
+    expect(plot.terrainCells.length).toBe(144);
+    expect(plot.playerCoords).toEqual({ x: 0, y: 1, z: 6 });
+
+    const playerMarker = plot.markers.find((m) => m.isPlayer);
+    expect(playerMarker).toBeDefined();
+    expect(playerMarker!.x).toBeCloseTo(50, 1);
+    expect(playerMarker!.y).toBeCloseTo(50, 1);
+    // rotationY = Math.PI faces North (-Z) => headingDeg = 0
+    expect(Math.abs(playerMarker!.headingDeg ?? 999)).toBeLessThan(1);
+
+    // Summit Sanctuary Goal is at (0, -118), distance 124m > radarRange 110m => clamped to north rim
+    const goalMarker = plot.markers.find((m) => m.id === 'ow_sanctuary_goal');
+    expect(goalMarker).toBeDefined();
+    expect(goalMarker!.kind).toBe('landmark');
+    expect(goalMarker!.clamped).toBe(true);
+    expect(goalMarker!.y).toBeCloseTo(7, 1);
+
+    // Nearby enemies and coins are plotted inside the radar
+    expect(plot.markers.some((m) => m.kind === 'marker')).toBe(true);
+    expect(plot.markers.some((m) => m.kind === 'collectible')).toBe(true);
+
+    // Explicit overview mode frames the full terrain3d bounds
+    const overviewWidget = createUIWidget({
+      type: 'minimap',
+      minimapMode: 'overview',
+      playerTag: 'player',
+      markerTag: 'enemy',
+    });
+    const overviewPlot = computeMinimapPlot(scene, overviewWidget);
+    expect(overviewPlot.mode).toBe('overview');
+    expect(overviewPlot.terrainBoundsRect).toBeDefined();
+    expect(overviewPlot.terrainCells.length).toBeGreaterThan(100);
+  });
 });
+

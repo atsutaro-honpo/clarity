@@ -294,41 +294,93 @@ export const UITab: React.FC<UITabProps> = React.memo(
             )}
 
             {w.type === 'minimap' && (
-              <div style={rowStyle}>
-                <label style={labelStyle}>
-                  Track Tag
-                  <input
-                    type="text"
-                    style={inputStyle}
-                    value={w.trackTag ?? 'road'}
-                    onChange={(e) =>
-                      onUpdateUIWidget(w.id, { trackTag: e.target.value.trim() || 'road' })
-                    }
-                  />
-                </label>
-                <label style={labelStyle}>
-                  Player Tag
-                  <input
-                    type="text"
-                    style={inputStyle}
-                    value={w.playerTag ?? 'player'}
-                    onChange={(e) =>
-                      onUpdateUIWidget(w.id, { playerTag: e.target.value.trim() || 'player' })
-                    }
-                  />
-                </label>
-                <label style={labelStyle}>
-                  Marker Tag
-                  <input
-                    type="text"
-                    style={inputStyle}
-                    value={w.markerTag ?? 'ai_kart'}
-                    onChange={(e) =>
-                      onUpdateUIWidget(w.id, { markerTag: e.target.value.trim() || 'ai_kart' })
-                    }
-                  />
-                </label>
-              </div>
+              <>
+                <div style={rowStyle}>
+                  <label style={labelStyle}>
+                    Mode
+                    <select
+                      style={inputStyle}
+                      value={w.minimapMode ?? 'auto'}
+                      onChange={(e) =>
+                        onUpdateUIWidget(w.id, {
+                          minimapMode: e.target.value as 'auto' | 'overview' | 'radar',
+                        })
+                      }
+                    >
+                      <option value="auto">自動 (地形はレーダー)</option>
+                      <option value="radar">レーダー (プレイヤー中心)</option>
+                      <option value="overview">全体俯瞰</option>
+                    </select>
+                  </label>
+                  <label style={labelStyle}>
+                    Radar Range (m)
+                    <input
+                      type="number"
+                      min={20}
+                      max={500}
+                      step={10}
+                      style={inputStyle}
+                      value={w.radarRange ?? 90}
+                      onChange={(e) =>
+                        onUpdateUIWidget(w.id, {
+                          radarRange: Math.max(20, Math.min(500, parseNum(e.target.value, 90))),
+                        })
+                      }
+                    />
+                  </label>
+                </div>
+                <div style={rowStyle}>
+                  <label style={labelStyle}>
+                    Track Tag
+                    <input
+                      type="text"
+                      style={inputStyle}
+                      value={w.trackTag ?? 'road'}
+                      onChange={(e) =>
+                        onUpdateUIWidget(w.id, { trackTag: e.target.value.trim() || 'road' })
+                      }
+                    />
+                  </label>
+                  <label style={labelStyle}>
+                    Player Tag
+                    <input
+                      type="text"
+                      style={inputStyle}
+                      value={w.playerTag ?? 'player'}
+                      onChange={(e) =>
+                        onUpdateUIWidget(w.id, { playerTag: e.target.value.trim() || 'player' })
+                      }
+                    />
+                  </label>
+                </div>
+                <div style={rowStyle}>
+                  <label style={labelStyle}>
+                    Marker Tag
+                    <input
+                      type="text"
+                      style={inputStyle}
+                      value={w.markerTag ?? 'ai_kart'}
+                      onChange={(e) =>
+                        onUpdateUIWidget(w.id, { markerTag: e.target.value.trim() || 'ai_kart' })
+                      }
+                    />
+                  </label>
+                  <label style={labelStyle}>
+                    Landmark Tag
+                    <input
+                      type="text"
+                      style={inputStyle}
+                      placeholder="空欄で goal/beacon 自動"
+                      value={w.landmarkTag ?? ''}
+                      onChange={(e) =>
+                        onUpdateUIWidget(w.id, {
+                          landmarkTag: e.target.value.trim() || undefined,
+                        })
+                      }
+                    />
+                  </label>
+                </div>
+              </>
             )}
 
             {(w.type === 'bar' || w.type === 'label') && (

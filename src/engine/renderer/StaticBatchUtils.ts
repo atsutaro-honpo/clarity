@@ -42,6 +42,7 @@ export function getStaticBatchBucket(entity: Entity): StaticBatchBucketSpec | nu
   const r = entity.renderable;
   if (r.visible === false) return null;
   if (r.blockPreset) return null;
+  if (r.visualPreset) return null;
   if (r.textureUrl || r.modelUrl || r.spriteSheet) return null;
   if (r.roundness !== undefined && r.roundness > 0) return null;
   if (r.opacity !== undefined && r.opacity < 0.999) return null;

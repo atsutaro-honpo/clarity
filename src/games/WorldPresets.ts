@@ -7,6 +7,7 @@ import {
   createDefaultBehavior,
   createDefaultTerrainConfig,
   createEntity,
+  createUIWidget,
   generateTerrainScatterPoints,
   sampleTerrainHeight,
   serializeEntity,
@@ -1121,9 +1122,29 @@ export function createWorldPresetScene(
   }
 
   const timePreset = getTimeOfDayPreset(timeOfDay);
+  const isOpenWorld = biome.startsWith('open_world_');
   return {
     version: 2,
     environment: { ...timePreset.environment },
     entities: entities.map(serializeEntity),
+    ...(isOpenWorld
+      ? {
+          uiWidgets: [
+            createUIWidget({
+              id: `${biome}_radar`,
+              type: 'minimap',
+              label: 'Terrain Radar',
+              x: 82,
+              y: 12,
+              color: 'rgba(15, 23, 42, 0.84)',
+              minimapMode: 'radar',
+              radarRange: 115,
+              trackTag: 'road',
+              playerTag: 'player',
+              markerTag: 'enemy',
+            }),
+          ],
+        }
+      : {}),
   };
 }

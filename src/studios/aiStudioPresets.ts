@@ -4,6 +4,7 @@ import {
   type SceneJSON,
   normalizeCharacterAppearance,
 } from '../engine';
+import { createOpenWorldHighlandsQuestScene } from '../games/scenes/OpenWorldQuestScene';
 
 export interface AIStudioBlueprint {
   id: string;
@@ -761,5 +762,15 @@ export const AI_STUDIO_BLUEPRINTS: readonly AIStudioBlueprint[] = [
         },
       ],
     },
+  },
+  {
+    id: 'open_world_dino_frontier',
+    emoji: '⛰️',
+    title: '広大ハイランド恐竜探索',
+    subtitle: '360mの連続起伏マップ＋地形スナップ森・恐竜3体・標高レーダーミニマップのオープンワールド',
+    badge: 'terrain3d + Radar + Python',
+    promptHintJa: '360mの広大な起伏ハイトマップ地形(terrain3d)に木と岩を自動配置し、恐竜をかわしながらレーダーミニマップで5つのレリックと山頂ゴールを目指すオープンワールドを作って',
+    visuals: { bloomEnabled: true, realisticWater: true, realisticEnvironment: true },
+    scene: createOpenWorldHighlandsQuestScene(),
   },
 ];

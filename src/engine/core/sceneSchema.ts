@@ -75,6 +75,7 @@ export const VALID_CHARACTER_FACE_STYLES = new Set([
   'visor',
   'cyclops',
   'cat',
+  'skull',
 ]);
 export const VALID_CHARACTER_HAT_STYLES = new Set([
   'none',
@@ -640,6 +641,25 @@ export function validateSceneJSON(
             path: `${wPath}.hotbarMode`,
             code: 'invalid_hotbar_mode',
             message: `hotbarMode は "voxel" または "build" である必要があります。`,
+          });
+        }
+        if (
+          w.minimapMode !== undefined &&
+          w.minimapMode !== 'auto' &&
+          w.minimapMode !== 'overview' &&
+          w.minimapMode !== 'radar'
+        ) {
+          errors.push({
+            path: `${wPath}.minimapMode`,
+            code: 'invalid_minimap_mode',
+            message: `minimapMode は "auto" / "overview" / "radar" のいずれかである必要があります。`,
+          });
+        }
+        if (w.radarRange !== undefined && (!isFiniteNumber(w.radarRange) || w.radarRange <= 0)) {
+          errors.push({
+            path: `${wPath}.radarRange`,
+            code: 'invalid_radar_range',
+            message: `radarRange は 0 より大きい有限数値である必要があります。`,
           });
         }
       }

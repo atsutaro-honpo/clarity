@@ -38,6 +38,7 @@ const FACE_OPTIONS: ReadonlyArray<readonly [CharacterFaceStyle, string]> = [
   ['visor', 'サイバー (Visor)'],
   ['cyclops', 'ひとつ目 (Cyclops)'],
   ['cat', 'ネコ顔 (Cat)'],
+  ['skull', 'がいこつ (Skull)'],
 ];
 
 const HAT_OPTIONS: ReadonlyArray<readonly [CharacterHatStyle, string]> = [

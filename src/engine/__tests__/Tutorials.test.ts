@@ -14,8 +14,8 @@ describe('TUTORIAL_SCENES integrity', () => {
     await preloadPythonRuntime();
   });
 
-  it('validates all 24 tutorials follow STEP 1-4 roadmap and build valid scenes with valid Python scripts', () => {
-    expect(TUTORIAL_SCENES).toHaveLength(24);
+  it('validates all 25 tutorials follow STEP 1-4 roadmap and build valid scenes with valid Python scripts', () => {
+    expect(TUTORIAL_SCENES).toHaveLength(25);
     expect(TUTORIAL_SCENES[0].id).toBe('open-world-first-game');
 
     const validCategories = new Set(TUTORIAL_CATEGORIES.map((c) => c.key));
@@ -45,7 +45,41 @@ describe('TUTORIAL_SCENES integrity', () => {
           expect(targets.every((t) => Boolean(t.components.health))).toBe(true);
         }
         if (tut.id === 'native-blockacraft') {
-          expect(scene.findByTag('voxel').length).toBeGreaterThanOrEqual(1000);
+          const voxels = scene.findByTag('voxel');
+          expect(voxels.length).toBeGreaterThanOrEqual(2500);
+          const usedPresets = new Set(voxels.map((v) => v.renderable.blockPreset).filter(Boolean));
+          for (const required of [
+            'stone_brick',
+            'mossy_cobble',
+            'brick',
+            'obsidian',
+            'diamond_ore',
+            'gold_ore',
+            'bookshelf',
+            'lava',
+            'snow',
+          ]) {
+            expect(usedPresets.has(required as never), `missing voxel preset ${required}`).toBe(true);
+          }
+          const enemies = scene.findByTag('enemy');
+          expect(enemies.length).toBeGreaterThanOrEqual(6);
+          expect(
+            enemies.every(
+              (e) =>
+                e.renderable.type === 'character3d' &&
+                e.renderable.character?.faceStyle === 'skull' &&
+                Boolean(e.components.health)
+            )
+          ).toBe(true);
+          expect(enemies.some((e) => e.id === 'mc_skel_king')).toBe(true);
+          expect(scene.findByTag('coin').length).toBeGreaterThanOrEqual(5);
+          expect(scene.findOneByTag('goal')).toBeDefined();
+          expect(
+            scene.getUIWidgets().some((w) => w.type === 'minimap' && w.minimapMode === 'radar')
+          ).toBe(true);
+          expect(
+            scene.getUIWidgets().some((w) => w.type === 'bar' && w.bindVariable === 'player_hp')
+          ).toBe(true);
           const animals = scene.findByTag('animal');
           expect(animals.length).toBeGreaterThanOrEqual(5);
           expect(
@@ -72,6 +106,15 @@ describe('TUTORIAL_SCENES integrity', () => {
           expect(scene.getAll().length).toBeGreaterThanOrEqual(60);
           expect(scene.getUIWidgets().some((w) => w.type === 'minimap')).toBe(true);
           expect(scene.getUIWidgets().some((w) => w.type === 'hotbar' && w.hotbarMode === 'build')).toBe(true);
+        }
+        if (tut.id === 'open-world-highlands-quest') {
+          expect(scene.getAll().some((e) => e.renderable.type === 'terrain3d')).toBe(true);
+          expect(scene.findByTag('coin').length).toBeGreaterThanOrEqual(5);
+          expect(scene.findByTag('enemy').length).toBeGreaterThanOrEqual(3);
+          expect(scene.findOneByTag('goal')).toBeDefined();
+          expect(
+            scene.getUIWidgets().some((w) => w.type === 'minimap' && w.minimapMode === 'radar')
+          ).toBe(true);
         }
         for (const ent of scene.findByComponent('script')) {
           const s = ent.components.script as { code?: string; language?: string };
@@ -134,5 +177,55 @@ describe('TUTORIAL_SCENES integrity', () => {
     expect(scene.getVariable('elim_count')).toBe(3);
     expect(hud.phase).toBe('clear');
     expect(hud.message).toBe('VICTORY ROYALE!');
+  });
+
+  it('runs native-blockacraft adventure script, tracks zone/skeletons, and handles KeyE sword combat', () => {
+    const tut = TUTORIAL_SCENES.find((t) => t.id === 'native-blockacraft')!;
+    const scene = new Scene();
+    scene.fromJSON(tut.createSceneJSON!());
+
+    const sound = new SoundManager();
+    sound.setMuted(true);
+    const input = new InputManager();
+    let hud: HudState = { phase: 'playing', score: 0, timeLeft: 0, message: '' };
+    const ctx: GameContext = {
+      scene,
+      input,
+      particles: new ParticleSystem(),
+      sound,
+      setHud: (p) => {
+        hud = { ...hud, ...p };
+      },
+      getHud: () => ({ ...hud }),
+      shakeCamera: () => {},
+      setCameraTarget: () => {},
+      setCameraMode: () => {},
+      getCameraYaw: () => 0,
+      getVariable: (n) => scene.getVariable(n),
+      setVariable: (n, v) => scene.setVariable(n, v),
+      loadLevel: () => false,
+      recordHistory: () => {},
+      raycast: (o, d, opts) => raycastScene(scene, o, d, opts),
+    };
+
+    const behaviors = new BehaviorSystem();
+    behaviors.update(ctx, 1 / 60, []);
+    expect(scene.getVariable('skeletons_left')).toBe(6);
+    expect(hud.message).toContain('ブロッカタウン');
+
+    // Place player right in front of a skeleton and trigger KeyE sword slash
+    const player = scene.findOneByTag('player')!;
+    const target = scene.findByTag('enemy')[0];
+    const startHp = (target.components.health as { hp: number }).hp;
+    player.transform.x = target.transform.x;
+    player.transform.y = target.transform.y;
+    player.transform.z = target.transform.z + 2.5;
+    input.setVirtualKey('KeyE', true);
+    behaviors.update(ctx, 1 / 60, []);
+    input.setVirtualKey('KeyE', false);
+    input.endFrame();
+
+    const afterHp = (target.components.health as { hp: number }).hp;
+    expect(afterHp).toBeLessThan(startHp);
   });
 });

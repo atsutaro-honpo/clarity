@@ -565,3 +565,95 @@ export function generateTerrainScatterPoints(
 
   return points;
 }
+
+export interface CameraTerrainGuardOptions {
+  /** Minimum clearance above the terrain surface at the camera XZ (meters, default 1.0) */
+  minClearance?: number;
+  /** Optional target/lookAt position; if given, also checks intermediate hill crests between target and camera */
+  target?: { x: number; y: number; z: number };
+  /** Clearance above intermediate terrain crests along the target->camera arm (meters, default 0.5) */
+  crestClearance?: number;
+  /** Maximum extra vertical lift caused by intermediate crests (meters, default 12) */
+  maxCrestLift?: number;
+}
+
+/**
+ * Clamp a camera Y coordinate so it never dips underneath a `terrain3d` heightmap surface.
+ * Accepts any height sampler `(x, z) => number | null` (e.g. `ctx.getTerrainHeight` or `sampleSceneTerrainHeight`).
+ */
+export function clampCameraAboveTerrain(
+  camX: number,
+  camY: number,
+  camZ: number,
+  sampleHeight: (x: number, z: number) => number | null,
+  options: CameraTerrainGuardOptions = {},
+): number {
+  const minClearance = Math.max(0.1, options.minClearance ?? 1.0);
+  let safeY = camY;
+
+  const groundAtCam = sampleHeight(camX, camZ);
+  if (groundAtCam !== null && Number.isFinite(groundAtCam)) {
+    const floorY = groundAtCam + minClearance;
+    if (floorY > safeY) {
+      safeY = floorY;
+    }
+  }
+
+  if (options.target) {
+    const crestClearance = Math.max(0.1, options.crestClearance ?? 0.5);
+    const maxCrestLift = Math.max(0, options.maxCrestLift ?? 12);
+    const maxLiftY = camY + maxCrestLift;
+    const tx = options.target.x;
+    const ty = options.target.y;
+    const tz = options.target.z;
+    const sampleFractions = [0.45, 0.72];
+    for (let i = 0; i < sampleFractions.length; i++) {
+      const t = sampleFractions[i];
+      const mx = tx + (camX - tx) * t;
+      const mz = tz + (camZ - tz) * t;
+      const hMid = sampleHeight(mx, mz);
+      if (hMid === null || !Number.isFinite(hMid)) continue;
+      const neededCamY = ty + (hMid + crestClearance - ty) / t;
+      const cappedY = Math.min(maxLiftY, neededCamY);
+      if (cappedY > safeY) {
+        safeY = cappedY;
+      }
+    }
+    if (groundAtCam !== null && Number.isFinite(groundAtCam)) {
+      const floorY = groundAtCam + minClearance;
+      if (floorY > safeY) {
+        safeY = floorY;
+      }
+    }
+  }
+
+  return safeY;
+}
+
+/**
+ * Compute an appropriate perspective camera `far` clip plane so large `terrain3d` worlds
+ * and distant landmarks are never abruptly clipped in FPS or 3D camera modes.
+ */
+export function computeOpenWorldCameraFar(
+  entities: readonly Entity[],
+  baseFar = 220,
+  fogEnabled = false,
+  fogFar = 0,
+): number {
+  let far = Math.max(220, baseFar);
+  for (let i = 0; i < entities.length; i++) {
+    const ent = entities[i];
+    if (ent.renderable.type !== 'terrain3d') continue;
+    const cfg = normalizeTerrainConfig(ent.renderable.terrain);
+    const diag = Math.hypot(cfg.width, cfg.depth);
+    const terrainFar = Math.ceil(diag * 1.15 + 120);
+    if (terrainFar > far) {
+      far = terrainFar;
+    }
+  }
+  if (fogEnabled && Number.isFinite(fogFar) && fogFar > 0) {
+    far = Math.max(far, Math.ceil(fogFar * 1.35 + 60));
+  }
+  return Math.min(2400, far);
+}
+

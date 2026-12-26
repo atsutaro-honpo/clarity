@@ -41,7 +41,7 @@ import {
   sectionStyle,
   sectionTitleStyle,
 } from './editor/editorStyles';
-import { InspectorPanel } from './editor/InspectorPanel';
+import { InspectorPanel, type TerrainScatterRequest } from './editor/InspectorPanel';
 import { UITab } from './editor/UITab';
 const WorldTab = React.lazy(() =>
   import('./editor/WorldTab').then((m) => ({ default: m.WorldTab }))
@@ -117,6 +117,11 @@ export interface DebugPanelProps {
   onFocusEntity: (id: string) => void;
   onGroupSelected: () => void;
   onBulkUpdateEntities: (ids: readonly string[], patch: BulkEntityPatch) => void;
+  onSnapEntitiesToTerrain?: (ids: readonly string[]) => number;
+  onScatterOnTerrain?: (req: TerrainScatterRequest) => {
+    placedPoints: number;
+    spawnedCount: number;
+  };
 }
 
 export const DebugPanel: React.FC<DebugPanelProps> = React.memo(({
@@ -186,6 +191,8 @@ export const DebugPanel: React.FC<DebugPanelProps> = React.memo(({
   onFocusEntity,
   onGroupSelected,
   onBulkUpdateEntities,
+  onSnapEntitiesToTerrain,
+  onScatterOnTerrain,
 }) => {
   const [activeTab, setActiveTab] = useState<EditorTab>('scene');
   const [paletteVoxelType, setPaletteVoxelType] = useState<VoxelBlockPreset>('grass');
@@ -835,6 +842,23 @@ export const DebugPanel: React.FC<DebugPanelProps> = React.memo(({
                 >
                   Trigger ON
                 </button>
+                {onSnapEntitiesToTerrain &&
+                  snapshot.entities.some((e) => e.renderable.type === 'terrain3d') && (
+                    <button
+                      type="button"
+                      style={{
+                        ...buttonStyle(),
+                        padding: '4px 6px',
+                        fontSize: 12,
+                        color: '#86efac',
+                        borderColor: '#166534',
+                        background: '#052e16',
+                      }}
+                      onClick={() => onSnapEntitiesToTerrain(snapshot.selectedEntityIds)}
+                    >
+                      ⛰️ 地形にスナップ
+                    </button>
+                  )}
               </div>
             </div>
           )}
@@ -854,6 +878,8 @@ export const DebugPanel: React.FC<DebugPanelProps> = React.memo(({
               onSavePrefab={onSavePrefab}
               onOpenCharacterStudio={onOpenCharacterStudio}
               onOpenScriptModal={setScriptModalEntityId}
+              onSnapEntitiesToTerrain={onSnapEntitiesToTerrain}
+              onScatterOnTerrain={onScatterOnTerrain}
             />
           )}
         </>

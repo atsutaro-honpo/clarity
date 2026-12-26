@@ -50,6 +50,7 @@ export {
   type Renderable,
   type RenderableType,
   type SpriteSheetConfig,
+  type VisualPresetId,
   type CreateEntityOptions,
 } from './core/Entity';
 export {
@@ -65,6 +66,8 @@ export {
   getTerrainBounds,
   sampleSceneTerrainHeight,
   generateTerrainScatterPoints,
+  clampCameraAboveTerrain,
+  computeOpenWorldCameraFar,
   type TerrainBiome,
   type TerrainConfig,
   type NormalizedTerrainConfig,
@@ -72,6 +75,7 @@ export {
   type SceneTerrainSample,
   type TerrainScatterOptions,
   type TerrainScatterPoint,
+  type CameraTerrainGuardOptions,
 } from './core/Terrain';
 export {
   Scene,
@@ -93,6 +97,13 @@ export {
   type UITargetAction,
   type CreateUIWidgetOptions,
 } from './core/UIWidget';
+export {
+  computeMinimapPlot,
+  type MinimapCircle,
+  type MinimapTerrainCell,
+  type MinimapMarker,
+  type MinimapPlot,
+} from './core/minimapPlot';
 export {
   HistoryManager,
   type HistoryState,
@@ -367,6 +378,13 @@ export {
   type SplineRoadRig,
 } from './renderer/SplineRoadMesh';
 export {
+  buildVisualPresetRig,
+  animateVisualPresetRig,
+  disposeVisualPresetRig,
+  getVisualPresetSignature,
+  type VisualPresetRig,
+} from './renderer/KartVisuals';
+export {
   buildTerrainMesh,
   disposeTerrainRig,
   type TerrainRig,
@@ -413,6 +431,8 @@ export type { SplineRoadConfig } from './core/Entity';
 export {
   VOXEL_BLOCK_META,
   VOXEL_HOTBAR_PRESETS,
+  VOXEL_HOTBAR_KEY_CODES,
+  VOXEL_HOTBAR_KEY_LABELS,
   createVoxelMaterialPack,
   getVoxelBlockIcons,
   type VoxelBlockPreset,

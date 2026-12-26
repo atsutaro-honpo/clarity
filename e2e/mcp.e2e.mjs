@@ -117,6 +117,8 @@ async function main() {
         'clear_scene',
         'load_sample',
         'load_world_preset',
+        'sample_terrain_height',
+        'scatter_on_terrain',
         'set_environment',
         'manage_levels',
         'apply_batch',
@@ -216,7 +218,7 @@ async function main() {
     assert.equal(capRes.result.content[0].data.length, 180000);
     wsSock.destroy();
 
-    console.log('MCP bridge smoke test PASSED (24 tools, 401 token check, 403 origin check, 101 WS relay, fragmented PNG).');
+    console.log('MCP bridge smoke test PASSED (26 tools, 401 token check, 403 origin check, 101 WS relay, fragmented PNG).');
   } finally {
     child.stdin.end();
     child.kill();

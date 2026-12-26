@@ -27,12 +27,14 @@ import {
   type TerrainBiome,
   type TerrainConfig,
   type VariableValue,
+  VOXEL_BLOCK_META,
   VOXEL_HOTBAR_PRESETS,
   type VoxelBlockPreset,
   createDefaultBehavior,
   createDefaultSplineRoadConfig,
   createDefaultTerrainConfig,
   generateEntityId,
+  sampleSceneTerrainHeight,
 } from '../../engine';
 import { CodeEditor } from '../CodeEditor';
 import {
@@ -45,6 +47,25 @@ import {
   sectionStyle,
   sectionTitleStyle,
 } from './editorStyles';
+
+export type TerrainScatterPresetKey =
+  | 'mix_forest'
+  | 'tree_oak'
+  | 'tree_pine'
+  | 'tree_palm'
+  | 'boulder'
+  | 'bush'
+  | 'gimmick_coin'
+  | 'treasure_chest';
+
+export interface TerrainScatterRequest {
+  terrainId: string;
+  preset: TerrainScatterPresetKey;
+  count: number;
+  minSpacing: number;
+  maxSlopeDeg: number;
+  seed: number;
+}
 
 export interface InspectorPanelProps {
   entity: Entity;
@@ -59,6 +80,11 @@ export interface InspectorPanelProps {
   onSavePrefab: (entityId: string, name: string) => void;
   onOpenCharacterStudio: (entityId?: string) => void;
   onOpenScriptModal: (entityId: string) => void;
+  onSnapEntitiesToTerrain?: (ids: readonly string[]) => number;
+  onScatterOnTerrain?: (req: TerrainScatterRequest) => {
+    placedPoints: number;
+    spawnedCount: number;
+  };
 }
 
 export const InspectorPanel: React.FC<InspectorPanelProps> = React.memo(
@@ -75,9 +101,17 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = React.memo(
     onSavePrefab,
     onOpenCharacterStudio,
     onOpenScriptModal,
+    onSnapEntitiesToTerrain,
+    onScatterOnTerrain,
   }) => {
     const [behaviorToAdd, setBehaviorToAdd] = useState<BehaviorKey>('playerControl');
     const [peekPythonKeys, setPeekPythonKeys] = useState<Record<string, boolean>>({});
+    const [scatterPreset, setScatterPreset] = useState<TerrainScatterPresetKey>('mix_forest');
+    const [scatterCount, setScatterCount] = useState<number>(30);
+    const [scatterSpacing, setScatterSpacing] = useState<number>(12);
+    const [scatterMaxSlope, setScatterMaxSlope] = useState<number>(30);
+    const [scatterSeedOffset, setScatterSeedOffset] = useState<number>(1);
+    const [scatterStatus, setScatterStatus] = useState<string | null>(null);
     const textureInputRef = useRef<HTMLInputElement | null>(null);
     const modelInputRef = useRef<HTMLInputElement | null>(null);
     const uiModeRank: Record<UIExperienceMode, number> = {
@@ -241,6 +275,41 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = React.memo(
           ))}
         </div>
 
+        {/* Snap to Terrain (shown whenever the scene contains a terrain3d) */}
+        {entity.renderable.type !== 'terrain3d' &&
+          onSnapEntitiesToTerrain &&
+          allEntities.some((e) => e.renderable.type === 'terrain3d') &&
+          (() => {
+            const sample = sampleSceneTerrainHeight(
+              allEntities,
+              entity.transform.x,
+              entity.transform.z,
+            );
+            return (
+              <button
+                type="button"
+                disabled={!sample}
+                style={{
+                  ...buttonStyle(false),
+                  width: '100%',
+                  padding: '5px 8px',
+                  fontSize: 12,
+                  color: sample ? '#86efac' : '#64748b',
+                  borderColor: sample ? '#166534' : '#334155',
+                  background: sample ? '#052e16' : '#0f172a',
+                  cursor: sample ? 'pointer' : 'not-allowed',
+                }}
+                data-help-title="地形の高さに合わせる"
+                data-help="選択オブジェクト（子パーツ含む）の底面を、直下にある terrain3d 地形の地表の高さにぴったり合わせます。"
+                onClick={() => onSnapEntitiesToTerrain([entity.id])}
+              >
+                {sample
+                  ? `⛰️ 地形の高さに合わせる (地表 Y: ${sample.y.toFixed(2)})`
+                  : '⛰️ 地形範囲外（XZ を地形内へ移動するとスナップ可）'}
+              </button>
+            );
+          })()}
+
         {/* Size */}
         <div style={rowStyle}>
           {(['width', 'height', 'depth'] as const).map((dim) => (
@@ -356,13 +425,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = React.memo(
                 }
               >
                 <option value="">(None)</option>
-                {VOXEL_HOTBAR_PRESETS.map((p) => (
+                {(Object.keys(VOXEL_BLOCK_META) as VoxelBlockPreset[]).map((p) => (
                   <option key={p} value={p}>
-                    {p}
+                    {VOXEL_BLOCK_META[p].name} ({p})
                   </option>
                 ))}
-                <option value="stone">stone</option>
-                <option value="bedrock">bedrock</option>
               </select>
             </label>
           )}
@@ -607,6 +674,122 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = React.memo(
                   />
                 </label>
               </div>
+
+              {onScatterOnTerrain && (
+                <div
+                  style={{
+                    marginTop: 4,
+                    paddingTop: 8,
+                    borderTop: '1px solid #14532d',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                  }}
+                >
+                  <span style={{ fontSize: 11.5, fontWeight: 700, color: '#bbf7d0' }}>
+                    🌲 この地形にオブジェクトを自動配置
+                  </span>
+                  <label style={labelStyle}>
+                    配置する種類
+                    <select
+                      style={inputStyle}
+                      value={scatterPreset}
+                      onChange={(e) => setScatterPreset(e.target.value as TerrainScatterPresetKey)}
+                    >
+                      <option value="mix_forest">🌲🪨 自然ミックス（木・岩・茂み）</option>
+                      <option value="tree_oak">🌳 オークの木</option>
+                      <option value="tree_pine">🌲 針葉樹（松）</option>
+                      <option value="tree_palm">🌴 ヤシの木</option>
+                      <option value="boulder">🪨 岩・巨石</option>
+                      <option value="bush">🌿 茂み・低木</option>
+                      <option value="gimmick_coin">🪙 コイン</option>
+                      <option value="treasure_chest">🧰 宝箱</option>
+                    </select>
+                  </label>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
+                    <label style={labelStyle}>
+                      個数
+                      <input
+                        type="number"
+                        min={1}
+                        max={120}
+                        step={5}
+                        style={inputStyle}
+                        value={scatterCount}
+                        onChange={(e) =>
+                          setScatterCount(Math.max(1, Math.min(120, Math.round(parseNum(e.target.value, 30)))))
+                        }
+                      />
+                    </label>
+                    <label style={labelStyle}>
+                      間隔 (m)
+                      <input
+                        type="number"
+                        min={2}
+                        max={40}
+                        step={1}
+                        style={inputStyle}
+                        value={scatterSpacing}
+                        onChange={(e) =>
+                          setScatterSpacing(Math.max(2, Math.min(40, parseNum(e.target.value, 12))))
+                        }
+                      />
+                    </label>
+                    <label style={labelStyle}>
+                      最大傾斜 (°)
+                      <input
+                        type="number"
+                        min={5}
+                        max={60}
+                        step={2}
+                        style={inputStyle}
+                        value={scatterMaxSlope}
+                        onChange={(e) =>
+                          setScatterMaxSlope(Math.max(5, Math.min(60, parseNum(e.target.value, 30))))
+                        }
+                      />
+                    </label>
+                  </div>
+                  <button
+                    type="button"
+                    style={{
+                      ...buttonStyle(true),
+                      width: '100%',
+                      padding: '6px 10px',
+                      fontSize: 12,
+                      background: '#15803d',
+                      borderColor: '#22c55e',
+                      color: '#f0fdf4',
+                    }}
+                    data-help-title="地形に自動配置"
+                    data-help="中央平坦エリアや急斜面・既存オブジェクトを避けながら、地形の地表にぴったり合わせて一括配置します（Ctrl+Z でまとめて取り消し可能）。"
+                    onClick={() => {
+                      const nextSeed = (tCfg.seed * 97 + scatterSeedOffset * 131) & 0x7fffffff;
+                      setScatterSeedOffset((v) => v + 1);
+                      const res = onScatterOnTerrain({
+                        terrainId: entity.id,
+                        preset: scatterPreset,
+                        count: scatterCount,
+                        minSpacing: scatterSpacing,
+                        maxSlopeDeg: scatterMaxSlope,
+                        seed: nextSeed,
+                      });
+                      setScatterStatus(
+                        res.placedPoints > 0
+                          ? `${res.placedPoints} か所（${res.spawnedCount} パーツ）を配置しました — Ctrl+Z で取り消し可`
+                          : '配置できる平坦な空きスペースが見つかりませんでした（間隔や傾斜を緩めてください）',
+                      );
+                    }}
+                  >
+                    ✨ 地形に自動配置する
+                  </button>
+                  {scatterStatus && (
+                    <div style={{ fontSize: 11, color: '#86efac', lineHeight: 1.4 }}>
+                      {scatterStatus}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           );
         })()}

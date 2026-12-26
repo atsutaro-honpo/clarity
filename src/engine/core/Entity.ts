@@ -17,6 +17,8 @@ export interface SplineRoadConfig {
   shoulderColor?: string;
   railHeight?: number;
   railColor?: string;
+  /** 通常区間のガードレール様式（'none' または 'wood' の木製海岸フェンス） */
+  guardrailStyle?: 'none' | 'wood';
 }
 
 /**
@@ -65,6 +67,25 @@ export type RenderableType =
   | 'empty';
 export type ColliderShape = 'box' | 'sphere' | 'capsule';
 
+export type VisualPresetId =
+  | 'racing_kart'
+  | 'rainbow_itembox'
+  | 'checkered_arch'
+  | 'checkered_line'
+  | 'boost_chevron'
+  | 'jump_ramp'
+  | 'palm_tree'
+  | 'sailboat'
+  | 'coastal_villa'
+  | 'coastal_cliff'
+  | 'spectator'
+  | 'gold_coin'
+  | 'banana_peel'
+  | 'green_shell'
+  | 'red_shell'
+  | 'blue_shell'
+  | 'lakitu_cloud';
+
 export interface Transform {
   x: number;
   y: number;
@@ -103,6 +124,10 @@ export interface Renderable {
   roundness?: number;
   /** マイクラ風プロシージャル 16x16 ピクセルアートブロックプリセット */
   blockPreset?: VoxelBlockPreset;
+  /** 高精細プロシージャル3Dビジュアルプリセット（レーシングカート・虹色アイテムボックス・ヤシの木等） */
+  visualPreset?: VisualPresetId;
+  /** visualPreset 用のサブカラー（ヘルメット色・屋根色・帆ライン色など） */
+  visualAccent?: string;
   /** カスタムキャラクター外観（character3d 用） */
   character?: CharacterAppearance;
   /** 連続スプライン道路設定（splineRoad3d 用） */

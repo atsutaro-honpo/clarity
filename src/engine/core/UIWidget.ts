@@ -38,10 +38,15 @@ export interface UIWidget {
   currentValue?: number;
   /** Scene の Game Variable 名にバインド（例: 'hp', 'keys'） */
   bindVariable?: string;
-  /** minimap 用: 地形タグ / プレイヤータグ / マーカータグ */
+  /** minimap 用: 地形タグ / プレイヤータグ / マーカータグ / 目標・ランドマークタグ */
   trackTag?: string;
   playerTag?: string;
   markerTag?: string;
+  landmarkTag?: string;
+  /** minimap 表示モード: 'auto' (terrain3d では自動でレーダー) / 'overview' (全体俯瞰) / 'radar' (プレイヤー中心) */
+  minimapMode?: 'auto' | 'overview' | 'radar';
+  /** minimap レーダーモード時の表示半径（メートル、デフォルト 90） */
+  radarRange?: number;
   /** hotbar 用: 'voxel' (デフォルト) または 'build' (Z/X/C建築スロット) */
   hotbarMode?: 'voxel' | 'build';
 }
@@ -62,6 +67,9 @@ export interface CreateUIWidgetOptions {
   trackTag?: string;
   playerTag?: string;
   markerTag?: string;
+  landmarkTag?: string;
+  minimapMode?: 'auto' | 'overview' | 'radar';
+  radarRange?: number;
   hotbarMode?: 'voxel' | 'build';
 }
 
@@ -102,6 +110,9 @@ export function createUIWidget(options: CreateUIWidgetOptions = {}): UIWidget {
     trackTag: options.trackTag ?? (type === 'minimap' ? 'road' : undefined),
     playerTag: options.playerTag ?? (type === 'minimap' ? 'player' : undefined),
     markerTag: options.markerTag ?? (type === 'minimap' ? 'ai_kart' : undefined),
+    landmarkTag: options.landmarkTag,
+    minimapMode: options.minimapMode,
+    radarRange: options.radarRange,
     hotbarMode: options.hotbarMode ?? (type === 'hotbar' ? 'voxel' : undefined),
   };
 }

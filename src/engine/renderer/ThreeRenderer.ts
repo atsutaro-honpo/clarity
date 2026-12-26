@@ -59,7 +59,12 @@ import {
   getSplineRoadSignature,
   type SplineRoadRig,
 } from './SplineRoadMesh';
-import { getTerrainSignature } from '../core/Terrain';
+import {
+  clampCameraAboveTerrain,
+  computeOpenWorldCameraFar,
+  getTerrainSignature,
+  sampleSceneTerrainHeight,
+} from '../core/Terrain';
 import {
   buildTerrainMesh,
   disposeTerrainRig,
@@ -79,6 +84,13 @@ import {
   isWaterEntity,
   updateWaterUniforms,
 } from './WaterShader';
+import {
+  type VisualPresetRig,
+  animateVisualPresetRig,
+  buildVisualPresetRig,
+  disposeVisualPresetRig,
+  getVisualPresetSignature,
+} from './KartVisuals';
 
 interface CachedModel {
   scene: THREE.Group;
@@ -117,6 +129,9 @@ interface EntityMeshRecord {
   // water シェーダー用
   waterRig?: WaterRig;
   isWaterMesh?: boolean;
+  // プロシージャル高精細ビジュアルプリセット用
+  visualPresetSignature?: string;
+  visualPresetRig?: VisualPresetRig;
   // プロシージャル地面/自然物質感用
   surfaceKind?: SurfaceKind | null;
   // マテリアル差分更新キャッシュ（毎フレームの文字列パース回避）
@@ -1497,9 +1512,17 @@ export class ThreeRenderer implements IRenderer {
 
       this.perspCamera.up.set(upX, upY, upZ);
       this.perspCamera.position.set(px, py, pz);
-      if (fov !== undefined) {
-        this.perspCamera.fov = fov;
-        this.perspCamera.far = 650;
+      const poseFar = computeOpenWorldCameraFar(
+        scene.getAll(),
+        650,
+        this.currentFogEnabled,
+        this.currentFogFar,
+      );
+      if (fov !== undefined || this.perspCamera.far < poseFar) {
+        if (fov !== undefined) {
+          this.perspCamera.fov = fov;
+        }
+        this.perspCamera.far = poseFar;
         this.perspCamera.updateProjectionMatrix();
       }
       this.perspCamera.lookAt(lx, ly, lz);
@@ -1527,7 +1550,12 @@ export class ThreeRenderer implements IRenderer {
 
       const aspect = this.width / Math.max(1, this.height);
       this.perspCamera.fov = Math.max(70, this.computeResponsiveFov(aspect));
-      this.perspCamera.far = 220;
+      this.perspCamera.far = computeOpenWorldCameraFar(
+        scene.getAll(),
+        220,
+        this.currentFogEnabled,
+        this.currentFogFar,
+      );
       this.perspCamera.updateProjectionMatrix();
 
       this.perspCamera.rotation.order = 'YXZ';
@@ -1564,6 +1592,18 @@ export class ThreeRenderer implements IRenderer {
           .addScaledVector(this.shoulderDir, backDist)
           .addScaledVector(this.shoulderRight, rightDist);
         this.perspCamera.position.y += upOffset;
+        this.perspCamera.position.y = clampCameraAboveTerrain(
+          this.perspCamera.position.x,
+          this.perspCamera.position.y,
+          this.perspCamera.position.z,
+          (x, z) => sampleSceneTerrainHeight(scene.getAll(), x, z)?.y ?? null,
+          {
+            minClearance: 0.75,
+            target: { x: target.x, y: target.y, z: target.z },
+            crestClearance: 0.35,
+            maxCrestLift: 5,
+          },
+        );
         const rig = this.ensureShoulderHeroRig(this.playerCharacter);
         rig.root.visible = true;
         const heroHeight = 1.9;
@@ -1746,10 +1786,32 @@ export class ThreeRenderer implements IRenderer {
     } else {
       // 完全 3D モード: OrbitControls の回転角・距離を保ったままターゲット移動量だけ追従
       nextActiveCamera = this.perspCamera;
+      const openWorldFar = computeOpenWorldCameraFar(
+        scene.getAll(),
+        500,
+        this.currentFogEnabled,
+        this.currentFogFar,
+      );
+      if (this.perspCamera.far < openWorldFar) {
+        this.perspCamera.far = openWorldFar;
+        this.perspCamera.updateProjectionMatrix();
+      }
       if (this.orbitControls) {
         if (targetMoved && !this.isDraggingGizmo) {
           this.orbitControls.target.add(this.tempDelta);
           this.perspCamera.position.add(this.tempDelta);
+          this.perspCamera.position.y = clampCameraAboveTerrain(
+            this.perspCamera.position.x,
+            this.perspCamera.position.y,
+            this.perspCamera.position.z,
+            (x, z) => sampleSceneTerrainHeight(scene.getAll(), x, z)?.y ?? null,
+            {
+              minClearance: 1.0,
+              target: { x: target.x, y: target.y + 0.8, z: target.z },
+              crestClearance: 0.4,
+              maxCrestLift: 8,
+            },
+          );
         }
         if (!this.isDraggingGizmo) {
           this.orbitControls.enabled = true;
@@ -2117,9 +2179,16 @@ export class ThreeRenderer implements IRenderer {
         entity.renderable.type === 'terrain3d'
           ? `${getTerrainSignature(entity.renderable.terrain)}|${entity.renderable.color}|${entity.renderable.roughness ?? ''}|${entity.renderable.metalness ?? ''}`
           : undefined;
-      const wantRealisticWater = this.realisticWater && isWaterEntity(entity);
+      const nextVisualSig = entity.renderable.visualPreset
+        ? getVisualPresetSignature(entity)
+        : undefined;
+      const wantRealisticWater =
+        this.realisticWater && !nextVisualSig && isWaterEntity(entity);
       const wantSurfaceKind =
-        this.realisticEnvironment && !wantRealisticWater && !entity.renderable.blockPreset
+        this.realisticEnvironment &&
+        !wantRealisticWater &&
+        !entity.renderable.blockPreset &&
+        !nextVisualSig
           ? detectSurfaceKind(entity)
           : null;
 
@@ -2132,6 +2201,7 @@ export class ThreeRenderer implements IRenderer {
         rec.characterSignature !== nextCharSig ||
         rec.splineRoadSignature !== nextRoadSig ||
         rec.terrainSignature !== nextTerrainSig ||
+        rec.visualPresetSignature !== nextVisualSig ||
         Boolean(rec.isWaterMesh) !== wantRealisticWater ||
         (entity.renderable.type !== 'model3d' &&
           entity.renderable.type !== 'splineRoad3d' &&
@@ -2139,10 +2209,12 @@ export class ThreeRenderer implements IRenderer {
           entity.renderable.type !== 'character3d' &&
           entity.renderable.type !== 'pointLight' &&
           entity.renderable.type !== 'empty' &&
+          !nextVisualSig &&
           (rec.surfaceKind ?? null) !== wantSurfaceKind) ||
         (entity.renderable.type !== 'model3d' &&
           entity.renderable.type !== 'splineRoad3d' &&
           entity.renderable.type !== 'terrain3d' &&
+          !nextVisualSig &&
           (Math.abs(rec.width - entity.transform.width) > 0.001 ||
             Math.abs(rec.height - entity.transform.height) > 0.001 ||
             Math.abs(rec.depth - entity.transform.depth) > 0.001));
@@ -2232,6 +2304,11 @@ export class ThreeRenderer implements IRenderer {
             entity.vy,
             Boolean(entity.grounded)
           );
+        }
+
+        // visualPreset プロシージャル3Dモデルアニメ更新
+        if (rec.visualPresetRig) {
+          animateVisualPresetRig(rec.visualPresetRig, entity, this.waterTime, dt);
         }
 
         // empty グループノードは選択中のみ軸マーカーを表示
@@ -2561,6 +2638,21 @@ export class ThreeRenderer implements IRenderer {
       };
     }
 
+    if (entity.renderable.visualPreset) {
+      const vpRig = buildVisualPresetRig(entity, { castShadow, receiveShadow });
+      return {
+        object: vpRig.group,
+        renderType: type,
+        visualPresetSignature: getVisualPresetSignature(entity),
+        visualPresetRig: vpRig,
+        width,
+        height,
+        depth,
+        spriteTime: 0,
+        lastSpriteFrame: -1,
+      };
+    }
+
     if (this.realisticWater && isWaterEntity(entity)) {
       const waterRig = buildRealisticWaterRig(entity);
       return {
@@ -2836,6 +2928,11 @@ export class ThreeRenderer implements IRenderer {
       rec.waterRig = undefined;
     }
 
+    if (rec.visualPresetRig) {
+      disposeVisualPresetRig(rec.visualPresetRig);
+      rec.visualPresetRig = undefined;
+    }
+
     if (rec.clonedTexture) {
       rec.clonedTexture.dispose();
       rec.clonedTexture = undefined;
@@ -2855,7 +2952,7 @@ export class ThreeRenderer implements IRenderer {
       if (!forceDisposeShared && child.userData?.isClonedModel) {
         return;
       }
-      if (child instanceof THREE.Mesh) {
+      if (child instanceof THREE.Mesh || child instanceof THREE.Line || child instanceof THREE.LineSegments) {
         if (forceDisposeShared || !child.userData?.usesSharedGeometry) {
           child.geometry?.dispose();
         }

@@ -5,12 +5,21 @@ export type VoxelBlockPreset =
   | 'dirt'
   | 'stone'
   | 'cobblestone'
+  | 'stone_brick'
+  | 'mossy_cobble'
   | 'wood'
   | 'planks'
+  | 'brick'
   | 'leaves'
   | 'sand'
+  | 'snow'
   | 'glass'
   | 'glowstone'
+  | 'obsidian'
+  | 'gold_ore'
+  | 'diamond_ore'
+  | 'lava'
+  | 'bookshelf'
   | 'bedrock';
 
 export interface VoxelBlockMeta {
@@ -26,12 +35,45 @@ export const VOXEL_HOTBAR_PRESETS: readonly VoxelBlockPreset[] = [
   'grass',
   'dirt',
   'cobblestone',
+  'stone_brick',
   'planks',
   'wood',
+  'brick',
   'leaves',
-  'sand',
   'glass',
   'glowstone',
+  'obsidian',
+  'diamond_ore',
+];
+
+export const VOXEL_HOTBAR_KEY_CODES: readonly string[] = [
+  'Digit1',
+  'Digit2',
+  'Digit3',
+  'Digit4',
+  'Digit5',
+  'Digit6',
+  'Digit7',
+  'Digit8',
+  'Digit9',
+  'Digit0',
+  'Minus',
+  'Equal',
+];
+
+export const VOXEL_HOTBAR_KEY_LABELS: readonly string[] = [
+  '1',
+  '2',
+  '3',
+  '4',
+  '5',
+  '6',
+  '7',
+  '8',
+  '9',
+  '0',
+  '-',
+  '=',
 ];
 
 export const VOXEL_BLOCK_META: Record<VoxelBlockPreset, VoxelBlockMeta> = {
@@ -39,12 +81,21 @@ export const VOXEL_BLOCK_META: Record<VoxelBlockPreset, VoxelBlockMeta> = {
   dirt: { id: 'dirt', name: '土 (Dirt)', particleColor: '#8b5a2b' },
   stone: { id: 'stone', name: '石 (Stone)', particleColor: '#8c8c8c' },
   cobblestone: { id: 'cobblestone', name: '丸石 (Cobblestone)', particleColor: '#7a7a7a' },
+  stone_brick: { id: 'stone_brick', name: '石レンガ (Stone Bricks)', particleColor: '#7c8594' },
+  mossy_cobble: { id: 'mossy_cobble', name: '苔むした丸石 (Mossy)', particleColor: '#5a7d52' },
   wood: { id: 'wood', name: 'オーク原木 (Oak Log)', particleColor: '#6e4c2e' },
   planks: { id: 'planks', name: '木材 (Oak Planks)', particleColor: '#b88a4d' },
+  brick: { id: 'brick', name: 'レンガ (Bricks)', particleColor: '#b44c3c' },
   leaves: { id: 'leaves', name: '葉 (Leaves)', particleColor: '#3b8c2a', transparent: true },
   sand: { id: 'sand', name: '砂 (Sand)', particleColor: '#e2d291' },
+  snow: { id: 'snow', name: '雪ブロック (Snow)', particleColor: '#f1f5f9' },
   glass: { id: 'glass', name: 'ガラス (Glass)', particleColor: '#bae6fd', transparent: true },
   glowstone: { id: 'glowstone', name: 'グロウストーン', particleColor: '#fcd34d', emissive: true },
+  obsidian: { id: 'obsidian', name: '黒曜石 (Obsidian)', particleColor: '#312e81' },
+  gold_ore: { id: 'gold_ore', name: '金鉱石 (Gold Ore)', particleColor: '#facc15' },
+  diamond_ore: { id: 'diamond_ore', name: 'ダイヤ鉱石 (Diamond)', particleColor: '#22d3ee', emissive: true },
+  lava: { id: 'lava', name: 'マグマ (Lava)', particleColor: '#f97316', emissive: true },
+  bookshelf: { id: 'bookshelf', name: '本棚 (Bookshelf)', particleColor: '#a16207' },
   bedrock: { id: 'bedrock', name: '岩盤 (Bedrock)', particleColor: '#2b2b2b', unbreakable: true },
 };
 
@@ -111,12 +162,19 @@ export function createVoxelMaterialPack(): VoxelMaterialPack {
 
   const makeMat = (
     tex: THREE.Texture,
-    opts?: { transparent?: boolean; opacity?: number; emissive?: string; emissiveIntensity?: number }
+    opts?: {
+      transparent?: boolean;
+      opacity?: number;
+      emissive?: string;
+      emissiveIntensity?: number;
+      roughness?: number;
+      metalness?: number;
+    }
   ): THREE.MeshStandardMaterial => {
     const mat = new THREE.MeshStandardMaterial({
       map: tex,
-      roughness: 0.85,
-      metalness: 0.05,
+      roughness: opts?.roughness ?? 0.85,
+      metalness: opts?.metalness ?? 0.05,
       transparent: opts?.transparent ?? false,
       opacity: opts?.opacity ?? 1,
       alphaTest: opts?.transparent ? 0.1 : 0,
@@ -175,6 +233,47 @@ export function createVoxelMaterialPack(): VoxelMaterialPack {
   }, 105);
   const cobbleMat = makeMat(registerTex(cobbleCanvas));
 
+  const stoneBrickCanvas = createPixelCanvas((ctx, rand) => {
+    fillNoise(ctx, rand, ['#7b838f', '#89929e', '#6f7783', '#969faa']);
+    ctx.fillStyle = '#484f59';
+    ctx.fillRect(0, 0, 16, 1);
+    ctx.fillRect(0, 8, 16, 1);
+    ctx.fillRect(0, 0, 1, 8);
+    ctx.fillRect(8, 0, 1, 8);
+    ctx.fillRect(4, 8, 1, 8);
+    ctx.fillRect(12, 8, 1, 8);
+    // subtle top bevel highlight
+    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    ctx.fillRect(1, 1, 7, 1);
+    ctx.fillRect(9, 1, 7, 1);
+    ctx.fillRect(5, 9, 7, 1);
+  }, 114);
+  const stoneBrickMat = makeMat(registerTex(stoneBrickCanvas));
+
+  const mossyCobbleCanvas = createPixelCanvas((ctx, rand) => {
+    fillNoise(ctx, rand, ['#787a78', '#868986', '#676967', '#557947', '#4a6b3d']);
+    ctx.fillStyle = '#3f453d';
+    for (const y of [0, 5, 10, 15]) ctx.fillRect(0, y, 16, 1);
+    for (const [x, y, h] of [
+      [4, 0, 5],
+      [11, 0, 5],
+      [2, 5, 5],
+      [9, 5, 5],
+      [6, 10, 5],
+      [13, 10, 5],
+    ]) {
+      ctx.fillRect(x, y, 1, h);
+    }
+    const moss = ['#3f7c2f', '#4e963a', '#2f6122'];
+    for (let i = 0; i < 36; i++) {
+      const mx = Math.floor(rand() * 16);
+      const my = Math.floor(rand() * 16);
+      ctx.fillStyle = moss[Math.floor(rand() * moss.length)];
+      ctx.fillRect(mx, my, 1, 1);
+    }
+  }, 115);
+  const mossyCobbleMat = makeMat(registerTex(mossyCobbleCanvas));
+
   const woodSideCanvas = createPixelCanvas((ctx, rand) => {
     const bark = ['#68492c', '#5a3e24', '#735131', '#4f351e'];
     for (let x = 0; x < 16; x++) {
@@ -209,6 +308,25 @@ export function createVoxelMaterialPack(): VoxelMaterialPack {
   }, 108);
   const planksMat = makeMat(registerTex(planksCanvas));
 
+  const brickCanvas = createPixelCanvas((ctx, rand) => {
+    fillNoise(ctx, rand, ['#a94438', '#993a2f', '#ba4e41', '#8e342a']);
+    ctx.fillStyle = '#d6cfc2';
+    for (const y of [0, 4, 8, 12]) ctx.fillRect(0, y, 16, 1);
+    for (const [x, y] of [
+      [0, 0],
+      [8, 0],
+      [4, 4],
+      [12, 4],
+      [0, 8],
+      [8, 8],
+      [4, 12],
+      [12, 12],
+    ]) {
+      ctx.fillRect(x, y, 1, 4);
+    }
+  }, 116);
+  const brickMat = makeMat(registerTex(brickCanvas));
+
   const leavesCanvas = createPixelCanvas((ctx, rand) => {
     const greens = ['#357a25', '#43942f', '#2d681f', '#4ca636'];
     for (let y = 0; y < 16; y++) {
@@ -226,6 +344,12 @@ export function createVoxelMaterialPack(): VoxelMaterialPack {
     110
   );
   const sandMat = makeMat(registerTex(sandCanvas));
+
+  const snowCanvas = createPixelCanvas(
+    (ctx, rand) => fillNoise(ctx, rand, ['#f8fafc', '#eef6ff', '#e2e8f0', '#ffffff']),
+    117
+  );
+  const snowMat = makeMat(registerTex(snowCanvas), { roughness: 0.92 });
 
   const glassCanvas = createPixelCanvas((ctx) => {
     ctx.clearRect(0, 0, 16, 16);
@@ -250,6 +374,102 @@ export function createVoxelMaterialPack(): VoxelMaterialPack {
     emissiveIntensity: 1.1,
   });
 
+  const obsidianCanvas = createPixelCanvas((ctx, rand) => {
+    fillNoise(ctx, rand, ['#141024', '#1d1636', '#0e0b1a', '#261c47']);
+    const flecks = ['#581c87', '#7e22ce', '#3b0764', '#4c1d95'];
+    for (let i = 0; i < 24; i++) {
+      const fx = Math.floor(rand() * 15);
+      const fy = Math.floor(rand() * 15);
+      ctx.fillStyle = flecks[Math.floor(rand() * flecks.length)];
+      ctx.fillRect(fx, fy, 1 + (i % 2), 1);
+    }
+  }, 118);
+  const obsidianMat = makeMat(registerTex(obsidianCanvas), {
+    roughness: 0.35,
+    metalness: 0.35,
+    emissive: '#3b0764',
+    emissiveIntensity: 0.22,
+  });
+
+  const goldOreCanvas = createPixelCanvas((ctx, rand) => {
+    fillNoise(ctx, rand, ['#848484', '#787878', '#8f8f8f', '#6e6e6e']);
+    const gold = ['#facc15', '#eab308', '#fef08a', '#ca8a04'];
+    const specks: ReadonlyArray<readonly [number, number]> = [
+      [2, 3], [3, 3], [3, 4],
+      [10, 2], [11, 2], [11, 3],
+      [5, 9], [6, 9], [6, 10], [7, 10],
+      [12, 11], [13, 11], [12, 12],
+      [2, 12], [3, 13],
+    ];
+    specks.forEach(([x, y], i) => {
+      ctx.fillStyle = gold[i % gold.length];
+      ctx.fillRect(x, y, 1, 1);
+    });
+  }, 119);
+  const goldOreMat = makeMat(registerTex(goldOreCanvas), {
+    roughness: 0.55,
+    metalness: 0.35,
+    emissive: '#a16207',
+    emissiveIntensity: 0.16,
+  });
+
+  const diamondOreCanvas = createPixelCanvas((ctx, rand) => {
+    fillNoise(ctx, rand, ['#7e8287', '#70747a', '#8a8e94', '#666a70']);
+    const gems = ['#22d3ee', '#67e8f9', '#06b6d4', '#cffafe'];
+    const specks: ReadonlyArray<readonly [number, number]> = [
+      [3, 2], [4, 2], [4, 3],
+      [11, 4], [12, 4], [11, 5],
+      [6, 8], [7, 8], [7, 9], [8, 9],
+      [2, 11], [3, 11], [3, 12],
+      [11, 12], [12, 12], [12, 13],
+    ];
+    specks.forEach(([x, y], i) => {
+      ctx.fillStyle = gems[i % gems.length];
+      ctx.fillRect(x, y, 1, 1);
+    });
+  }, 120);
+  const diamondOreMat = makeMat(registerTex(diamondOreCanvas), {
+    roughness: 0.45,
+    metalness: 0.25,
+    emissive: '#0891b2',
+    emissiveIntensity: 0.32,
+  });
+
+  const lavaCanvas = createPixelCanvas((ctx, rand) => {
+    fillNoise(ctx, rand, ['#dc2626', '#ea580c', '#f97316', '#b91c1c']);
+    const hot = ['#facc15', '#fef08a', '#fb923c'];
+    for (let i = 0; i < 34; i++) {
+      const lx = Math.floor(rand() * 14);
+      const ly = Math.floor(rand() * 15);
+      ctx.fillStyle = hot[Math.floor(rand() * hot.length)];
+      ctx.fillRect(lx, ly, 2, 1);
+    }
+  }, 121);
+  const lavaMat = makeMat(registerTex(lavaCanvas), {
+    emissive: '#ea580c',
+    emissiveIntensity: 1.25,
+    roughness: 0.4,
+  });
+
+  const bookshelfSideCanvas = createPixelCanvas((ctx, rand) => {
+    // Top/middle/bottom plank shelves
+    fillNoise(ctx, rand, ['#b98b4f', '#ad8046', '#c49658']);
+    ctx.fillStyle = '#291d14';
+    ctx.fillRect(0, 2, 16, 5);
+    ctx.fillRect(0, 9, 16, 5);
+    const spines = ['#b91c1c', '#1d4ed8', '#15803d', '#a16207', '#7e22ce', '#0f766e', '#e2e8f0'];
+    for (const rowY of [2, 9]) {
+      for (let bx = 0; bx < 16; bx += 2) {
+        const tall = rand() > 0.25 ? 5 : 4;
+        ctx.fillStyle = spines[Math.floor(rand() * spines.length)];
+        ctx.fillRect(bx, rowY + (5 - tall), 2, tall);
+        ctx.fillStyle = 'rgba(0,0,0,0.28)';
+        ctx.fillRect(bx + 1, rowY + (5 - tall), 1, tall);
+      }
+    }
+  }, 122);
+  const bookshelfSideMat = makeMat(registerTex(bookshelfSideCanvas));
+
   const bedrockCanvas = createPixelCanvas(
     (ctx, rand) => fillNoise(ctx, rand, ['#262626', '#3d3d3d', '#171717', '#4a4a4a']),
     113
@@ -261,12 +481,21 @@ export function createVoxelMaterialPack(): VoxelMaterialPack {
     dirt: dirtMat,
     stone: stoneMat,
     cobblestone: cobbleMat,
+    stone_brick: stoneBrickMat,
+    mossy_cobble: mossyCobbleMat,
     wood: [woodSideMat, woodSideMat, woodTopMat, woodTopMat, woodSideMat, woodSideMat],
     planks: planksMat,
+    brick: brickMat,
     leaves: leavesMat,
     sand: sandMat,
+    snow: snowMat,
     glass: glassMat,
     glowstone: glowMat,
+    obsidian: obsidianMat,
+    gold_ore: goldOreMat,
+    diamond_ore: diamondOreMat,
+    lava: lavaMat,
+    bookshelf: [bookshelfSideMat, bookshelfSideMat, planksMat, planksMat, bookshelfSideMat, bookshelfSideMat],
     bedrock: bedrockMat,
   };
 
@@ -275,12 +504,21 @@ export function createVoxelMaterialPack(): VoxelMaterialPack {
     dirt: dirtCanvas.toDataURL(),
     stone: stoneCanvas.toDataURL(),
     cobblestone: cobbleCanvas.toDataURL(),
+    stone_brick: stoneBrickCanvas.toDataURL(),
+    mossy_cobble: mossyCobbleCanvas.toDataURL(),
     wood: woodSideCanvas.toDataURL(),
     planks: planksCanvas.toDataURL(),
+    brick: brickCanvas.toDataURL(),
     leaves: leavesCanvas.toDataURL(),
     sand: sandCanvas.toDataURL(),
+    snow: snowCanvas.toDataURL(),
     glass: glassCanvas.toDataURL(),
     glowstone: glowCanvas.toDataURL(),
+    obsidian: obsidianCanvas.toDataURL(),
+    gold_ore: goldOreCanvas.toDataURL(),
+    diamond_ore: diamondOreCanvas.toDataURL(),
+    lava: lavaCanvas.toDataURL(),
+    bookshelf: bookshelfSideCanvas.toDataURL(),
     bedrock: bedrockCanvas.toDataURL(),
   };
   cachedIcons = icons;

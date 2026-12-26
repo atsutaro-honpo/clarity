@@ -46,7 +46,7 @@ export interface AIStudioModalProps {
 const MCP_CAPABILITY_BADGES: ReadonlyArray<{ name: string; label: string; kind: 'read' | 'write' | 'run' }> = [
   { name: 'get_ai_spec', label: '仕様書取得', kind: 'read' },
   { name: 'list_assets', label: 'アセット検索', kind: 'read' },
-  { name: 'list_character_presets', label: '15キャラ一覧', kind: 'read' },
+  { name: 'list_character_presets', label: `${CHARACTER_PRESETS.length}キャラ一覧`, kind: 'read' },
   { name: 'get_scene_summary', label: '軽量要約', kind: 'read' },
   { name: 'validate_scene', label: 'AST・診断', kind: 'read' },
   { name: 'export_scene', label: 'JSON書出', kind: 'read' },
@@ -565,7 +565,7 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
                   color: '#6ee7b7',
                 }}
               >
-                26 MCP Tools · 15 キャラ · 9 地形
+                26 MCP Tools · {CHARACTER_PRESETS.length} キャラ · 9 地形
               </span>
             </div>
             <div style={{ fontSize: 11.5, color: '#cbd5e1', marginTop: 2 }}>

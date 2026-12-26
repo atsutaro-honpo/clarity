@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   VOXEL_BLOCK_META,
+  VOXEL_HOTBAR_KEY_LABELS,
   VOXEL_HOTBAR_PRESETS,
   type EngineMode,
   type Scene,
@@ -249,6 +250,7 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
                 >
                   {VOXEL_HOTBAR_PRESETS.map((preset, idx) => {
                     const active = activeVoxelBlock === preset;
+                    const keyLabel = VOXEL_HOTBAR_KEY_LABELS[idx] ?? String(idx + 1);
                     return (
                       <button
                         key={preset}
@@ -257,8 +259,8 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
                         style={{
                           position: 'relative',
                           flexShrink: 0,
-                          width: isMobile ? 34 : 42,
-                          height: isMobile ? 34 : 42,
+                          width: isMobile ? 32 : 38,
+                          height: isMobile ? 32 : 38,
                           padding: isMobile ? 2 : 3,
                           background: active ? 'rgba(255,255,255,0.22)' : 'rgba(15,15,20,0.65)',
                           border: active ? '3px solid #ffffff' : '2px solid #3f3f46',
@@ -272,20 +274,20 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
                         <img
                           src={voxelIcons[preset]}
                           alt={preset}
-                          style={{ width: isMobile ? 20 : 24, height: isMobile ? 20 : 24, imageRendering: 'pixelated' }}
+                          style={{ width: isMobile ? 19 : 22, height: isMobile ? 19 : 22, imageRendering: 'pixelated' }}
                         />
                         <span
                           style={{
                             position: 'absolute',
                             top: 1,
                             left: 2,
-                            fontSize: 11,
+                            fontSize: 10,
                             fontWeight: 700,
                             color: '#e4e4e7',
                             textShadow: '1px 1px 0 #000',
                           }}
                         >
-                          {idx + 1}
+                          {keyLabel}
                         </span>
                       </button>
                     );

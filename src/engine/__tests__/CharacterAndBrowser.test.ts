@@ -136,6 +136,20 @@ describe('CharacterModel & ObjectBrowser helpers', () => {
       expect(rig.leftArmPivot.rotation.x).toBeCloseTo(rig.rightLegPivot.rotation.x, 4);
       disposeCharacterRig(rig);
     }
+
+    for (const skelId of ['skeleton', 'skeleton_king'] as const) {
+      const preset = CHARACTER_PRESETS.find((p) => p.id === skelId);
+      expect(preset).toBeDefined();
+      const normalized = normalizeCharacterAppearance(preset!.appearance);
+      expect(normalized.faceStyle).toBe('skull');
+      const rig = buildCharacterRig(normalized, 1.8, { entityId: `s_${skelId}` });
+      let meshCount = 0;
+      rig.root.traverse((child) => {
+        if (child instanceof THREE.Mesh) meshCount++;
+      });
+      expect(meshCount).toBeGreaterThan(14);
+      disposeCharacterRig(rig);
+    }
   });
 
   it('preserves smooth primitive types and roundness across Scene JSON round-trip', () => {

@@ -24,7 +24,12 @@ import {
   type VoxelBlockPreset,
 } from '../renderer/VoxelTextures';
 import type { VoxelBuilderBehavior } from './Behaviors';
-import { sampleSceneTerrainHeight } from './Terrain';
+import {
+  generateTerrainScatterPoints,
+  sampleSceneTerrainHeight,
+  type TerrainScatterOptions,
+  type TerrainScatterPoint,
+} from './Terrain';
 import {
   type ColliderShape,
   type CreateEntityOptions,
@@ -1320,6 +1325,77 @@ export class GameEngine {
     return validIds.length;
   }
 
+  /**
+   * Snap one or more entities (and their child hierarchies) onto the surface of a `terrain3d` entity
+   * in a single Undo step.
+   */
+  snapEntitiesToTerrain(ids: readonly string[], terrainEntityId?: string): number {
+    const validIds = Array.from(new Set(ids)).filter((id) => {
+      const ent = this.scene.get(id);
+      return Boolean(ent && ent.renderable.type !== 'terrain3d');
+    });
+    if (validIds.length === 0) return 0;
+
+    const allEntities = this.scene.getAll();
+    const hasTerrain = allEntities.some(
+      (e) => e.renderable.type === 'terrain3d' && (!terrainEntityId || e.id === terrainEntityId),
+    );
+    if (!hasTerrain) return 0;
+
+    const validSet = new Set(validIds);
+    const moves: Array<{ targets: Entity[]; deltaY: number }> = [];
+
+    for (const id of validIds) {
+      const ent = this.scene.get(id);
+      if (!ent) continue;
+      // Skip descendants whose ancestor is already being snapped as part of the same selection
+      let ancestorId = ent.parentId;
+      let ancestorSelected = false;
+      while (ancestorId) {
+        if (validSet.has(ancestorId)) {
+          ancestorSelected = true;
+          break;
+        }
+        ancestorId = this.scene.get(ancestorId)?.parentId ?? null;
+      }
+      if (ancestorSelected) continue;
+
+      const sample = sampleSceneTerrainHeight(
+        allEntities,
+        ent.transform.x,
+        ent.transform.z,
+        terrainEntityId,
+      );
+      if (!sample) continue;
+
+      const targets = [ent, ...this.scene.getDescendants(id)];
+      let lowestBottomY = Infinity;
+      for (const t of targets) {
+        const bottomY = t.transform.y - Math.max(0, t.transform.height) * 0.5;
+        if (bottomY < lowestBottomY) lowestBottomY = bottomY;
+      }
+      if (!Number.isFinite(lowestBottomY)) continue;
+
+      const deltaY = sample.y - lowestBottomY;
+      moves.push({ targets, deltaY });
+    }
+
+    if (moves.length === 0) return 0;
+
+    this.pushHistory();
+    for (const { targets, deltaY } of moves) {
+      for (const t of targets) {
+        t.transform.y = Math.round((t.transform.y + deltaY) * 1000) / 1000;
+        t.physicsDirty = true;
+      }
+    }
+
+    this.physics.syncBodies?.(this.scene);
+    this.lastEntitySignature = this.computeEntitySignature();
+    this.notifySnapshot();
+    return moves.length;
+  }
+
   appendConsoleLog(
     message: string,
     level: ConsoleLogLevel = 'info',
@@ -1749,6 +1825,57 @@ export class GameEngine {
     this.lastEntitySignature = this.computeEntitySignature();
     this.selectEntity(created[0]?.id ?? null);
     return created;
+  }
+
+  /**
+   * Scatter entities across a `terrain3d` heightmap surface in a single Undo step while avoiding
+   * existing non-terrain entities in the scene.
+   */
+  scatterOnTerrain(
+    terrainEntityId: string | undefined,
+    options: TerrainScatterOptions,
+    buildAtPoint: (point: TerrainScatterPoint, index: number) => CreateEntityOptions[],
+  ): { placedPoints: number; spawnedCount: number } {
+    const allEntities = this.scene.getAll();
+    const terrain = terrainEntityId
+      ? allEntities.find((e) => e.id === terrainEntityId && e.renderable.type === 'terrain3d')
+      : allEntities.find((e) => e.renderable.type === 'terrain3d');
+    if (!terrain) return { placedPoints: 0, spawnedCount: 0 };
+
+    const existingAvoid = allEntities
+      .filter((e) => e.renderable.type !== 'terrain3d')
+      .map((e) => ({
+        x: e.transform.x,
+        z: e.transform.z,
+        radius: Math.max(2, Math.max(e.transform.width, e.transform.depth) * 0.65),
+      }));
+
+    const points = generateTerrainScatterPoints(terrain, {
+      ...options,
+      avoidPoints: [...existingAvoid, ...(options.avoidPoints ?? [])],
+    });
+    if (points.length === 0) return { placedPoints: 0, spawnedCount: 0 };
+
+    const toSpawn: CreateEntityOptions[] = [];
+    for (let i = 0; i < points.length; i++) {
+      const built = buildAtPoint(points[i], i);
+      for (const item of built) {
+        toSpawn.push(item);
+      }
+    }
+    if (toSpawn.length === 0) return { placedPoints: 0, spawnedCount: 0 };
+
+    this.pushHistory();
+    let spawnedCount = 0;
+    for (const opts of toSpawn) {
+      this.scene.add(createEntity(opts));
+      spawnedCount++;
+    }
+
+    this.physics.syncBodies?.(this.scene);
+    this.lastEntitySignature = this.computeEntitySignature();
+    this.notifySnapshot();
+    return { placedPoints: points.length, spawnedCount };
   }
 
   spawnPrefab(prefabName: string): Entity | null {

@@ -3,6 +3,7 @@ import {
   type AIBridgeStateSnapshot,
   ClarityAIBridgeClient,
   CombatRoyaleOverlays,
+  VOXEL_HOTBAR_KEY_CODES,
   VOXEL_HOTBAR_PRESETS,
   type CameraMode,
   type CharacterAppearance,
@@ -21,6 +22,7 @@ import {
   getVoxelBlockIcons,
   isEditableTarget,
   normalizeCharacterAppearance,
+  sampleSceneTerrainHeight,
 } from './engine';
 import { SandboxGame } from './games/SandboxGame';
 import type { TutorialDefinition } from './games/TutorialScenes';
@@ -37,6 +39,7 @@ import {
   type PhysicsKey,
 } from './components/DebugPanel';
 import type { UIExperienceMode } from './components/editor/editorStyles';
+import type { TerrainScatterRequest } from './components/editor/InspectorPanel';
 import { HelpTooltipLayer } from './components/HelpTooltipLayer';
 import { ObjectBrowser } from './components/ObjectBrowser';
 import { AssetBrowserDrawer, type StampTarget } from './components/AssetBrowserDrawer';
@@ -634,11 +637,9 @@ export const App: React.FC = () => {
 
       // Edit モード専用ショートカット
       if (engine.getMode() !== 'edit') {
-        if (event.code.startsWith('Digit')) {
-          const idx = Number(event.code.replace('Digit', '')) - 1;
-          if (idx >= 0 && idx < VOXEL_HOTBAR_PRESETS.length) {
-            engine.setActiveVoxelBlock(VOXEL_HOTBAR_PRESETS[idx]);
-          }
+        const idx = VOXEL_HOTBAR_KEY_CODES.indexOf(event.code);
+        if (idx >= 0 && idx < VOXEL_HOTBAR_PRESETS.length) {
+          engine.setActiveVoxelBlock(VOXEL_HOTBAR_PRESETS[idx]);
         }
         return;
       }
@@ -854,7 +855,78 @@ export const App: React.FC = () => {
     if (!engine || !asset) return;
     const jitterX = Number(((Math.random() - 0.5) * 6).toFixed(2));
     const jitterZ = Number(((Math.random() - 0.5) * 6).toFixed(2));
-    engine.spawnEntitiesBatch(asset.buildEntities(jitterX, 0, jitterZ));
+    const spawnY =
+      assetId === 'open_world_terrain'
+        ? 0
+        : (sampleSceneTerrainHeight(engine.scene.getAll(), jitterX, jitterZ)?.y ?? 0);
+    engine.spawnEntitiesBatch(asset.buildEntities(jitterX, spawnY, jitterZ));
+  };
+
+  const handleScatterOnTerrain = (
+    req: TerrainScatterRequest,
+  ): { placedPoints: number; spawnedCount: number } => {
+    const engine = engineRef.current;
+    if (!engine) return { placedPoints: 0, spawnedCount: 0 };
+    const terrain = engine.scene.get(req.terrainId);
+    const biome = terrain?.renderable.terrain?.biome ?? 'grassland';
+    const mixPool: string[] =
+      biome === 'island'
+        ? ['tree_palm', 'tree_palm', 'boulder', 'bush']
+        : biome === 'alpine' || biome === 'snow'
+          ? ['tree_pine', 'tree_pine', 'boulder']
+          : biome === 'desert'
+            ? ['boulder', 'boulder', 'tree_palm']
+            : biome === 'volcanic'
+              ? ['boulder', 'boulder', 'tree_pine']
+              : ['tree_oak', 'tree_pine', 'boulder', 'bush'];
+
+    const isCollectible = req.preset === 'gimmick_coin' || req.preset === 'treasure_chest';
+    const yOffset = isCollectible ? 0.15 : -0.15;
+
+    return engine.scatterOnTerrain(
+      req.terrainId,
+      {
+        count: req.count,
+        minSpacing: req.minSpacing,
+        maxSlopeDeg: req.maxSlopeDeg,
+        seed: req.seed,
+        scaleRange: isCollectible ? [1, 1] : [0.85, 1.3],
+      },
+      (pt, index) => {
+        const assetId = req.preset === 'mix_forest' ? mixPool[index % mixPool.length] : req.preset;
+        const asset = getAssetById(assetId);
+        if (!asset) return [];
+        const baseY = pt.y + yOffset;
+        const built = asset.buildEntities(pt.x, baseY, pt.z);
+        if (isCollectible || Math.abs(pt.scale - 1) < 1e-3) {
+          return built;
+        }
+        const cosR = Math.cos(pt.rotationY);
+        const sinR = Math.sin(pt.rotationY);
+        const sc = pt.scale;
+        return built.map((item) => {
+          const t = item.transform ?? {};
+          const dx = (t.x ?? pt.x) - pt.x;
+          const dy = (t.y ?? baseY) - baseY;
+          const dz = (t.z ?? pt.z) - pt.z;
+          const rx = (dx * cosR - dz * sinR) * sc;
+          const rz = (dx * sinR + dz * cosR) * sc;
+          return {
+            ...item,
+            transform: {
+              ...t,
+              x: Math.round((pt.x + rx) * 100) / 100,
+              y: Math.round((baseY + dy * sc) * 100) / 100,
+              z: Math.round((pt.z + rz) * 100) / 100,
+              width: (t.width ?? 1) * sc,
+              height: (t.height ?? 1) * sc,
+              depth: (t.depth ?? 1) * sc,
+              rotationY: (t.rotationY ?? 0) + pt.rotationY,
+            },
+          };
+        });
+      },
+    );
   };
 
   const handleRestoreAutosave = (): void => {
@@ -1312,6 +1384,8 @@ export const App: React.FC = () => {
           onFocusEntity={(id) => engineRef.current?.focusEntity(id)}
           onGroupSelected={() => engineRef.current?.groupSelectedEntities()}
           onBulkUpdateEntities={(ids, patch) => engineRef.current?.updateEntitiesBulk(ids, patch)}
+          onSnapEntitiesToTerrain={(ids) => engineRef.current?.snapEntitiesToTerrain(ids) ?? 0}
+          onScatterOnTerrain={handleScatterOnTerrain}
         />
           );
           return isMobile ? (

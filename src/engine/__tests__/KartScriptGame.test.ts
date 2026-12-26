@@ -9,8 +9,13 @@ import { ParticleSystem } from '../fx/ParticleSystem';
 import { stepPhysics } from '../physics/Collision';
 import { raycastScene } from '../physics/Raycast';
 import { BehaviorSystem } from '../core/Behaviors';
-import { createEntity } from '../core/Entity';
+import { createEntity, type VisualPresetId } from '../core/Entity';
 import { buildSplineRoadMesh, disposeSplineRoadRig } from '../renderer/SplineRoadMesh';
+import {
+  animateVisualPresetRig,
+  buildVisualPresetRig,
+  disposeVisualPresetRig,
+} from '../renderer/KartVisuals';
 import { getAssetById } from '../../games/AssetCatalog';
 import { createKartGrandPrixScene, KartSampleGame } from '../../games/KartSampleGame';
 
@@ -406,5 +411,67 @@ describe('Blocka Kart GP (generic Script + SplinePath + Minimap)', () => {
       expect(Math.abs(k.transform.rotationY - b.ry)).toBeLessThan(1e-4);
       expect(Math.abs(k.transform.rotationZ - b.rz)).toBeLessThan(1e-4);
     });
+  });
+
+  it('builds and animates all coastal kart visual presets and wooden road fences cleanly', () => {
+    const json = createKartGrandPrixScene();
+    const road = json.entities.find((e) => e.name === 'GrandPrixTrack');
+    expect(road?.renderable.splineRoad?.guardrailStyle).toBe('wood');
+
+    const karts = json.entities.filter((e) => e.tag === 'player' || e.tag === 'ai_kart');
+    expect(karts).toHaveLength(12);
+    expect(karts.every((k) => k.renderable.visualPreset === 'racing_kart')).toBe(true);
+
+    expect(json.entities.some((e) => e.tag === 'water' && e.name === 'MediterraneanSea')).toBe(true);
+    expect(json.entities.some((e) => e.renderable.visualPreset === 'checkered_arch')).toBe(true);
+    expect(json.entities.some((e) => e.renderable.visualPreset === 'checkered_line')).toBe(true);
+    expect(json.entities.filter((e) => e.renderable.visualPreset === 'rainbow_itembox').length).toBeGreaterThanOrEqual(8);
+    expect(json.entities.filter((e) => e.renderable.visualPreset === 'boost_chevron').length).toBeGreaterThanOrEqual(4);
+    expect(json.entities.filter((e) => e.renderable.visualPreset === 'palm_tree').length).toBeGreaterThanOrEqual(20);
+    expect(json.entities.filter((e) => e.renderable.visualPreset === 'sailboat').length).toBeGreaterThanOrEqual(4);
+    expect(json.entities.filter((e) => e.renderable.visualPreset === 'coastal_villa').length).toBeGreaterThanOrEqual(8);
+    expect(json.entities.filter((e) => e.renderable.visualPreset === 'coastal_cliff').length).toBeGreaterThanOrEqual(8);
+    expect(json.entities.filter((e) => e.renderable.visualPreset === 'spectator').length).toBeGreaterThanOrEqual(6);
+
+    const allPresets: VisualPresetId[] = [
+      'racing_kart',
+      'rainbow_itembox',
+      'checkered_arch',
+      'checkered_line',
+      'boost_chevron',
+      'jump_ramp',
+      'palm_tree',
+      'sailboat',
+      'coastal_villa',
+      'coastal_cliff',
+      'spectator',
+      'gold_coin',
+      'banana_peel',
+      'green_shell',
+      'red_shell',
+      'blue_shell',
+      'lakitu_cloud',
+    ];
+
+    for (const preset of allPresets) {
+      const ent = createEntity({
+        name: `Test_${preset}`,
+        tag: 'prop',
+        transform: { x: 1, y: 2, z: 3, width: 2.2, height: 1.5, depth: 3.1 },
+        renderable: {
+          type: 'box3d',
+          color: '#ef4444',
+          visualPreset: preset,
+          visualAccent: '#f8fafc',
+          emissive: '#fb923c',
+          emissiveIntensity: 1.2,
+        },
+      });
+      const rig = buildVisualPresetRig(ent);
+      expect(rig).not.toBeNull();
+      expect(rig!.group.children.length).toBeGreaterThan(0);
+      animateVisualPresetRig(rig!, ent, 1.5, 1 / 60);
+      disposeVisualPresetRig(rig!);
+    }
   });
 });

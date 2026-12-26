@@ -15,6 +15,7 @@ import { createKartGrandPrixScene } from './KartSampleGame';
 import { createWorldPresetScene } from './WorldPresets';
 import { createNativeBlockaCraftScene } from './scenes/BlockaCraftScene';
 import { createMiniBattleRoyaleScene } from './scenes/BattleRoyaleScene';
+import { createOpenWorldHighlandsQuestScene } from './scenes/OpenWorldQuestScene';
 import {
   BR_LESSON1_RAYCAST_SCRIPT,
   BR_LESSON2_DAMAGE_SCRIPT,
@@ -2594,18 +2595,19 @@ export const TUTORIAL_SCENES: readonly TutorialDefinition[] = [
   {
     id: 'native-blockacraft',
     category: 'script',
-    title: '13. BlockaCraft（広大マイクラ風ワールド・羊＆ヤギ）',
-    goal: '広大ボクセル建築世界（多バイオーム＋動物＋FPS）',
+    title: '13. BlockaCraft（広大ワールド：町・洞窟・要塞・骸骨）',
+    goal: '20種ブロック＋町・鉱石洞窟・骸骨要塞・剣バトル＆レーダー',
     badge: 'STEP 4 · FPS + Voxel',
     summary:
-      '川・橋・村の小屋・見張り塔・羊の牧場・ヤギが棲む岩山・雪冠の遠景山脈まで広がる広大なボクセル世界です。羊や山ヤギが歩き回る中を自由に採掘・建築できます。',
+      '52×52 の広大なボクセル谷に、噴水広場・レンガ民家・本棚図書館・マグマ鍛冶屋・羊牧場のある町、金＆ダイヤ鉱石脈が眠る雪冠のクリスタル洞窟、黒曜石ポータルとスケルトンロードが待ち受ける要塞まで詰め込んだ冒険ワールドです。',
     cameraMode: 'fps',
     recommendedPhysics: 'aabb',
-    controls: '▶ PLAY後クリックで視点ロック | WASD移動 | Spaceジャンプ | F飛行 | 左破壊 / 右設置 | 1〜9切替',
+    controls:
+      '▶ PLAY後クリックで視点ロック | WASD移動 | Spaceジャンプ | E剣攻撃 | F飛行 | 左破壊 / 右設置 | 1〜9,0,-,= / [ ] 12種ブロック切替',
     steps: [
-      '▶ PLAY を押すと牧場の羊（レアなピンク羊も！）や木の橋・村の小屋・岩山のヤギが広がります。左クリックで破壊・右クリックで設置・1〜9 キーでブロック切替ができます。',
-      'F キーで飛行モードに切り替えると、遠くの雪冠山脈や雲の上から広大なワールドを一望できます。',
-      'Character Studio の「🐑 動物」カテゴリで羊や山ヤギの色を変えてさらに追加することもできます！',
+      '▶ PLAY を押すとブロッカタウン（噴水・レンガ民家・本棚の図書館・マグマ鍛冶屋・羊牧場）から冒険スタート！左クリックで採掘・右クリックで建築・1〜9, 0, -, =（または [ ]）で 12 種類のブロックを切替できます。',
+      '右上のレーダーを見ながら北東の「クリスタル洞窟」で金・ダイヤ鉱石と骸骨兵に挑み、北西の橋を渡って「スケルトン要塞」の黒曜石ポータル＆スケルトンロードを E キーの剣攻撃で討伐しましょう！',
+      'F キーで飛行モードに切り替えたり、Character Studio で「💀 スケルトン」「☠️ スケルトンロード」や動物を改造・追加して自分だけの冒険マップに広げられます！',
     ],
     createSceneJSON: createNativeBlockaCraftScene,
   },
@@ -2794,5 +2796,23 @@ export const TUTORIAL_SCENES: readonly TutorialDefinition[] = [
       '紫ストームの縮小に注意しながら Q キー建築で身を護り、3 体の 8頭身 BOT を全員撃破すれば VICTORY ROYALE! です。',
     ],
     createSceneJSON: createMiniBattleRoyaleScene,
+  },
+  {
+    id: 'open-world-highlands-quest',
+    category: 'script',
+    title: '25. 広大ハイランド恐竜探索（360m オープンワールド）',
+    goal: 'オープンワールド探索（terrain3d・自動散布・レーダー）',
+    badge: 'STEP 4 · オープンワールド',
+    summary:
+      '360×360mの連続起伏ハイトマップ地形（terrain3d）に森・巨岩・恐竜3体・5つのレリック・山頂ビーコンを自動配置し、標高レーダーミニマップと Python 地形高さ API で冒険できるオープンワールド見本です。',
+    cameraMode: '3d',
+    recommendedPhysics: 'aabb',
+    controls: 'WASD/矢印: 3D移動 | Space: ジャンプ | 右ドラッグ: 視点回転 | 右上レーダーで目標方向を確認',
+    steps: [
+      '▶ PLAY を押し、右上の標高レーダーミニマップ（緑ひし形＝山頂ゴール、黄点＝レリック、赤点＝恐竜）を見ながら丘陵を探索しましょう。',
+      '■ STOP 後、terrain3d を選んで Inspector から Seed や Height Scale を変えたり、「木・岩を自動散布」で自分だけのオープンワールド地形へ作り変えられます。',
+      'オブジェクトを追加したときは Inspector の「地形の高さに合わせる」ボタンでワンクリック吸着！UI タブからレーダー範囲（Radar Range）も調整できます。',
+    ],
+    createSceneJSON: createOpenWorldHighlandsQuestScene,
   },
 ];

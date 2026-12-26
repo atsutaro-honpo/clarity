@@ -27,11 +27,12 @@ const FEATURED_GAMES: readonly FeaturedConfig[] = [
     id: 'native-blockacraft',
     emoji: '⛏️',
     title: 'BlockaCraft（広大ワールド）',
-    tag: 'マイクラ風 · 羊＆ヤギ',
+    tag: 'マイクラ風 · 町/洞窟/要塞/骸骨',
     gradient: 'linear-gradient(135deg, rgba(21,128,61,0.45) 0%, rgba(14,116,144,0.35) 100%)',
     border: '#22c55e',
     accent: '#86efac',
-    fallbackDesc: '川・山脈・村・牧場が広がる広大なボクセル世界。羊や山ヤギが歩き回る中を自由に建築＆採掘できます。',
+    fallbackDesc:
+      '20種ブロックで築かれた町・鉱石洞窟・黒曜石ポータルの要塞を冒険！骸骨兵やスケルトンロードと剣で戦いながら自由に採掘・建築できます。',
   },
   {
     id: 'br-battle-royale',
@@ -51,7 +52,17 @@ const FEATURED_GAMES: readonly FeaturedConfig[] = [
     gradient: 'linear-gradient(135deg, rgba(220,38,38,0.42) 0%, rgba(234,179,8,0.32) 100%)',
     border: '#f59e0b',
     accent: '#fde68a',
-    fallbackDesc: 'スプラインコースとミニマップ・Pythonスクリプトで作られた12台対戦カートレースゲーム。',
+    fallbackDesc: 'ヤシの木とヨットが浮かぶ地中海リゾート海岸を舞台に、本格レーシングカート12台と虹色アイテム・ドリフト演出で戦う3周グランプリ！',
+  },
+  {
+    id: 'open-world-highlands-quest',
+    emoji: '⛰️',
+    title: '広大ハイランド恐竜探索 (360m)',
+    tag: 'terrain3d · レーダー付',
+    gradient: 'linear-gradient(135deg, rgba(16,185,129,0.42) 0%, rgba(14,165,233,0.36) 100%)',
+    border: '#10b981',
+    accent: '#a7f3d0',
+    fallbackDesc: '360×360mの起伏ハイトマップ地形に木・岩・恐竜・5つのレリック・山頂ビーコンを自動配置したオープンワールド探索ゲーム。',
   },
   {
     id: 'open-world-first-game',

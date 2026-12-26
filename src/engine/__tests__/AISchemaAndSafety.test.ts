@@ -414,8 +414,8 @@ def on_start(self, ctx, state):
     expect(repairPrompt).toContain('floating_collectible');
   });
 
-  it('validates all 3 AI_STUDIO_BLUEPRINTS (0 errors, 0 diagnostics) and runs 60 frames with 0 scriptErrors including kaiju KeyF damage', async () => {
-    expect(AI_STUDIO_BLUEPRINTS).toHaveLength(3);
+  it('validates all 4 AI_STUDIO_BLUEPRINTS (0 errors, 0 diagnostics) and runs 60 frames with 0 scriptErrors including kaiju KeyF damage and open-world terrain quest', async () => {
+    expect(AI_STUDIO_BLUEPRINTS).toHaveLength(4);
 
     for (const bp of AI_STUDIO_BLUEPRINTS) {
       const diag = diagnoseScene(bp.scene, { checkPythonSafety: true });
@@ -441,7 +441,7 @@ def on_start(self, ctx, state):
         stopAfter: true,
         ...(bp.id === 'kaiju_arena'
           ? { inputs: [{ key: 'KeyF', startFrame: 5, endFrame: 7 }] }
-          : bp.id === 'dino_escape'
+          : bp.id === 'dino_escape' || bp.id === 'open_world_dino_frontier'
             ? { inputs: [{ key: 'ArrowUp', startFrame: 5, endFrame: 25 }] }
             : {}),
       });
@@ -456,6 +456,13 @@ def on_start(self, ctx, state):
       if (bp.id === 'dino_escape') {
         const dinoPlayer = data.entityStates.find((s) => s.id === 'dino_player');
         expect(dinoPlayer?.after?.pos[2]).toBeLessThan(startZ - 1.5);
+      }
+
+      if (bp.id === 'open_world_dino_frontier') {
+        const owPlayer = data.entityStates.find((s) => s.id === 'ow_player');
+        expect(owPlayer?.after?.pos[2]).toBeLessThan(startZ - 1.5);
+        expect(bp.scene.entities.some((e) => e.renderable.type === 'terrain3d')).toBe(true);
+        expect(bp.scene.uiWidgets?.some((w) => w.type === 'minimap' && w.minimapMode === 'radar')).toBe(true);
       }
 
       if (bp.id === 'kaiju_arena') {

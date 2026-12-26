@@ -171,9 +171,10 @@ def drop_coins(k, count, state):
                 "type": "cylinder3d",
                 "color": "#facc15",
                 "emissive": "#f59e0b",
-                "emissiveIntensity": 1.8,
-                "metalness": 0.65,
-                "roughness": 0.25,
+                "emissiveIntensity": 1.6,
+                "metalness": 0.8,
+                "roughness": 0.2,
+                "visualPreset": "gold_coin",
             },
             "isStatic": True,
             "isTrigger": True,
@@ -780,25 +781,37 @@ def on_update(self, ctx, dt, collisions, state):
                                 set_banner(state, "SPIN TURBO!", 1.1)
                                 ctx.sound.play_tone(440, 1174, 0.2, "sine", 0.15)
 
-        # アイテムボックス
+        # アイテムボックス（虹色クリスタル回転＋破壊時プリズム飛散）
         for box in state.item_boxes:
             if box.respawn > 0:
                 box.respawn = max(0.0, box.respawn - dt)
                 box.entity.renderable.visible = False
                 continue
-            box.rot_y = (box.rot_y + dt * 2.4) % (math.pi * 2.0)
-            box.rot_x = (box.rot_x + dt * 1.4) % (math.pi * 2.0)
+            box.rot_y = (box.rot_y + dt * 2.2) % (math.pi * 2.0)
+            box.rot_x = (box.rot_x + dt * 0.9) % (math.pi * 2.0)
             b_tr = box.entity.transform
             b_rd = box.entity.renderable
             b_rd.visible = True
             b_tr.rotationY = box.rot_y
-            b_tr.rotationX = box.rot_x
-            b_rd.emissive = f"hsl({round(state.hue)}, 85%, 60%)"
+            b_tr.rotationX = box.rot_x * 0.35
+            b_rd.emissive = f"hsl({round(state.hue)}, 88%, 62%)"
             for k in karts:
                 if k.lakitu_timer > 0:
                     continue
-                if math.hypot(k.x - box.x, k.y - box.y, k.z - box.z) < 2.2:
+                if math.hypot(k.x - box.x, k.y - box.y, k.z - box.z) < 2.35:
                     box.respawn = 3.5
+                    ctx.particles.emit({
+                        "x": box.x, "y": box.y + 0.2, "z": box.z,
+                        "count": 14, "color": "#f472b6",
+                        "speedMin": 3.5, "speedMax": 9.5, "size": 0.34, "life": 0.45, "spreadZ": 4.0,
+                    })
+                    ctx.particles.emit({
+                        "x": box.x, "y": box.y + 0.2, "z": box.z,
+                        "count": 12, "color": "#38bdf8",
+                        "speedMin": 3.0, "speedMax": 8.5, "size": 0.3, "life": 0.4, "spreadZ": 4.0,
+                    })
+                    if k.is_player:
+                        ctx.sound.play_tone(660, 1180, 0.14, "triangle", 0.14)
                     if k.item_slots[0] is None or k.item_slots[1] is None:
                         if k.roulette_timer <= 0:
                             k.roulette_timer = 1.5
@@ -807,14 +820,14 @@ def on_update(self, ctx, dt, collisions, state):
                             k.item_slots[1] = roll_item(k.rank)
                     break
 
-        # コイン
+        # コイン（回転＆取得時ゴールドスパークル）
         for i in range(len(state.coins) - 1, -1, -1):
             c = state.coins[i]
             if c.respawn > 0:
                 c.respawn = max(0.0, c.respawn - dt)
                 c.entity.renderable.visible = False
                 continue
-            c.rot_y = (c.rot_y + dt * 4.0) % (math.pi * 2.0)
+            c.rot_y = (c.rot_y + dt * 4.2) % (math.pi * 2.0)
             c.entity.renderable.visible = True
             c.entity.transform.rotationY = c.rot_y
             for k in karts:
@@ -823,6 +836,11 @@ def on_update(self, ctx, dt, collisions, state):
                 if math.hypot(k.x - c.x, k.y - c.y, k.z - c.z) < 1.95:
                     if k.coins < 10:
                         k.coins += 1
+                    ctx.particles.emit({
+                        "x": c.x, "y": c.y + 0.3, "z": c.z,
+                        "count": 10, "color": "#fde047",
+                        "speedMin": 2.0, "speedMax": 6.0, "size": 0.24, "life": 0.35, "spreadZ": 2.5,
+                    })
                     if k.is_player:
                         ctx.sound.play_coin()
                     if c.dropped:
@@ -876,7 +894,7 @@ def on_update(self, ctx, dt, collisions, state):
                             "name": f"BlueShell_{state.next_id}",
                             "tag": "projectile",
                             "transform": {"x": k.x, "y": k.y + 1.5, "z": k.z, "width": 1.5, "height": 1.5, "depth": 1.5},
-                            "renderable": {"type": "sphere3d", "color": "#38bdf8", "emissive": "#38bdf8", "emissiveIntensity": 2.2},
+                            "renderable": {"type": "sphere3d", "color": "#0284c7", "emissive": "#38bdf8", "emissiveIntensity": 2.0, "visualPreset": "blue_shell"},
                             "isStatic": True,
                             "isTrigger": True,
                         })
@@ -899,11 +917,12 @@ def on_update(self, ctx, dt, collisions, state):
                 px = k.x - dx * 1.9 if used == "banana" else k.x + dx * 2.1
                 pz = k.z - dz * 1.9 if used == "banana" else k.z + dz * 2.1
                 col = ITEM_META[used]["color"]
+                vp = "banana_peel" if used == "banana" else ("green_shell" if used == "green_shell" else "red_shell")
                 ent = create_entity({
                     "name": f"Proj_{state.next_id}",
                     "tag": "projectile",
-                    "transform": {"x": px, "y": k.y, "z": pz, "width": 1.05, "height": 1.05, "depth": 1.05},
-                    "renderable": {"type": "sphere3d", "color": col, "emissive": col, "emissiveIntensity": 1.2},
+                    "transform": {"x": px, "y": k.y, "z": pz, "width": 1.15, "height": 1.15, "depth": 1.15},
+                    "renderable": {"type": "sphere3d", "color": col, "emissive": col, "emissiveIntensity": 1.0, "visualPreset": vp},
                     "isStatic": True,
                     "isTrigger": True,
                 })
@@ -1084,6 +1103,9 @@ def on_update(self, ctx, dt, collisions, state):
             if k.star_timer > 0:
                 br.emissive = f"hsl({round((state.hue + k.index * 30) % 360)}, 95%, 60%)"
                 br.emissiveIntensity = 2.0
+            elif k.boost_timer > 0 or k.spin_timer > 0:
+                br.emissive = "#fb923c"
+                br.emissiveIntensity = 1.05
             else:
                 br.emissive = k.accent
                 br.emissiveIntensity = 0.25
@@ -1096,7 +1118,7 @@ def on_update(self, ctx, dt, collisions, state):
         s_col = (
             "#c084fc" if k.drift_level == 3 else
             ("#fb923c" if k.drift_level == 2 else
-             ("#38bdf8" if k.drift_level == 1 else "#cbd5e1"))
+             ("#38bdf8" if k.drift_level == 1 else "#fef08a"))
         )
         show_spk = k.is_drifting and k.vert_off <= 0.1
         for spk, side in ((k.spark_l, -1.0), (k.spark_r, 1.0)):
@@ -1106,12 +1128,12 @@ def on_update(self, ctx, dt, collisions, state):
             sr.visible = show_spk
             if show_spk:
                 st = spk.transform
-                st.x = k.x - fx * 1.1 + rx * side * 0.85
-                st.y = k.y - fy * 1.1 + ry * side * 0.85 - 0.1
-                st.z = k.z - fz * 1.1 + rz * side * 0.85
+                st.x = k.x - fx * 1.05 + rx * side * 0.92
+                st.y = k.y - fy * 1.05 + ry * side * 0.92 - 0.18
+                st.z = k.z - fz * 1.05 + rz * side * 0.92
                 sr.color = s_col
                 sr.emissive = s_col
-                sr.emissiveIntensity = 2.5 if k.drift_level > 0 else 1.0
+                sr.emissiveIntensity = 2.6 if k.drift_level > 0 else 1.2
         if k.glow is not None:
             gr = k.glow.renderable
             gr.visible = k.in_anti_grav
@@ -1128,12 +1150,16 @@ def on_update(self, ctx, dt, collisions, state):
             hr.visible = k.held_item is not None
             if k.held_item is not None:
                 het = k.held_ent.transform
-                het.x = k.x - fx * 1.85
-                het.y = k.y - fy * 1.85 + 0.15
-                het.z = k.z - fz * 1.85
+                het.x = k.x - fx * 1.95
+                het.y = k.y - fy * 1.95 + 0.18
+                het.z = k.z - fz * 1.95
                 hc = ITEM_META[k.held_item]["color"]
                 hr.color = hc
                 hr.emissive = hc
+                hr.visualPreset = (
+                    "banana_peel" if k.held_item == "banana"
+                    else ("green_shell" if k.held_item == "green_shell" else "red_shell")
+                )
         if k.cloud is not None:
             cr = k.cloud.renderable
             cr.visible = k.lakitu_timer > 0
@@ -1142,12 +1168,35 @@ def on_update(self, ctx, dt, collisions, state):
                 ct.x = k.x
                 ct.y = k.y + 2.2
                 ct.z = k.z
-        if k.is_player and show_spk and k.drift_level > 0 and random.random() < 0.45:
-            ctx.particles.emit({
-                "x": k.x - fx * 1.1, "y": k.y - fy * 1.1, "z": k.z - fz * 1.1,
-                "count": 2, "color": s_col,
-                "speedMin": 1.5, "speedMax": 4.5, "size": 0.24, "life": 0.25, "spreadZ": 2.5,
-            })
+        # 砂煙ドリフト・ブースト炎・スター虹トレイル演出（レース中）
+        if state.race_state == "racing":
+            near_player = k.is_player or math.hypot(k.x - player.x, k.z - player.z) < 42.0
+            if near_player and show_spk and random.random() < (0.65 if k.is_player else 0.35):
+                # リアタイヤから舞い上がる黄金色のドリフト砂煙
+                ctx.particles.emit({
+                    "x": k.x - fx * 1.15, "y": k.y - 0.32, "z": k.z - fz * 1.15,
+                    "count": 3 if k.is_player else 2, "color": "#e2c28b",
+                    "speedMin": 1.2, "speedMax": 3.8, "size": 0.42, "life": 0.42, "spreadZ": 2.4,
+                })
+                if k.drift_level > 0:
+                    ctx.particles.emit({
+                        "x": k.x - fx * 1.1 + rx * (k.drift_dir * 0.7), "y": k.y - 0.22, "z": k.z - fz * 1.1 + rz * (k.drift_dir * 0.7),
+                        "count": 3, "color": s_col,
+                        "speedMin": 2.5, "speedMax": 6.0, "size": 0.26, "life": 0.28, "spreadZ": 2.8,
+                    })
+            if near_player and (k.boost_timer > 0 or k.spin_timer > 0) and random.random() < (0.75 if k.is_player else 0.35):
+                # ツインマフラーからの噴射炎
+                ctx.particles.emit({
+                    "x": k.x - fx * 1.45, "y": k.y + 0.15, "z": k.z - fz * 1.45,
+                    "count": 3, "color": "#fb923c" if k.drift_level < 3 else "#38bdf8",
+                    "speedMin": 2.0, "speedMax": 5.5, "size": 0.34, "life": 0.24, "spreadZ": 2.0,
+                })
+            if near_player and k.star_timer > 0 and random.random() < 0.7:
+                ctx.particles.emit({
+                    "x": k.x - fx * 1.2, "y": k.y + 0.25, "z": k.z - fz * 1.2,
+                    "count": 3, "color": f"hsl({round((state.hue + k.index * 45) % 360)}, 95%, 62%)",
+                    "speedMin": 2.0, "speedMax": 5.5, "size": 0.35, "life": 0.36, "spreadZ": 2.5,
+                })
 
     # 速度連動 FOV 追従カメラ
     pfx, pfy, pfz = get_fwd(player)
@@ -1220,7 +1269,7 @@ export function createKartGrandPrixScene(): SceneJSON {
   const track = new SplinePath(KART_CONTROL_POINTS, { closed: true, segments: 220 });
   const entities = [];
 
-  // 1) 継ぎ目のない連続スプライン道路（アスファルト＋赤白縁石＋路肩芝＋立体デッキ＋反重力レール）
+  // 1) 継ぎ目のない連続スプライン道路（高精細アスファルト＋赤白縁石＋木製海岸ガードレール＋反重力レール）
   entities.push(
     createEntity({
       name: 'GrandPrixTrack',
@@ -1228,7 +1277,7 @@ export function createKartGrandPrixScene(): SceneJSON {
       transform: { x: 0, y: 0, z: 0, width: 1, height: 1, depth: 1 },
       renderable: {
         type: 'splineRoad3d',
-        color: '#334155',
+        color: '#3b4252',
         receiveShadow: true,
         castShadow: false,
         splineRoad: {
@@ -1239,15 +1288,16 @@ export function createKartGrandPrixScene(): SceneJSON {
           closed: true,
           segments: 240,
           roadWidth: ROAD_HALF_WIDTH * 2,
-          curbWidth: 1.25,
-          shoulderWidth: 2.5,
+          curbWidth: 1.28,
+          shoulderWidth: 2.6,
           thickness: 0.9,
-          asphaltColor: '#334155',
+          asphaltColor: '#3b4252',
           curbColorA: '#ef4444',
           curbColorB: '#f8fafc',
-          shoulderColor: '#4ade80',
+          shoulderColor: '#76b947',
           railHeight: 0.95,
           railColor: '#38bdf8',
+          guardrailStyle: 'wood',
         },
       },
       isStatic: true,
@@ -1266,378 +1316,518 @@ export function createKartGrandPrixScene(): SceneJSON {
     return true;
   };
 
-  // 2) 昼の広大な大地＆都市舗装プラザ（空中浮遊感を解消）
-  const groundY = -1.6; // 上面 = -0.6
+  // 2) 地中海リビエラの大地・黄金の砂浜・透き通るエメラルド湾
+  const groundY = -1.6; // 陸地上面 = -0.6
   entities.push(
+    // 広大なエメラルドブルーの地中海（リアル水面シェーダーが波と太陽光反射を描画！）
     createEntity({
-      name: 'DaytimeMeadow',
+      name: 'MediterraneanSea',
+      tag: 'water',
+      transform: { x: 135, y: -1.15, z: -20, width: 460, height: 0.3, depth: 560 },
+      renderable: {
+        type: 'box3d',
+        color: '#06b6d4',
+        emissive: '#0891b2',
+        emissiveIntensity: 0.14,
+        roughness: 0.08,
+        metalness: 0.22,
+        opacity: 0.88,
+        roundness: 0,
+      },
+      isStatic: true,
+      isTrigger: true,
+    }),
+    // 海岸線に沿った黄金色の砂浜ビーチ（西〜中央〜北湾岸）
+    createEntity({
+      name: 'GoldenSandyBeach',
       tag: 'terrain',
-      transform: { x: 0, y: groundY, z: 0, width: 420, height: 2.0, depth: 420 },
-      renderable: { type: 'box3d', color: '#65a30d', roughness: 0.94, roundness: 0 },
+      transform: { x: 26, y: -1.72, z: -12, width: 175, height: 1.9, depth: 270 },
+      renderable: { type: 'box3d', color: '#f3d5a5', roughness: 0.94, roundness: 0 },
       isStatic: true,
     }),
+    // 緑豊かな地中海コースト草原（西側メイン半島＋スタート周辺）
     createEntity({
-      name: 'CityPlaza',
+      name: 'RivieraMeadow',
       tag: 'terrain',
-      transform: { x: -42, y: -0.62, z: 8, width: 120, height: 0.16, depth: 126 },
-      renderable: { type: 'box3d', color: '#cbd5e1', roughness: 0.9, roundness: 0 },
+      transform: { x: -75, y: groundY, z: 0, width: 220, height: 2.0, depth: 360 },
+      renderable: { type: 'box3d', color: '#65a30d', roughness: 0.92, roundness: 0 },
+      isStatic: true,
+    }),
+    // 海辺の石畳プロムナード広場（スタート＆ビレッジ側）
+    createEntity({
+      name: 'RivieraPromenade',
+      tag: 'terrain',
+      transform: { x: -34, y: -0.58, z: 2, width: 64, height: 0.16, depth: 112 },
+      renderable: { type: 'box3d', color: '#e7dfd3', roughness: 0.88, roundness: 0 },
+      isStatic: true,
+    }),
+    // 湾の向こうに浮かぶリゾート砂浜の岬（イラスト中央奥のビーチ＆岩岬）
+    createEntity({
+      name: 'BayPeninsulaSand',
+      tag: 'terrain',
+      transform: { x: 58, y: -1.52, z: -128, width: 92, height: 1.8, depth: 56 },
+      renderable: { type: 'box3d', color: '#f3d5a5', roughness: 0.94, roundness: 0 },
       isStatic: true,
     })
   );
 
-  // 3) 高架・反重力区間のコンクリート橋脚（地面まで伸びる円柱ピラー）
+  // 3) 高架・反重力区間の地中海ストーン橋脚
   for (let i = 0; i < track.samples.length; i += 10) {
     const smp = track.samples[i];
     if (smp.y < 2.2) continue;
     const deckBottomY = smp.y - 0.85;
-    const pillarH = deckBottomY - (groundY + 0.5);
+    const pillarH = deckBottomY - (groundY + 0.3);
     if (pillarH < 1.2) continue;
     entities.push(
       createEntity({
-        name: `HighwayPillar_${i}`,
+        name: `CoastalBridgePier_${i}`,
         tag: 'building',
         transform: {
           x: smp.x,
-          y: groundY + 0.5 + pillarH * 0.5,
+          y: groundY + 0.3 + pillarH * 0.5,
           z: smp.z,
           width: 2.8,
           height: pillarH,
           depth: 2.8,
         },
-        renderable: { type: 'cylinder3d', color: '#e2e8f0', roughness: 0.82 },
+        renderable: { type: 'cylinder3d', color: '#e7e5e4', roughness: 0.82 },
         isStatic: true,
       })
     );
   }
 
-  // 4) 街中エリア（スタート周辺の観客席・爽やかな昼ビル群・街灯・街路樹）
-  const addGrandstand = (name: string, x: number, z: number, side: -1 | 1): void => {
-    const seatSteps = [
-      { dx: 0, y: 0.6, h: 1.2, w: 3.4 },
-      { dx: side * 3.0, y: 1.6, h: 2.2, w: 3.2 },
-      { dx: side * 5.8, y: 2.6, h: 3.2, w: 3.2 },
+  // 4) 地中海パステルカラーの海辺の町（テラコッタ瓦屋根のヴィラ群＆観戦スタンド）
+  const coastalVillas: ReadonlyArray<[number, number, number, number, number, string, string, number]> = [
+    // スタート直線＆チェッカーアーチ左奥に広がるカラフルな海辺の街並み
+    [-25, -42, 10, 9.5, 9, '#fef3c7', '#c2410c', 0.15],
+    [-36, -54, 11, 11.5, 9.5, '#fecdd3', '#ea580c', 0.25],
+    [-22, -62, 9.5, 8.5, 8.5, '#bae6fd', '#b45309', -0.1],
+    [-46, -68, 12, 12.5, 10, '#fde68a', '#c2410c', 0.1],
+    [-32, -78, 10.5, 10.5, 9, '#fed7aa', '#dc2626', 0.05],
+    [-16, -86, 10, 9.0, 8.5, '#e0f2fe', '#c2410c', -0.2],
+    [-28, -22, 10, 9.5, 8.5, '#ffedd5', '#ea580c', 0.0],
+    [-62, -26, 12, 12.0, 10, '#fef9c3', '#c2410c', 0.3],
+    [-66, 6, 11, 10.5, 9.5, '#fce7f3', '#dc2626', 0.12],
+    [-62, 34, 12, 11.0, 10, '#dbeafe', '#b45309', -0.15],
+    [-82, 16, 13, 13.0, 11, '#fef3c7', '#c2410c', 0.2],
+    [-86, -12, 12, 11.5, 10, '#fed7aa', '#ea580c', -0.08],
+    // 湾の向こうの岬リゾートヴィラ
+    [48, -118, 11, 9.5, 9, '#fef3c7', '#ea580c', -0.3],
+    [66, -122, 12, 11.0, 9.5, '#fecdd3', '#c2410c', -0.2],
+    [82, -114, 10, 9.0, 8.5, '#bae6fd', '#b45309', -0.45],
+    // 西側丘の上の別荘
+    [-124, -18, 12, 11.0, 10, '#fef3c7', '#c2410c', 0.5],
+    [-118, 52, 11, 10.0, 9, '#fed7aa', '#ea580c', 0.35],
+  ];
+  coastalVillas.forEach(([vx, vz, vw, vh, vd, wallCol, roofCol, rotY], i) => {
+    if (!isClearOfTrack(vx, vz, Math.max(vw, vd) * 0.5 + ROAD_HALF_WIDTH + 3.5)) return;
+    entities.push(
+      createEntity({
+        name: `CoastalVilla_${i}`,
+        tag: 'building',
+        transform: { x: vx, y: -0.6 + vh * 0.5, z: vz, rotationY: rotY, width: vw, height: vh, depth: vd },
+        renderable: {
+          type: 'box3d',
+          color: wallCol,
+          visualPreset: 'coastal_villa',
+          visualAccent: roofCol,
+        },
+        isStatic: true,
+      })
+    );
+  });
+
+  // スタート右側の海辺リゾート・グランドスタンド（白日よけ屋根＋オーシャンブルー座席）
+  const addCoastalGrandstand = (x: number, z: number): void => {
+    const seats = [
+      { dx: 0, y: 0.5, h: 1.0, w: 3.0 },
+      { dx: 2.8, y: 1.4, h: 2.0, w: 3.0 },
+      { dx: 5.6, y: 2.3, h: 3.0, w: 3.0 },
     ];
-    seatSteps.forEach((st, idx) => {
+    seats.forEach((st, idx) => {
       entities.push(
         createEntity({
-          name: `${name}_Seat_${idx}`,
+          name: `RivieraStand_Seat_${idx}`,
           tag: 'building',
-          transform: { x: x + st.dx, y: -0.6 + st.y, z, width: st.w, height: st.h, depth: 34 },
-          renderable: { type: 'box3d', color: idx % 2 === 0 ? '#0ea5e9' : '#f8fafc', roughness: 0.7 },
+          transform: { x: x + st.dx, y: -0.6 + st.y, z, width: st.w, height: st.h, depth: 28 },
+          renderable: { type: 'box3d', color: idx % 2 === 0 ? '#0284c7' : '#f8fafc', roughness: 0.68 },
           isStatic: true,
         })
       );
     });
     entities.push(
       createEntity({
-        name: `${name}_Roof`,
+        name: 'RivieraStand_Canopy',
         tag: 'building',
-        transform: { x: x + side * 3.2, y: 7.4, z, width: 10.6, height: 0.7, depth: 36 },
-        renderable: { type: 'box3d', color: '#f8fafc', roughness: 0.6 },
+        transform: { x: x + 2.8, y: 6.4, z, width: 9.8, height: 0.45, depth: 30 },
+        renderable: { type: 'box3d', color: '#fffbeb', roughness: 0.58 },
         isStatic: true,
       }),
       createEntity({
-        name: `${name}_Trim`,
+        name: 'RivieraStand_Trim',
         tag: 'building',
-        transform: { x: x + side * 3.2, y: 7.85, z, width: 10.8, height: 0.28, depth: 36.2 },
-        renderable: { type: 'box3d', color: '#0284c7', roughness: 0.5 },
+        transform: { x: x + 2.8, y: 6.75, z, width: 10.0, height: 0.25, depth: 30.2 },
+        renderable: { type: 'box3d', color: '#ef4444', roughness: 0.45 },
         isStatic: true,
       })
     );
   };
-  addGrandstand('Grandstand_R', 17.5, 18, 1);
+  addCoastalGrandstand(19.5, 22);
 
-  const cityBuildings: ReadonlyArray<[number, number, number, number, number, string, string]> = [
-    [-58, 22, 16, 30, 16, '#f8fafc', '#38bdf8'],
-    [-76, 4, 18, 42, 16, '#e0f2fe', '#0284c7'],
-    [-62, -16, 15, 26, 15, '#fef3c7', '#60a5fa'],
-    [-82, -34, 18, 36, 16, '#f1f5f9', '#0ea5e9'],
-    [-50, -82, 18, 32, 18, '#fee2e2', '#7dd3fc'],
-    [-22, -78, 16, 24, 14, '#f8fafc', '#38bdf8'],
-    [16, -28, 14, 22, 14, '#e0f2fe', '#0ea5e9'],
-    [34, -26, 16, 34, 16, '#f8fafc', '#38bdf8'],
-    [52, -36, 15, 28, 15, '#fef9c3', '#60a5fa'],
-    [34, 2, 16, 26, 14, '#fce7f3', '#38bdf8'],
-    [-46, 56, 18, 28, 16, '#e0f2fe', '#0284c7'],
-    [-78, 46, 16, 20, 16, '#f8fafc', '#7dd3fc'],
+  // 5) 暖色の砂岩クリフ＆緑の海岸岬・湾内の岩島（イラスト左右の岩場＆湾の岬）
+  const coastalCliffs: ReadonlyArray<[number, number, number, number, number, string, string]> = [
+    // 左側スタート＆カーブ沿いの砂岩クリフ
+    [-22, 10, 14, 9.5, 16, '#d6b38c', '#65a30d'],
+    [-25, -4, 13, 8.5, 14, '#cfa77c', '#65a30d'],
+    [-19, 32, 12, 7.5, 12, '#d6b38c', '#84cc16'],
+    // 右手・湾の向こうの岬＆海上シー・スタック（小島）
+    [42, -32, 16, 11.0, 14, '#d6b38c', '#65a30d'],
+    [76, -124, 34, 20.0, 26, '#cfa77c', '#4d7c0f'],
+    [106, -118, 28, 17.0, 24, '#d6b38c', '#65a30d'],
+    [134, -84, 24, 15.0, 20, '#c89f74', '#4d7c0f'],
+    [164, -36, 22, 14.0, 22, '#d6b38c', '#65a30d'],
+    [154, 48, 30, 18.0, 26, '#cfa77c', '#4d7c0f'],
+    // 湾内に浮かぶ絵になる岩島（イラスト中央右の海上の小岩島）
+    [66, -18, 9, 6.5, 8, '#c89f74', '#65a30d'],
+    [88, -46, 11, 8.5, 10, '#d6b38c', '#4d7c0f'],
+    [54, 22, 10, 7.0, 9, '#cfa77c', '#65a30d'],
+    // 西側の海岸丘陵
+    [-136, 14, 42, 22.0, 38, '#c89f74', '#65a30d'],
+    [-124, -76, 46, 24.0, 42, '#d6b38c', '#4d7c0f'],
+    [-64, 108, 44, 20.0, 38, '#cfa77c', '#65a30d'],
+    [22, 114, 40, 18.0, 34, '#d6b38c', '#65a30d'],
   ];
-  cityBuildings.forEach(([bx, bz, bw, bh, bd, col, winCol], i) => {
-    if (!isClearOfTrack(bx, bz, Math.max(bw, bd) * 0.5 + ROAD_HALF_WIDTH + 4)) return;
+  coastalCliffs.forEach(([cx, cz, cw, ch, cd, rockCol, grassCol], i) => {
+    if (!isClearOfTrack(cx, cz, Math.max(cw, cd) * 0.4 + ROAD_HALF_WIDTH + 3.5)) return;
     entities.push(
       createEntity({
-        name: `CityBldg_${i}`,
-        tag: 'building',
-        transform: { x: bx, y: -0.6 + bh * 0.5, z: bz, width: bw, height: bh, depth: bd },
-        renderable: { type: 'box3d', color: col, roughness: 0.45, metalness: 0.15, roundness: 0.08 },
-        isStatic: true,
-      })
-    );
-    for (let fy = 4; fy < bh - 3; fy += 5.5) {
-      entities.push(
-        createEntity({
-          name: `CityWin_${i}_${fy}`,
-          tag: 'building',
-          transform: { x: bx, y: -0.6 + fy, z: bz, width: bw + 0.16, height: 2.0, depth: bd + 0.16 },
-          renderable: { type: 'box3d', color: winCol, roughness: 0.18, metalness: 0.35, roundness: 0.02 },
-          isStatic: true,
-        })
-      );
-    }
-  });
-
-  // 街灯（スタート直線沿い）
-  for (const lz of [-18, -2, 14, 30, 44]) {
-    const lx = -13.8;
-    if (!isClearOfTrack(lx, lz, ROAD_HALF_WIDTH + 2.2)) continue;
-    entities.push(
-      createEntity({
-        name: `StreetLampPole_${lz}`,
-        tag: 'building',
-        transform: { x: lx, y: 2.4, z: lz, width: 0.38, height: 6.0, depth: 0.38 },
-        renderable: { type: 'cylinder3d', color: '#475569', metalness: 0.55 },
-        isStatic: true,
-      }),
-      createEntity({
-        name: `StreetLampHead_${lz}`,
-        tag: 'building',
-        transform: { x: lx, y: 5.5, z: lz, width: 0.9, height: 0.9, depth: 0.9 },
-        renderable: { type: 'sphere3d', color: '#fef9c3', emissive: '#fde047', emissiveIntensity: 0.9 },
-        isStatic: true,
-      })
-    );
-  }
-
-  // 5) 郊外・自然エリア（湖・緩やかな丘・可愛い家々・森・遠景山脈）
-  const addSuburbHouse = (name: string, x: number, z: number, roofColor: string): void => {
-    if (!isClearOfTrack(x, z, ROAD_HALF_WIDTH + 9)) return;
-    entities.push(
-      createEntity({
-        name: `${name}_Wall`,
-        tag: 'building',
-        transform: { x, y: 1.5, z, width: 6.5, height: 4.2, depth: 5.8 },
-        renderable: { type: 'box3d', color: '#fef3c7', roughness: 0.82 },
-        isStatic: true,
-      }),
-      createEntity({
-        name: `${name}_Roof`,
-        tag: 'building',
-        transform: { x, y: 5.1, z, width: 8.6, height: 3.2, depth: 8.0 },
-        renderable: { type: 'cone3d', color: roofColor, roughness: 0.72 },
-        isStatic: true,
-      })
-    );
-  };
-  addSuburbHouse('SuburbHouse_1', 64, -4, '#ef4444');
-  addSuburbHouse('SuburbHouse_2', 78, -22, '#2563eb');
-  addSuburbHouse('SuburbHouse_3', 84, -46, '#f97316');
-  addSuburbHouse('SuburbHouse_4', 34, -106, '#16a34a');
-  addSuburbHouse('SuburbHouse_5', 14, -110, '#ef4444');
-  addSuburbHouse('SuburbHouse_6', -14, 96, '#2563eb');
-
-  // 郊外の爽やかな湖
-  entities.push(
-    createEntity({
-      name: 'SuburbLake',
-      tag: 'water',
-      transform: { x: 58, y: -0.5, z: -50, width: 42, height: 0.16, depth: 34 },
-      renderable: {
-        type: 'cylinder3d',
-        color: '#38bdf8',
-        emissive: '#0284c7',
-        emissiveIntensity: 0.12,
-        roughness: 0.1,
-        metalness: 0.35,
-        opacity: 0.86,
-      },
-      isStatic: true,
-      isTrigger: true,
-    })
-  );
-
-  // 緑の丘ドーム
-  const hills: ReadonlyArray<[number, number, number, number]> = [
-    [138, -88, 52, 16],
-    [146, -24, 44, 14],
-    [122, 68, 56, 18],
-    [18, 108, 48, 14],
-    [-86, 98, 52, 16],
-    [-138, 12, 46, 14],
-    [-124, -84, 54, 18],
-    [68, -132, 50, 16],
-  ];
-  hills.forEach(([hx, hz, hs, hh], i) => {
-    if (!isClearOfTrack(hx, hz, ROAD_HALF_WIDTH + hs * 0.25)) return;
-    entities.push(
-      createEntity({
-        name: `SuburbHill_${i}`,
+        name: `CoastalCliff_${i}`,
         tag: 'terrain',
-        transform: { x: hx, y: -0.6, z: hz, width: hs, height: hh, depth: hs * 0.86 },
-        renderable: { type: 'sphere3d', color: i % 2 === 0 ? '#4d7c0f' : '#65a30d', roughness: 0.92 },
+        transform: { x: cx, y: -0.8 + ch * 0.38, z: cz, width: cw, height: ch, depth: cd, rotationY: i * 0.7 },
+        renderable: {
+          type: 'box3d',
+          color: rockCol,
+          visualPreset: 'coastal_cliff',
+          visualAccent: grassCol,
+        },
         isStatic: true,
       })
     );
   });
 
-  // 並木・森（広葉樹 & 針葉樹）
-  const addSceneryTree = (x: number, z: number, scale: number, pine: boolean, idx: number): void => {
-    if (!isClearOfTrack(x, z, ROAD_HALF_WIDTH + 6.5)) return;
-    const trunkH = 3.2 * scale;
+  // 6) 南国ヤシの木並木（ビーチ・海岸フェンス沿い・岬・ビレッジ周辺に 44 本）
+  const palmSpots: ReadonlyArray<[number, number, number, number]> = [
+    // スタート直線＆第1コーナー両側（イラストに映る手前のヤシの木群！）
+    [-16.5, 22, 1.05, 0.4], [-17.5, 6, 1.15, -0.3], [-16.8, -14, 1.1, 0.8], [-17.2, -32, 1.2, 1.2],
+    [16.2, 4, 1.1, 2.7], [17.0, -14, 1.2, 2.9], [18.5, -28, 1.15, 2.4], [14.5, 42, 1.05, 3.1],
+    [28, -8, 1.25, 2.1], [34, 8, 1.15, 1.8], [38, -22, 1.1, 2.6], [22, -48, 1.2, 2.2],
+    // 北側ビーチ＆岬沿い
+    [8, -66, 1.15, 0.9], [-8, -68, 1.1, 0.2], [20, -98, 1.3, 1.5], [44, -106, 1.25, 2.0],
+    [66, -104, 1.35, 2.5], [88, -98, 1.2, 3.0], [112, -82, 1.3, 3.4], [142, -52, 1.25, 2.8],
+    [48, -64, 1.15, 1.1], [68, -62, 1.2, 0.6], [92, -60, 1.15, 1.7], [96, -28, 1.25, 2.4],
+    // 南・高架下ビーチ＆海辺
+    [140, 16, 1.25, 3.2], [116, 62, 1.3, 3.8], [76, 92, 1.25, 4.1], [32, 98, 1.2, 4.5],
+    [-12, 98, 1.15, 5.0], [-48, 86, 1.25, 5.4], [-86, 82, 1.3, 0.5], [-116, 56, 1.2, 1.0],
+    // 西側ビレッジ＆コースト道路沿い
+    [-126, 6, 1.25, 1.4], [-118, -36, 1.2, 1.9], [-92, -62, 1.25, 2.3], [-56, -72, 1.15, 0.8],
+    [-44, -36, 1.1, 0.3], [-24, 58, 1.15, 4.8], [-58, 48, 1.2, 5.2], [52, 6, 1.15, 2.1],
+    [42, 42, 1.2, 3.7], [14, 52, 1.1, 4.2], [-74, -4, 1.2, 0.9], [-56, 14, 1.15, 1.5],
+  ];
+  palmSpots.forEach(([px, pz, sc, rotY], i) => {
+    if (!isClearOfTrack(px, pz, ROAD_HALF_WIDTH + 4.8)) return;
     entities.push(
       createEntity({
-        name: `SceneryTree_${idx}_Trunk`,
+        name: `CoastalPalm_${i}`,
         tag: 'nature',
-        transform: { x, y: -0.6 + trunkH * 0.5, z, width: 0.72 * scale, height: trunkH, depth: 0.72 * scale },
-        renderable: { type: 'cylinder3d', color: '#78350f', roughness: 0.92 },
+        transform: {
+          x: px,
+          y: -0.65,
+          z: pz,
+          rotationY: rotY,
+          width: 4.5 * sc,
+          height: 8.5 * sc,
+          depth: 4.5 * sc,
+        },
+        renderable: {
+          type: 'cylinder3d',
+          color: '#22c55e',
+          visualPreset: 'palm_tree',
+        },
         isStatic: true,
       })
     );
-    if (pine) {
-      entities.push(
-        createEntity({
-          name: `SceneryTree_${idx}_Pine1`,
-          tag: 'nature',
-          transform: { x, y: -0.6 + trunkH + 1.0 * scale, z, width: 3.6 * scale, height: 2.6 * scale, depth: 3.6 * scale },
-          renderable: { type: 'cone3d', color: '#15803d', roughness: 0.85 },
-          isStatic: true,
-        }),
-        createEntity({
-          name: `SceneryTree_${idx}_Pine2`,
-          tag: 'nature',
-          transform: { x, y: -0.6 + trunkH + 2.5 * scale, z, width: 2.4 * scale, height: 2.2 * scale, depth: 2.4 * scale },
-          renderable: { type: 'cone3d', color: '#16a34a', roughness: 0.85 },
-          isStatic: true,
-        })
-      );
-    } else {
-      entities.push(
-        createEntity({
-          name: `SceneryTree_${idx}_Crown`,
-          tag: 'nature',
-          transform: { x, y: -0.6 + trunkH + 1.3 * scale, z, width: 3.4 * scale, height: 2.8 * scale, depth: 3.4 * scale },
-          renderable: { type: 'sphere3d', color: idx % 3 === 0 ? '#22c55e' : '#16a34a', roughness: 0.82 },
-          isStatic: true,
-        })
-      );
-    }
-  };
-  const treeSpots: ReadonlyArray<[number, number, number]> = [
-    [16, 46, 1.1], [28, 36, 1.2], [44, 18, 1.0], [58, 12, 1.3],
-    [82, 10, 1.15], [92, -16, 1.25], [96, -34, 1.1], [78, -62, 1.35],
-    [52, -16, 1.0], [28, -56, 1.2], [12, -96, 1.3], [-14, -98, 1.15],
-    [48, -102, 1.2], [72, -104, 1.35], [108, -82, 1.4], [142, -48, 1.3],
-    [144, 18, 1.2], [124, 58, 1.35], [88, 92, 1.3], [46, 98, 1.2],
-    [8, 96, 1.15], [-38, 92, 1.3], [-76, 82, 1.25], [-116, 62, 1.35],
-    [-124, -12, 1.2], [-108, -58, 1.3], [-82, -74, 1.25], [-46, -104, 1.15],
-  ];
-  treeSpots.forEach(([tx, tz, sc], i) => addSceneryTree(tx, tz, sc, i % 2 === 1, i));
+  });
 
-  // 遠景の山脈（雪冠付き円錐山）
+  // 7) ターコイズ湾に浮かぶ白いヨット群（イラストの海上のヨット！）
+  const sailboats: ReadonlyArray<[number, number, number, number, string]> = [
+    [62, -2, 0.95, 0.4, '#0284c7'],
+    [82, -26, 1.15, -0.5, '#ef4444'],
+    [48, -46, 0.85, 0.8, '#f59e0b'],
+    [110, -24, 1.1, 1.1, '#0ea5e9'],
+    [152, -16, 1.35, -0.3, '#0284c7'],
+    [168, 22, 1.25, 0.6, '#ef4444'],
+    [64, 34, 1.0, -0.8, '#10b981'],
+    [104, -102, 1.2, 0.25, '#f97316'],
+  ];
+  sailboats.forEach(([bx, bz, sc, rotY, accent], i) => {
+    if (!isClearOfTrack(bx, bz, ROAD_HALF_WIDTH + 7.5)) return;
+    entities.push(
+      createEntity({
+        name: `RivieraSailboat_${i}`,
+        tag: 'nature',
+        transform: {
+          x: bx,
+          y: -1.05,
+          z: bz,
+          rotationY: rotY,
+          width: 3.0 * sc,
+          height: 7.5 * sc,
+          depth: 6.5 * sc,
+        },
+        renderable: {
+          type: 'box3d',
+          color: '#f8fafc',
+          visualPreset: 'sailboat',
+          visualAccent: accent,
+        },
+        isStatic: true,
+        isTrigger: true,
+      })
+    );
+  });
+
+  // 8) 木製フェンスの向こうで手を振って応援する観客たち！
+  const spectatorPalette = ['#ef4444', '#38bdf8', '#facc15', '#ec4899', '#22c55e', '#f97316', '#a855f7'];
+  const spectatorSpots: ReadonlyArray<[number, number, number]> = [
+    [-14.6, 18, Math.PI / 2],
+    [-14.8, 12, Math.PI / 2],
+    [-14.6, 5, Math.PI / 2],
+    [-14.7, -8, Math.PI / 2],
+    [-14.6, -18, Math.PI / 2],
+    [-14.8, -26, Math.PI / 2],
+    [14.6, 10, -Math.PI / 2],
+    [14.7, 2, -Math.PI / 2],
+    [14.6, -8, -Math.PI / 2],
+    [14.8, -16, -Math.PI / 2],
+    [14.6, -24, -Math.PI / 2],
+    [15.0, -32, -Math.PI / 2],
+  ];
+  spectatorSpots.forEach(([sx, sz, rotY], i) => {
+    if (!isClearOfTrack(sx, sz, ROAD_HALF_WIDTH + 4.0)) return;
+    entities.push(
+      createEntity({
+        name: `Spectator_${i}`,
+        tag: 'nature',
+        transform: { x: sx, y: -0.6, z: sz, rotationY: rotY, width: 0.7, height: 1.85, depth: 0.5 },
+        renderable: {
+          type: 'box3d',
+          color: spectatorPalette[i % spectatorPalette.length],
+          visualPreset: 'spectator',
+          visualAccent: spectatorPalette[(i + 3) % spectatorPalette.length],
+        },
+        isStatic: true,
+        isTrigger: true,
+      })
+    );
+  });
+
+  // 9) 遠景の地中海山脈＆青空に浮かぶ立体入道雲
   const mountains: ReadonlyArray<[number, number, number, number]> = [
-    [-145, -135, 68, 56],
-    [-60, -155, 76, 64],
-    [36, -158, 72, 58],
-    [136, -142, 66, 54],
-    [172, -52, 64, 48],
-    [168, 54, 70, 52],
-    [98, 142, 74, 56],
-    [-16, 152, 68, 52],
-    [-132, 134, 72, 58],
-    [-168, 28, 64, 46],
+    [-148, -138, 72, 54],
+    [-58, -158, 80, 62],
+    [38, -162, 74, 52],
+    [148, -148, 68, 48],
+    [-140, 134, 74, 56],
+    [-172, 26, 68, 48],
   ];
   mountains.forEach(([mx, mz, ms, mh], i) => {
     entities.push(
       createEntity({
-        name: `DistantPeak_${i}`,
+        name: `RivieraPeak_${i}`,
         tag: 'terrain',
-        transform: { x: mx, y: -0.6 + mh * 0.5, z: mz, width: ms, height: mh, depth: ms * 0.94 },
-        renderable: { type: 'cone3d', color: '#64748b', roughness: 0.95 },
-        isStatic: true,
-      }),
-      createEntity({
-        name: `DistantSnow_${i}`,
-        tag: 'terrain',
-        transform: { x: mx, y: -0.6 + mh * 0.81, z: mz, width: ms * 0.44, height: mh * 0.42, depth: ms * 0.42 },
-        renderable: { type: 'cone3d', color: '#f8fafc', roughness: 0.88 },
+        transform: { x: mx, y: -0.8 + mh * 0.45, z: mz, width: ms, height: mh, depth: ms * 0.9 },
+        renderable: {
+          type: 'cone3d',
+          color: i % 2 === 0 ? '#7ea89e' : '#6b948c',
+          roughness: 0.94,
+        },
         isStatic: true,
       })
     );
   });
 
-  // スタートゲート
+  const clouds: ReadonlyArray<[number, number, number, number, number]> = [
+    [-70, 56, -120, 32, 16],
+    [25, 62, -135, 38, 18],
+    [125, 58, -110, 34, 16],
+    [155, 64, 10, 36, 18],
+    [70, 60, 125, 32, 16],
+    [-85, 58, 115, 34, 18],
+    [-135, 62, -20, 30, 15],
+  ];
+  clouds.forEach(([cx, cy, cz, cw, cd], i) => {
+    entities.push(
+      createEntity({
+        name: `SkyCloud_${i}`,
+        tag: 'decor',
+        transform: { x: cx, y: cy, z: cz, width: cw, height: 7.5, depth: cd },
+        renderable: { type: 'sphere3d', color: '#ffffff', roughness: 1.0, opacity: 0.92, castShadow: false },
+        isStatic: true,
+        isTrigger: true,
+      })
+    );
+  });
+
+  // 10) 湾曲チェッカーフラッグのスタート／ゴールアーチ＆チェッカーライン
   const st = track.sampleAt(0);
   const stEuler = basisToEulerXYZ(st.rx, st.ry, st.rz, st.ux, st.uy, st.uz, st.tx, st.ty, st.tz);
   entities.push(
     createEntity({
       name: 'StartLine',
       tag: 'start',
-      transform: { x: st.x + st.ux * 0.05, y: st.y + st.uy * 0.05, z: st.z + st.uz * 0.05, ...stEuler, width: ROAD_HALF_WIDTH * 2, height: 0.06, depth: 2.2 },
-      renderable: { type: 'box3d', color: '#f8fafc', emissive: '#e2e8f0', emissiveIntensity: 0.4, roundness: 0 },
+      transform: {
+        x: st.x + st.ux * 0.05,
+        y: st.y + st.uy * 0.05,
+        z: st.z + st.uz * 0.05,
+        ...stEuler,
+        width: ROAD_HALF_WIDTH * 2,
+        height: 0.08,
+        depth: 2.5,
+      },
+      renderable: {
+        type: 'box3d',
+        color: '#f8fafc',
+        visualPreset: 'checkered_line',
+        castShadow: false,
+      },
       isStatic: true,
-    })
-  );
-  for (const side of [-1, 1] as const) {
-    entities.push(
-      createEntity({
-        name: `StartPillar_${side}`,
-        tag: 'arch',
-        transform: {
-          x: st.x + st.rx * side * (ROAD_HALF_WIDTH + 0.6) + st.ux * 4.2,
-          y: st.y + st.ry * side * (ROAD_HALF_WIDTH + 0.6) + st.uy * 4.2,
-          z: st.z + st.rz * side * (ROAD_HALF_WIDTH + 0.6) + st.uz * 4.2,
-          ...stEuler,
-          width: 1.2,
-          height: 8.4,
-          depth: 1.2,
-        },
-        renderable: { type: 'cylinder3d', color: '#dc2626' },
-        isStatic: true,
-      })
-    );
-  }
-  entities.push(
+    }),
     createEntity({
       name: 'StartBanner',
       tag: 'arch',
-      transform: { x: st.x + st.ux * 8.2, y: st.y + st.uy * 8.2, z: st.z + st.uz * 8.2, ...stEuler, width: ROAD_HALF_WIDTH * 2 + 2.4, height: 1.6, depth: 1.4 },
-      renderable: { type: 'box3d', color: '#ef4444', emissive: '#b91c1c', emissiveIntensity: 0.8 },
+      transform: {
+        x: st.x,
+        y: st.y,
+        z: st.z,
+        ...stEuler,
+        width: ROAD_HALF_WIDTH * 2 + 4.4,
+        height: 8.6,
+        depth: 2.2,
+      },
+      renderable: {
+        type: 'box3d',
+        color: '#f8fafc',
+        visualPreset: 'checkered_arch',
+      },
       isStatic: true,
     })
   );
 
-  // ダッシュボード・ジャンプ台・バンパー
+  // 11) アニメーション付きダッシュボード・傾斜ジャンプ台・反重力バンパー
   BOOST_RATIOS.forEach(([ratio, lat], idx) => {
-    const pos = track.samplePointOffset(track.totalLength * ratio, lat, 0.08);
+    const pos = track.samplePointOffset(track.totalLength * ratio, lat, 0.07);
     const eul = basisToEulerXYZ(pos.sample.rx, pos.sample.ry, pos.sample.rz, pos.sample.ux, pos.sample.uy, pos.sample.uz, pos.sample.tx, pos.sample.ty, pos.sample.tz);
-    entities.push(createEntity({ name: `BoostPad_${idx}`, tag: 'boostpad', transform: { x: pos.x, y: pos.y, z: pos.z, ...eul, width: 4.4, height: 0.14, depth: 6.5 }, renderable: { type: 'box3d', color: '#f97316', emissive: '#fb923c', emissiveIntensity: 2.0 }, isStatic: true }));
+    entities.push(
+      createEntity({
+        name: `BoostPad_${idx}`,
+        tag: 'boostpad',
+        transform: { x: pos.x, y: pos.y, z: pos.z, ...eul, width: 4.5, height: 0.14, depth: 6.8 },
+        renderable: {
+          type: 'box3d',
+          color: '#f97316',
+          emissive: '#fb923c',
+          emissiveIntensity: 1.8,
+          visualPreset: 'boost_chevron',
+          castShadow: false,
+        },
+        isStatic: true,
+      })
+    );
   });
 
   JUMP_RATIOS.forEach(([ratio, lat], idx) => {
     const pos = track.samplePointOffset(track.totalLength * ratio, lat, 0.28);
     const eul = basisToEulerXYZ(pos.sample.rx, pos.sample.ry, pos.sample.rz, pos.sample.ux, pos.sample.uy, pos.sample.uz, pos.sample.tx, pos.sample.ty, pos.sample.tz);
-    entities.push(createEntity({ name: `JumpRamp_${idx}`, tag: 'jumpramp', transform: { x: pos.x, y: pos.y, z: pos.z, ...eul, rotationX: eul.rotationX + 0.18, width: 11, height: 0.55, depth: 6 }, renderable: { type: 'box3d', color: '#eab308', emissive: '#facc15', emissiveIntensity: 1.5 }, isStatic: true }));
+    entities.push(
+      createEntity({
+        name: `JumpRamp_${idx}`,
+        tag: 'jumpramp',
+        transform: { x: pos.x, y: pos.y, z: pos.z, ...eul, width: 11, height: 1.35, depth: 6.2 },
+        renderable: {
+          type: 'box3d',
+          color: '#facc15',
+          emissive: '#f59e0b',
+          emissiveIntensity: 1.0,
+          visualPreset: 'jump_ramp',
+        },
+        isStatic: true,
+      })
+    );
   });
 
   BUMPER_RATIOS.forEach(([ratio, lat], idx) => {
     const pos = track.samplePointOffset(track.totalLength * ratio, lat, 1.5);
-    entities.push(createEntity({ name: `Bumper_${idx}`, tag: 'bumper', transform: { x: pos.x, y: pos.y, z: pos.z, width: 2.1, height: 2.8, depth: 2.1 }, renderable: { type: 'capsule3d', color: '#22d3ee', emissive: '#06b6d4', emissiveIntensity: 2.2 }, isStatic: true }));
+    entities.push(
+      createEntity({
+        name: `Bumper_${idx}`,
+        tag: 'bumper',
+        transform: { x: pos.x, y: pos.y, z: pos.z, width: 2.1, height: 2.8, depth: 2.1 },
+        renderable: { type: 'capsule3d', color: '#22d3ee', emissive: '#06b6d4', emissiveIntensity: 2.2 },
+        isStatic: true,
+      })
+    );
   });
 
-  // アイテムボックス & コイン
+  // 12) 虹色に輝く多面体クリスタルアイテムボックス & エンボス金貨コイン
   ITEMBOX_RATIOS.forEach((ratio, rIdx) => {
     ITEMBOX_LATS.forEach((lat, cIdx) => {
-      const pos = track.samplePointOffset(track.totalLength * ratio, lat, 1.15);
-      entities.push(createEntity({ name: `ItemBox_${rIdx}_${cIdx}`, tag: 'itembox', transform: { x: pos.x, y: pos.y, z: pos.z, width: 1.45, height: 1.45, depth: 1.45 }, renderable: { type: 'box3d', color: '#c084fc', emissive: '#a855f7', emissiveIntensity: 1.6, opacity: 0.88 }, isStatic: true, isTrigger: true }));
+      const pos = track.samplePointOffset(track.totalLength * ratio, lat, 1.25);
+      entities.push(
+        createEntity({
+          name: `ItemBox_${rIdx}_${cIdx}`,
+          tag: 'itembox',
+          transform: { x: pos.x, y: pos.y, z: pos.z, width: 1.65, height: 1.65, depth: 1.65 },
+          renderable: {
+            type: 'box3d',
+            color: '#e879f9',
+            emissive: '#a855f7',
+            emissiveIntensity: 1.4,
+            opacity: 0.85,
+            visualPreset: 'rainbow_itembox',
+            castShadow: false,
+          },
+          isStatic: true,
+          isTrigger: true,
+        })
+      );
     });
   });
 
   COIN_GROUPS.forEach(([ratio, lat], gIdx) => {
     for (let i = 0; i < 5; i++) {
-      const pos = track.samplePointOffset(track.normalizeS(track.totalLength * ratio + i * 3.4), lat, 0.85);
-      entities.push(createEntity({ name: `Coin_${gIdx}_${i}`, tag: 'coin', transform: { x: pos.x, y: pos.y, z: pos.z, rotationX: Math.PI / 2, width: 0.9, height: 0.22, depth: 0.9 }, renderable: { type: 'cylinder3d', color: '#facc15', emissive: '#f59e0b', emissiveIntensity: 1.8, metalness: 0.65, roughness: 0.25 }, isStatic: true, isTrigger: true }));
+      const pos = track.samplePointOffset(track.normalizeS(track.totalLength * ratio + i * 3.4), lat, 0.9);
+      entities.push(
+        createEntity({
+          name: `Coin_${gIdx}_${i}`,
+          tag: 'coin',
+          transform: { x: pos.x, y: pos.y, z: pos.z, width: 0.95, height: 0.95, depth: 0.25 },
+          renderable: {
+            type: 'cylinder3d',
+            color: '#facc15',
+            emissive: '#f59e0b',
+            emissiveIntensity: 1.2,
+            metalness: 0.85,
+            roughness: 0.2,
+            visualPreset: 'gold_coin',
+          },
+          isStatic: true,
+          isTrigger: true,
+        })
+      );
     }
   });
 
-  // 12台カート + パーツ Entity
+  // 13) 12台の高精細レーシングカート（ドライバー＆ヘルメット一体型・ホイール回転・マフラー炎）
   RACER_DEFS.forEach((cfg, i) => {
     const isPlayer = i === RACER_DEFS.length - 1;
     const row = Math.floor(i / 2);
@@ -1646,13 +1836,86 @@ export function createKartGrandPrixScene(): SceneJSON {
     const pt = track.samplePointOffset(startS, col * 2.7, 0.55);
     const yaw = Math.atan2(-pt.sample.tx, -pt.sample.tz);
 
-    entities.push(createEntity({ name: cfg.name, tag: isPlayer ? 'player' : 'ai_kart', transform: { x: pt.x, y: pt.y, z: pt.z, rotationY: yaw, width: 1.55, height: 0.72, depth: 2.35 }, renderable: { type: 'box3d', color: cfg.color, emissive: cfg.accent, emissiveIntensity: 0.25, roughness: 0.3, metalness: 0.35, roundness: 0.28 }, isStatic: true }));
-    entities.push(createEntity({ name: `${cfg.name}_Helmet`, tag: 'kart_part', transform: { x: pt.x, y: pt.y + 0.65, z: pt.z, width: 0.82, height: 0.82, depth: 0.82 }, renderable: { type: 'sphere3d', color: cfg.helmet, roughness: 0.25 }, isStatic: true }));
-    entities.push(createEntity({ name: `${cfg.name}_SparkL`, tag: 'kart_fx', transform: { x: pt.x, y: pt.y, z: pt.z, width: 0.45, height: 0.45, depth: 0.45 }, renderable: { type: 'sphere3d', color: '#38bdf8', emissive: '#38bdf8', emissiveIntensity: 2.4, visible: false }, isStatic: true }));
-    entities.push(createEntity({ name: `${cfg.name}_SparkR`, tag: 'kart_fx', transform: { x: pt.x, y: pt.y, z: pt.z, width: 0.45, height: 0.45, depth: 0.45 }, renderable: { type: 'sphere3d', color: '#38bdf8', emissive: '#38bdf8', emissiveIntensity: 2.4, visible: false }, isStatic: true }));
-    entities.push(createEntity({ name: `${cfg.name}_AntiGrav`, tag: 'kart_fx', transform: { x: pt.x, y: pt.y, z: pt.z, width: 1.9, height: 0.16, depth: 2.6 }, renderable: { type: 'box3d', color: '#38bdf8', emissive: '#0ea5e9', emissiveIntensity: 2.2, visible: false }, isStatic: true }));
-    entities.push(createEntity({ name: `${cfg.name}_HeldItem`, tag: 'kart_fx', transform: { x: pt.x, y: pt.y, z: pt.z, width: 0.9, height: 0.9, depth: 0.9 }, renderable: { type: 'sphere3d', color: '#22c55e', emissive: '#22c55e', emissiveIntensity: 1.2, visible: false }, isStatic: true }));
-    entities.push(createEntity({ name: `${cfg.name}_Lakitu`, tag: 'kart_fx', transform: { x: pt.x, y: pt.y, z: pt.z, width: 1.4, height: 0.85, depth: 1.4 }, renderable: { type: 'sphere3d', color: '#f8fafc', emissive: '#cbd5e1', emissiveIntensity: 0.8, visible: false }, isStatic: true }));
+    entities.push(
+      createEntity({
+        name: cfg.name,
+        tag: isPlayer ? 'player' : 'ai_kart',
+        transform: { x: pt.x, y: pt.y, z: pt.z, rotationY: yaw, width: 1.85, height: 1.15, depth: 2.55 },
+        renderable: {
+          type: 'box3d',
+          color: cfg.color,
+          emissive: cfg.accent,
+          emissiveIntensity: 0.25,
+          roughness: 0.2,
+          metalness: 0.3,
+          visualPreset: 'racing_kart',
+          visualAccent: cfg.helmet,
+        },
+        isStatic: true,
+      })
+    );
+    // ヘルメットは racing_kart 内部に一体化したため、互換用エンティティは非表示保持
+    entities.push(
+      createEntity({
+        name: `${cfg.name}_Helmet`,
+        tag: 'kart_part',
+        transform: { x: pt.x, y: pt.y + 0.65, z: pt.z, width: 0.82, height: 0.82, depth: 0.82 },
+        renderable: { type: 'sphere3d', color: cfg.helmet, roughness: 0.25, visible: false },
+        isStatic: true,
+      })
+    );
+    entities.push(
+      createEntity({
+        name: `${cfg.name}_SparkL`,
+        tag: 'kart_fx',
+        transform: { x: pt.x, y: pt.y, z: pt.z, width: 0.45, height: 0.45, depth: 0.45 },
+        renderable: { type: 'sphere3d', color: '#38bdf8', emissive: '#38bdf8', emissiveIntensity: 2.6, visible: false },
+        isStatic: true,
+      })
+    );
+    entities.push(
+      createEntity({
+        name: `${cfg.name}_SparkR`,
+        tag: 'kart_fx',
+        transform: { x: pt.x, y: pt.y, z: pt.z, width: 0.45, height: 0.45, depth: 0.45 },
+        renderable: { type: 'sphere3d', color: '#38bdf8', emissive: '#38bdf8', emissiveIntensity: 2.6, visible: false },
+        isStatic: true,
+      })
+    );
+    entities.push(
+      createEntity({
+        name: `${cfg.name}_AntiGrav`,
+        tag: 'kart_fx',
+        transform: { x: pt.x, y: pt.y, z: pt.z, width: 2.1, height: 0.14, depth: 2.75 },
+        renderable: { type: 'box3d', color: '#38bdf8', emissive: '#0ea5e9', emissiveIntensity: 2.4, opacity: 0.72, visible: false },
+        isStatic: true,
+      })
+    );
+    entities.push(
+      createEntity({
+        name: `${cfg.name}_HeldItem`,
+        tag: 'kart_fx',
+        transform: { x: pt.x, y: pt.y, z: pt.z, width: 1.0, height: 1.0, depth: 1.0 },
+        renderable: { type: 'sphere3d', color: '#22c55e', emissive: '#22c55e', emissiveIntensity: 1.2, visible: false },
+        isStatic: true,
+      })
+    );
+    entities.push(
+      createEntity({
+        name: `${cfg.name}_Lakitu`,
+        tag: 'kart_fx',
+        transform: { x: pt.x, y: pt.y, z: pt.z, width: 1.5, height: 0.9, depth: 1.5 },
+        renderable: {
+          type: 'sphere3d',
+          color: '#f8fafc',
+          emissive: '#cbd5e1',
+          emissiveIntensity: 0.6,
+          visualPreset: 'lakitu_cloud',
+          visible: false,
+        },
+        isStatic: true,
+      })
+    );
   });
 
   // 汎用 Custom Script コントローラ Entity
@@ -1672,31 +1935,31 @@ export function createKartGrandPrixScene(): SceneJSON {
 
   // 汎用 UIWidget 群（ラベル・ゲージ・Minimap）
   const uiWidgets = [
-    createUIWidget({ type: 'label', label: '', bindVariable: 'kart_item1', x: 2, y: 10, color: 'rgba(15,23,42,0.85)', textColor: '#f8fafc', fontSize: 18 }),
-    createUIWidget({ type: 'label', label: '', bindVariable: 'kart_item2', x: 2, y: 18, color: 'rgba(15,23,42,0.75)', textColor: '#cbd5e1', fontSize: 13 }),
+    createUIWidget({ type: 'label', label: '', bindVariable: 'kart_item1', x: 2, y: 10, color: 'rgba(15,23,42,0.86)', textColor: '#f8fafc', fontSize: 18 }),
+    createUIWidget({ type: 'label', label: '', bindVariable: 'kart_item2', x: 2, y: 18, color: 'rgba(15,23,42,0.78)', textColor: '#cbd5e1', fontSize: 13 }),
     createUIWidget({ type: 'label', label: '', bindVariable: 'kart_guard', x: 18, y: 11, color: '#065f46', textColor: '#a7f3d0', fontSize: 13 }),
-    createUIWidget({ type: 'label', label: '', bindVariable: 'kart_coins', x: 2, y: 74, color: 'rgba(15,23,42,0.84)', textColor: '#facc15', fontSize: 17 }),
-    createUIWidget({ type: 'label', label: '', bindVariable: 'kart_speed', x: 2, y: 81, color: 'rgba(15,23,42,0.84)', textColor: '#f8fafc', fontSize: 18 }),
+    createUIWidget({ type: 'label', label: '', bindVariable: 'kart_coins', x: 2, y: 74, color: 'rgba(15,23,42,0.85)', textColor: '#facc15', fontSize: 17 }),
+    createUIWidget({ type: 'label', label: '', bindVariable: 'kart_speed', x: 2, y: 81, color: 'rgba(15,23,42,0.85)', textColor: '#f8fafc', fontSize: 18 }),
     createUIWidget({ type: 'bar', label: 'DRIFT MT', bindVariable: 'kart_drift', maxValue: 3, currentValue: 0, x: 2, y: 88, color: '#38bdf8', textColor: '#e2e8f0' }),
     createUIWidget({ type: 'label', label: '', bindVariable: 'kart_status', x: 16, y: 81, color: '#1e3a5f', textColor: '#7dd3fc', fontSize: 13 }),
-    createUIWidget({ type: 'label', label: '', bindVariable: 'kart_lap', x: 82, y: 10, color: 'rgba(15,23,42,0.84)', textColor: '#38bdf8', fontSize: 17 }),
-    createUIWidget({ type: 'minimap', label: 'Course Map', x: 82, y: 17, color: 'rgba(15,23,42,0.8)', trackTag: 'road', playerTag: 'player', markerTag: 'ai_kart' }),
+    createUIWidget({ type: 'label', label: '', bindVariable: 'kart_lap', x: 82, y: 10, color: 'rgba(15,23,42,0.85)', textColor: '#38bdf8', fontSize: 17 }),
+    createUIWidget({ type: 'minimap', label: 'Course Map', x: 82, y: 17, color: 'rgba(15,23,42,0.82)', trackTag: 'road', playerTag: 'player', markerTag: 'ai_kart' }),
     createUIWidget({ type: 'label', label: '', bindVariable: 'kart_rank', x: 82, y: 82, color: 'rgba(15,23,42,0.88)', textColor: '#facc15', fontSize: 28 }),
-    createUIWidget({ type: 'label', label: '', bindVariable: 'kart_banner', x: 42, y: 26, color: 'rgba(15,23,42,0.72)', textColor: '#facc15', fontSize: 28 }),
+    createUIWidget({ type: 'label', label: '', bindVariable: 'kart_banner', x: 42, y: 26, color: 'rgba(15,23,42,0.74)', textColor: '#facc15', fontSize: 28 }),
   ];
 
   return {
     version: 2,
     environment: {
       ...DEFAULT_ENVIRONMENT,
-      backgroundColor: '#60a5fa',
+      backgroundColor: '#38bdf8',
       skyPreset: 'day',
       bgmPreset: 'adventure',
       fogEnabled: true,
-      fogColor: '#dbeafe',
-      fogNear: 120,
-      fogFar: 420,
-      ambientIntensity: 0.92,
+      fogColor: '#bae6fd',
+      fogNear: 155,
+      fogFar: 480,
+      ambientIntensity: 1.05,
     },
     entities: entities.map(serializeEntity),
     uiWidgets,

@@ -18,6 +18,7 @@ export interface SampleThumbTheme {
 
 const SAMPLE_THEMES: Readonly<Record<string, SampleThumbTheme>> = {
   'open-world-first-game': { bg: '#0284c7', bg2: '#38bdf8', accent: '#facc15', floor: '#22c55e', icon: '🏔️', motif: 'openworld' },
+  'open-world-highlands-quest': { bg: '#0369a1', bg2: '#10b981', accent: '#facc15', floor: '#15803d', icon: '⛰️', motif: 'openworld_quest' },
   'native-blockacraft': { bg: '#15803d', bg2: '#0ea5e9', accent: '#4ade80', floor: '#65a30d', icon: '⛏️', motif: 'voxel' },
   'kart-grand-prix': { bg: '#0284c7', bg2: '#f59e0b', accent: '#facc15', floor: '#334155', icon: '🏎️', motif: 'kart' },
   'br-battle-royale': { bg: '#4c1d95', bg2: '#0284c7', accent: '#a855f7', floor: '#4ea832', icon: '🎯', motif: 'royale' },
@@ -265,6 +266,20 @@ function renderMotifShapes(theme: SampleThumbTheme): React.ReactNode {
           <circle cx="160" cy="96" r="52" fill="none" stroke="#e879f9" strokeWidth="4" strokeDasharray="8 6" />
           <circle cx="160" cy="96" r="14" fill="#38bdf8" />
           <polygon points="104,34 88,68 104,68 96,98 122,56 104,56" fill="#f0abfc" />
+        </>
+      );
+    case 'openworld_quest':
+      return (
+        <>
+          <polygon points="10,136 92,62 170,136" fill="#166534" opacity="0.92" />
+          <polygon points="124,136 220,44 316,136" fill="#15803d" opacity="0.96" />
+          <polygon points="220,44 198,68 242,68" fill="#e2e8f0" opacity="0.88" />
+          <rect x="217" y="18" width="6" height="30" rx="2" fill="#34d399" />
+          <circle cx="220" cy="18" r="8" fill="#10b981" opacity="0.85" />
+          <circle cx="96" cy="108" r="9" fill="#facc15" stroke="#fef08a" strokeWidth="2.5" />
+          <circle cx="272" cy="46" r="22" fill="rgba(15,23,42,0.78)" stroke="#38bdf8" strokeWidth="2" />
+          <polygon points="272,38 277,50 272,47 267,50" fill="#38bdf8" />
+          <circle cx="282" cy="40" r="3" fill="#10b981" />
         </>
       );
     default:

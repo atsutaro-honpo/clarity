@@ -8,7 +8,8 @@ export type CharacterFaceStyle =
   | 'cute'
   | 'visor'
   | 'cyclops'
-  | 'cat';
+  | 'cat'
+  | 'skull';
 
 export type CharacterHatStyle =
   | 'none'
@@ -422,6 +423,52 @@ export const CHARACTER_PRESETS: readonly CharacterPreset[] = [
       limbLength: 1.08,
     },
   },
+  {
+    id: 'skeleton',
+    label: 'スケルトン',
+    emoji: '💀',
+    description: '洞窟や要塞を徘徊する骸骨戦士（白い頭蓋骨・あばら骨・剣装備）',
+    appearance: {
+      presetId: 'skeleton',
+      proportions: 'blocky',
+      skinColor: '#e2e8f0',
+      shirtColor: '#1e293b',
+      pantsColor: '#cbd5e1',
+      shoeColor: '#94a3b8',
+      accentColor: '#f8fafc',
+      hairColor: '#cbd5e1',
+      eyeColor: '#ef4444',
+      faceStyle: 'skull',
+      hatStyle: 'none',
+      accessory: 'sword',
+      headScale: 1.02,
+      bodyWidth: 0.84,
+      limbLength: 1.06,
+    },
+  },
+  {
+    id: 'skeleton_king',
+    label: 'スケルトンロード',
+    emoji: '☠️',
+    description: '王冠と漆黒マントを纏う要塞の骸骨ボス',
+    appearance: {
+      presetId: 'skeleton_king',
+      proportions: 'heroic',
+      skinColor: '#f1f5f9',
+      shirtColor: '#1e1b4b',
+      pantsColor: '#cbd5e1',
+      shoeColor: '#312e81',
+      accentColor: '#a855f7',
+      hairColor: '#94a3b8',
+      eyeColor: '#22d3ee',
+      faceStyle: 'skull',
+      hatStyle: 'crown',
+      accessory: 'cape',
+      headScale: 1.06,
+      bodyWidth: 0.96,
+      limbLength: 1.08,
+    },
+  },
 ];
 
 function clampNum(v: unknown, min: number, max: number, fallback: number): number {
@@ -608,6 +655,42 @@ function createCharacterFaceTexture(appearance: CharacterAppearance): THREE.Text
     ctx.moveTo(100, 182);
     ctx.quadraticCurveTo(128, 198, 156, 182);
     ctx.stroke();
+  } else if (appearance.faceStyle === 'skull') {
+    // 骸骨のくぼんだ黒い眼窩＋光る不気味な瞳
+    for (const cx of [78, 178] as const) {
+      ctx.fillStyle = '#09090b';
+      ctx.beginPath();
+      ctx.ellipse(cx, 114, 30, 26, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = appearance.eyeColor;
+      ctx.beginPath();
+      ctx.arc(cx, 115, 10, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(cx - 3, 111, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 逆三角形の鼻腔
+    ctx.fillStyle = '#09090b';
+    ctx.beginPath();
+    ctx.moveTo(128, 134);
+    ctx.lineTo(116, 158);
+    ctx.lineTo(140, 158);
+    ctx.closePath();
+    ctx.fill();
+
+    // 骸骨の歯並び（黒い顎スリット＋白い骨の歯）
+    ctx.fillStyle = '#09090b';
+    ctx.fillRect(72, 176, 112, 34);
+    ctx.fillStyle = '#f8fafc';
+    for (let tx = 76; tx <= 168; tx += 18) {
+      ctx.fillRect(tx, 179, 13, 12);
+      ctx.fillRect(tx, 195, 13, 12);
+    }
   } else {
     // 両目（上まつ毛ライン・グラデーション調虹彩・下部三日月ハイライト・デュアルキャッチライト）
     const eyeCenters = [78, 178] as const;
@@ -1527,6 +1610,28 @@ export function buildCharacterRig(
     bodyGroup.add(beltMesh);
   }
 
+  // 骸骨キャラ用の立体あばら骨＆胸骨ディテール
+  if (a.faceStyle === 'skull') {
+    const boneMat = makeMat(a.skinColor, { roughness: 0.65, metalness: 0.05 });
+    const sternum = new THREE.Mesh(
+      new RoundedBoxGeometry(torsoW * 0.16, torsoH * 0.64, torsoD * 0.2, 2, 0.02),
+      boneMat
+    );
+    sternum.position.set(0, hipY + torsoH * 0.56, torsoD * 0.48);
+    bodyGroup.add(sternum);
+
+    for (let rib = 0; rib < 3; rib++) {
+      const ribY = hipY + torsoH * (0.36 + rib * 0.2);
+      const ribW = torsoW * (0.86 + rib * 0.06);
+      const ribBar = new THREE.Mesh(
+        new RoundedBoxGeometry(ribW, 0.055, torsoD * 1.08, 2, 0.022),
+        boneMat
+      );
+      ribBar.position.set(0, ribY, 0.02);
+      bodyGroup.add(ribBar);
+    }
+  }
+
   // 頭（角のない滑らかな球体）
   const neckY = hipY + torsoH;
   const headPivot = new THREE.Group();
@@ -1547,8 +1652,10 @@ export function buildCharacterRig(
   headMesh.position.y = headCenterY;
   headPivot.add(headMesh);
 
-  // 3Dの耳（ヘルメット装着時以外）
-  if (a.hatStyle !== 'helmet') {
+  const isSkull = a.faceStyle === 'skull';
+
+  // 3Dの耳（ヘルメット装着時・骸骨以外）
+  if (a.hatStyle !== 'helmet' && !isSkull) {
     for (const side of [-1, 1] as const) {
       const ear = new THREE.Mesh(
         new THREE.SphereGeometry(headRadius * 0.22, 10, 8),
@@ -1587,69 +1694,71 @@ export function buildCharacterRig(
     headPivot.add(facePatch);
   }
 
-  // 髪キャップ（眉・目を隠さないよう少し後ろに傾け、頭頂と後頭部を丸く覆う）
-  const hairCapGeo = new THREE.SphereGeometry(headRadius * 1.035, 24, 18, 0, Math.PI * 2, 0, Math.PI * 0.4);
-  hairCapGeo.scale(1, 0.97, 1);
-  const hairCap = new THREE.Mesh(hairCapGeo, hairMat);
-  hairCap.rotation.x = -0.18;
-  hairCap.position.y = headCenterY + headRadius * 0.05;
-  headPivot.add(hairCap);
+  // 髪キャップ（骸骨キャラは素の頭蓋骨にするためスキップ）
+  if (!isSkull) {
+    const hairCapGeo = new THREE.SphereGeometry(headRadius * 1.035, 24, 18, 0, Math.PI * 2, 0, Math.PI * 0.4);
+    hairCapGeo.scale(1, 0.97, 1);
+    const hairCap = new THREE.Mesh(hairCapGeo, hairMat);
+    hairCap.rotation.x = -0.18;
+    hairCap.position.y = headCenterY + headRadius * 0.05;
+    headPivot.add(hairCap);
 
-  // 後ろ髪ボリューム
-  if (a.hatStyle === 'none' || a.hatStyle === 'cap' || a.hatStyle === 'crown') {
-    const backHairGeo = new THREE.SphereGeometry(headRadius * 0.96, 20, 14, Math.PI, Math.PI, Math.PI * 0.28, Math.PI * 0.52);
-    backHairGeo.scale(1, 0.95, 1.08);
-    const backHair = new THREE.Mesh(backHairGeo, hairMat);
-    backHair.position.set(0, headCenterY - headRadius * 0.02, -headRadius * 0.08);
-    headPivot.add(backHair);
+    // 後ろ髪ボリューム
+    if (a.hatStyle === 'none' || a.hatStyle === 'cap' || a.hatStyle === 'crown') {
+      const backHairGeo = new THREE.SphereGeometry(headRadius * 0.96, 20, 14, Math.PI, Math.PI, Math.PI * 0.28, Math.PI * 0.52);
+      backHairGeo.scale(1, 0.95, 1.08);
+      const backHair = new THREE.Mesh(backHairGeo, hairMat);
+      backHair.position.set(0, headCenterY - headRadius * 0.02, -headRadius * 0.08);
+      headPivot.add(backHair);
 
-    // 前髪の丸み房（眉の上で止める）
-    for (const bx of [-0.14, 0, 0.14]) {
-      const bang = new THREE.Mesh(
-        new THREE.SphereGeometry(headRadius * 0.23, 12, 10),
-        hairMat
-      );
-      bang.scale.set(1.1, 0.72, 0.78);
-      bang.position.set(
-        bx * headSize,
-        headCenterY + headRadius * 0.74,
-        headRadius * 0.7 - Math.abs(bx) * 0.16 * headSize
-      );
-      headPivot.add(bang);
-    }
-
-    // 立体ヘア房・もみあげ（hatStyle === 'none'）
-    if (a.hatStyle === 'none') {
-      for (const side of [-1, 1] as const) {
-        const crownLock = new THREE.Mesh(
-          new THREE.ConeGeometry(headRadius * 0.24, headSize * 0.4, 8),
+      // 前髪の丸み房（眉の上で止める）
+      for (const bx of [-0.14, 0, 0.14]) {
+        const bang = new THREE.Mesh(
+          new THREE.SphereGeometry(headRadius * 0.23, 12, 10),
           hairMat
         );
-        crownLock.position.set(
-          side * headRadius * 0.34,
-          headCenterY + headRadius * 1.06,
-          -headRadius * 0.1
+        bang.scale.set(1.1, 0.72, 0.78);
+        bang.position.set(
+          bx * headSize,
+          headCenterY + headRadius * 0.74,
+          headRadius * 0.7 - Math.abs(bx) * 0.16 * headSize
         );
-        crownLock.rotation.z = side * -0.45;
-        crownLock.rotation.x = -0.35;
-        headPivot.add(crownLock);
-
-        const sideburn = new THREE.Mesh(
-          new THREE.CapsuleGeometry(headRadius * 0.11, headSize * 0.22, 4, 8),
-          hairMat
-        );
-        sideburn.position.set(side * headRadius * 0.85, headCenterY + headRadius * 0.02, headRadius * 0.38);
-        sideburn.rotation.z = side * 0.14;
-        headPivot.add(sideburn);
+        headPivot.add(bang);
       }
-      const topTuft = new THREE.Mesh(
-        new THREE.ConeGeometry(headRadius * 0.22, headSize * 0.46, 8),
-        hairMat
-      );
-      topTuft.position.set(0.02, headCenterY + headRadius * 1.12, headRadius * 0.12);
-      topTuft.rotation.x = -0.52;
-      topTuft.rotation.z = -0.22;
-      headPivot.add(topTuft);
+
+      // 立体ヘア房・もみあげ（hatStyle === 'none'）
+      if (a.hatStyle === 'none') {
+        for (const side of [-1, 1] as const) {
+          const crownLock = new THREE.Mesh(
+            new THREE.ConeGeometry(headRadius * 0.24, headSize * 0.4, 8),
+            hairMat
+          );
+          crownLock.position.set(
+            side * headRadius * 0.34,
+            headCenterY + headRadius * 1.06,
+            -headRadius * 0.1
+          );
+          crownLock.rotation.z = side * -0.45;
+          crownLock.rotation.x = -0.35;
+          headPivot.add(crownLock);
+
+          const sideburn = new THREE.Mesh(
+            new THREE.CapsuleGeometry(headRadius * 0.11, headSize * 0.22, 4, 8),
+            hairMat
+          );
+          sideburn.position.set(side * headRadius * 0.85, headCenterY + headRadius * 0.02, headRadius * 0.38);
+          sideburn.rotation.z = side * 0.14;
+          headPivot.add(sideburn);
+        }
+        const topTuft = new THREE.Mesh(
+          new THREE.ConeGeometry(headRadius * 0.22, headSize * 0.46, 8),
+          hairMat
+        );
+        topTuft.position.set(0.02, headCenterY + headRadius * 1.12, headRadius * 0.12);
+        topTuft.rotation.x = -0.52;
+        topTuft.rotation.z = -0.22;
+        headPivot.add(topTuft);
+      }
     }
   }
 

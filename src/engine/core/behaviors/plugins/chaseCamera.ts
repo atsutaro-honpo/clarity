@@ -1,5 +1,6 @@
 import { getComponent } from '../../Entity';
 import type { GameContext } from '../../GameContext';
+import { clampCameraAboveTerrain } from '../../Terrain';
 import type { ChaseCameraBehavior } from '../types';
 
 export class ChaseCameraRunner {
@@ -32,12 +33,25 @@ export class ChaseCameraRunner {
     const stiffness = Math.max(1, cfg.stiffness ?? 10);
 
     const desiredPx = target.transform.x - fx * dist * dirSign;
-    const desiredPy = target.transform.y + height;
+    let desiredPy = target.transform.y + height;
     const desiredPz = target.transform.z - fz * dist * dirSign;
 
     const desiredLx = target.transform.x + fx * lookAhead * dirSign;
     const desiredLy = target.transform.y + 1.0;
     const desiredLz = target.transform.z + fz * lookAhead * dirSign;
+
+    const terrainSampler = ctx.getTerrainHeight
+      ? (x: number, z: number): number | null => ctx.getTerrainHeight?.(x, z) ?? null
+      : null;
+
+    if (terrainSampler) {
+      desiredPy = clampCameraAboveTerrain(desiredPx, desiredPy, desiredPz, terrainSampler, {
+        minClearance: 1.2,
+        target: { x: target.transform.x, y: desiredLy, z: target.transform.z },
+        crestClearance: 0.6,
+        maxCrestLift: 12,
+      });
+    }
 
     const speed = Math.hypot(target.vx, target.vz);
     const baseFov = cfg.baseFov ?? 52;
@@ -67,6 +81,12 @@ export class ChaseCameraRunner {
       st.fov += (desiredFov - st.fov) * Math.min(1, dt * 8);
     }
 
+    if (terrainSampler) {
+      st.py = clampCameraAboveTerrain(st.px, st.py, st.pz, terrainSampler, {
+        minClearance: 1.2,
+      });
+    }
+
     ctx.setCameraPose({
       x: st.px,
       y: st.py,
@@ -78,3 +98,4 @@ export class ChaseCameraRunner {
     });
   }
 }
+

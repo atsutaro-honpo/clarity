@@ -29,6 +29,7 @@ export function getSplineRoadSignature(cfg?: SplineRoadConfig): string {
     cfg.shoulderColor ?? '#4ade80',
     cfg.railHeight ?? 0.9,
     cfg.railColor ?? '#38bdf8',
+    cfg.guardrailStyle ?? 'none',
   ].join('|');
 }
 
@@ -39,19 +40,18 @@ function createRoadSurfaceTexture(
   shoulderColor: string
 ): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
-  const size = 512;
+  const size = 1024;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
-  // 1) 路肩（爽やかな芝生帯）
+  // 1) 路肩（爽やかな海岸グラス／砂混じりの草帯）
   ctx.fillStyle = shoulderColor;
   ctx.fillRect(0, 0, size, size);
 
-  // 路肩のわずかな草の濃淡ストライプ
-  ctx.fillStyle = 'rgba(255,255,255,0.08)';
+  ctx.fillStyle = 'rgba(255,255,255,0.09)';
   ctx.fillRect(0, 0, size * 0.045, size);
   ctx.fillRect(size * 0.955, 0, size * 0.045, size);
 
@@ -61,12 +61,12 @@ function createRoadSurfaceTexture(
   ctx.fillStyle = asphaltColor;
   ctx.fillRect(roadL, 0, roadW, size);
 
-  // うっすらとした走行レーンの濃淡（立体感・スピード感向上）
-  ctx.fillStyle = 'rgba(15,23,42,0.14)';
-  ctx.fillRect(size * 0.27, 0, size * 0.1, size);
-  ctx.fillRect(size * 0.63, 0, size * 0.1, size);
-  ctx.fillStyle = 'rgba(255,255,255,0.045)';
-  ctx.fillRect(size * 0.42, 0, size * 0.16, size);
+  // 走行レーンのタイヤ痕・艶の濃淡（立体感・スピード感向上）
+  ctx.fillStyle = 'rgba(15,23,42,0.18)';
+  ctx.fillRect(size * 0.25, 0, size * 0.11, size);
+  ctx.fillRect(size * 0.64, 0, size * 0.11, size);
+  ctx.fillStyle = 'rgba(255,255,255,0.05)';
+  ctx.fillRect(size * 0.41, 0, size * 0.18, size);
 
   // アスファルト微細ノイズ（決定論的疑似乱数で再現性あり）
   let seed = 1337;
@@ -74,12 +74,21 @@ function createRoadSurfaceTexture(
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 4294967296;
   };
-  for (let i = 0; i < 4200; i++) {
+  for (let i = 0; i < 11000; i++) {
     const nx = roadL + rand() * roadW;
     const ny = rand() * size;
-    const alpha = 0.03 + rand() * 0.06;
+    const alpha = 0.035 + rand() * 0.07;
     ctx.fillStyle = rand() > 0.5 ? `rgba(255,255,255,${alpha})` : `rgba(0,0,0,${alpha})`;
-    ctx.fillRect(nx, ny, 2, 2);
+    ctx.fillRect(nx, ny, 2.5, 2.5);
+  }
+
+  // 路肩にも自然な草粒テクスチャ
+  for (let i = 0; i < 2400; i++) {
+    const isLeft = rand() > 0.5;
+    const nx = isLeft ? rand() * (size * 0.09) : size * 0.91 + rand() * (size * 0.09);
+    const ny = rand() * size;
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.08)' : 'rgba(20,83,45,0.14)';
+    ctx.fillRect(nx, ny, 3, 5);
   }
 
   // 3) 縁石（赤白交互カーブストーン: 0.09〜0.15, 0.85〜0.91）
@@ -90,24 +99,31 @@ function createRoadSurfaceTexture(
   const stripeH = size / stripes;
   for (let i = 0; i < stripes; i++) {
     ctx.fillStyle = i % 2 === 0 ? curbColorA : curbColorB;
-    ctx.fillRect(curbL, i * stripeH, curbW, stripeH + 0.5);
-    ctx.fillRect(curbR, i * stripeH, curbW, stripeH + 0.5);
+    ctx.fillRect(curbL, i * stripeH, curbW, stripeH + 1);
+    ctx.fillRect(curbR, i * stripeH, curbW, stripeH + 1);
+    // 各ブロックの境界線（立体レンガ感）
+    ctx.fillStyle = 'rgba(15,23,42,0.18)';
+    ctx.fillRect(curbL, i * stripeH, curbW, 3);
+    ctx.fillRect(curbR, i * stripeH, curbW, 3);
   }
-  // 縁石の境目に細い影
-  ctx.fillStyle = 'rgba(15,23,42,0.22)';
-  ctx.fillRect(curbL, 0, 3, size);
-  ctx.fillRect(curbR + curbW - 3, 0, 3, size);
+  // 縁石の境目に細い影＆ハイライト
+  ctx.fillStyle = 'rgba(15,23,42,0.28)';
+  ctx.fillRect(curbL, 0, 5, size);
+  ctx.fillRect(curbR + curbW - 5, 0, 5, size);
+  ctx.fillStyle = 'rgba(255,255,255,0.22)';
+  ctx.fillRect(curbL + curbW - 4, 0, 4, size);
+  ctx.fillRect(curbR, 0, 4, size);
 
   // 4) 路肩白線（0.15〜0.168, 0.832〜0.85）
   ctx.fillStyle = '#f8fafc';
-  ctx.fillRect(size * 0.15, 0, size * 0.018, size);
-  ctx.fillRect(size * 0.832, 0, size * 0.018, size);
+  ctx.fillRect(size * 0.15, 0, size * 0.017, size);
+  ctx.fillRect(size * 0.833, 0, size * 0.017, size);
 
   // 5) 中央の白破線（0.492〜0.508）
   const dashCount = 4;
   const cellH = size / dashCount;
   for (let i = 0; i < dashCount; i++) {
-    ctx.fillRect(size * 0.492, i * cellH + cellH * 0.18, size * 0.016, cellH * 0.56);
+    ctx.fillRect(size * 0.491, i * cellH + cellH * 0.16, size * 0.018, cellH * 0.56);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -117,6 +133,91 @@ function createRoadSurfaceTexture(
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
+}
+
+function buildWoodenFenceRun(
+  run: SplineSample[],
+  side: -1 | 1,
+  lateralDist: number,
+  railMat: THREE.Material,
+  postMat: THREE.Material
+): THREE.Group {
+  const fenceGroup = new THREE.Group();
+  const buildBeam = (yLow: number, yHigh: number): THREE.Mesh => {
+    const pos: number[] = [];
+    const norm: number[] = [];
+    const idx: number[] = [];
+    for (let i = 0; i < run.length; i++) {
+      const s = run[i];
+      const bx = s.x + s.rx * (side * lateralDist);
+      const by = s.y + s.ry * (side * lateralDist);
+      const bz = s.z + s.rz * (side * lateralDist);
+      pos.push(
+        bx + s.ux * yLow, by + s.uy * yLow, bz + s.uz * yLow,
+        bx + s.ux * yHigh, by + s.uy * yHigh, bz + s.uz * yHigh
+      );
+      norm.push(-side * s.rx, -side * s.ry, -side * s.rz, -side * s.rx, -side * s.ry, -side * s.rz);
+      if (i < run.length - 1) {
+        const a = i * 2;
+        idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
+    geo.setIndex(idx);
+    geo.computeBoundingSphere();
+    const m = new THREE.Mesh(geo, railMat);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    return m;
+  };
+
+  // Lower & upper wooden guardrails
+  fenceGroup.add(buildBeam(0.32, 0.56));
+  fenceGroup.add(buildBeam(0.76, 1.02));
+
+  // Instanced timber posts along the wooden fence run
+  const postIndices: number[] = [];
+  let lastS = -999;
+  for (let i = 0; i < run.length; i++) {
+    if (i === 0 || i === run.length - 1 || run[i].s - lastS >= 5.2) {
+      postIndices.push(i);
+      lastS = run[i].s;
+    }
+  }
+  if (postIndices.length > 0) {
+    const postGeo = new THREE.BoxGeometry(0.24, 1.24, 0.24);
+    const posts = new THREE.InstancedMesh(postGeo, postMat, postIndices.length);
+    const dummy = new THREE.Object3D();
+    const basisMat = new THREE.Matrix4();
+    const vR = new THREE.Vector3();
+    const vU = new THREE.Vector3();
+    const vF = new THREE.Vector3();
+    for (let pi = 0; pi < postIndices.length; pi++) {
+      const s = run[postIndices[pi]];
+      const outShift = side * (lateralDist + 0.12);
+      dummy.position.set(
+        s.x + s.rx * outShift + s.ux * 0.58,
+        s.y + s.ry * outShift + s.uy * 0.58,
+        s.z + s.rz * outShift + s.uz * 0.58
+      );
+      vR.set(s.rx, s.ry, s.rz).normalize();
+      vU.set(s.ux, s.uy, s.uz).normalize();
+      vF.set(-s.tx, -s.ty, -s.tz).normalize();
+      basisMat.makeBasis(vR, vU, vF);
+      dummy.quaternion.setFromRotationMatrix(basisMat);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      posts.setMatrixAt(pi, dummy.matrix);
+    }
+    posts.instanceMatrix.needsUpdate = true;
+    posts.computeBoundingSphere();
+    posts.castShadow = true;
+    posts.receiveShadow = true;
+    fenceGroup.add(posts);
+  }
+  return fenceGroup;
 }
 
 function buildRailStripMesh(
@@ -346,6 +447,38 @@ export function buildSplineRoadMesh(
     }
   }
   flushRun();
+
+  // 4) 通常区間の木製海岸ガードレール（guardrailStyle === 'wood' 時）
+  if (config.guardrailStyle === 'wood') {
+    const woodRailMat = new THREE.MeshStandardMaterial({
+      color: '#b47b47',
+      roughness: 0.86,
+      metalness: 0.04,
+      side: THREE.DoubleSide,
+    });
+    const woodPostMat = new THREE.MeshStandardMaterial({
+      color: '#7c4d28',
+      roughness: 0.9,
+      metalness: 0.04,
+    });
+    const fenceLateral = totalHalf - 0.15;
+    let woodRun: SplineSample[] = [];
+    const flushWoodRun = (): void => {
+      if (woodRun.length >= 2) {
+        group.add(buildWoodenFenceRun(woodRun, -1, fenceLateral, woodRailMat, woodPostMat));
+        group.add(buildWoodenFenceRun(woodRun, 1, fenceLateral, woodRailMat, woodPostMat));
+      }
+      woodRun = [];
+    };
+    for (const { smp } of ringSamples) {
+      if (!smp.meta?.antiGravity) {
+        woodRun.push(smp);
+      } else {
+        flushWoodRun();
+      }
+    }
+    flushWoodRun();
+  }
 
   if (options.entityId) {
     group.traverse((child) => {
