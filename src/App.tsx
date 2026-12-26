@@ -125,6 +125,7 @@ export const App: React.FC = () => {
     }
   });
   const [showAIStudio, setShowAIStudio] = useState(false);
+  const [topToolbarInsetPx, setTopToolbarInsetPx] = useState(0);
   const [snapshot, setSnapshot] = useState<EngineSnapshot>(INITIAL_SNAPSHOT);
   const [variables, setVariables] = useState<Record<string, VariableValue>>({});
   const prevModeRef = useRef<EngineSnapshot['mode']>(INITIAL_SNAPSHOT.mode);
@@ -959,6 +960,7 @@ export const App: React.FC = () => {
           onOpenBackgroundStudio={() => setShowBackgroundStudio(true)}
           onChangeUIMode={handleChangeUIMode}
           onToggleEditorPanel={() => setShowEditorPanel((v) => !v)}
+          onHeightChange={setTopToolbarInsetPx}
           belowLeft={
             !isMobile &&
             (snapshot.xrayEnabled || (uiMode === 'engineer' && snapshot.mode === 'play')) ? (
@@ -983,6 +985,7 @@ export const App: React.FC = () => {
           getScene={getScene}
           isMobile={isMobile}
           hasTouchControls={isMobile || isTouch}
+          topSafeInsetPx={topToolbarInsetPx}
           onTriggerWidget={(id) => engineRef.current?.triggerUIWidget(id)}
           onSelectVoxelBlock={(preset) => engineRef.current?.setActiveVoxelBlock(preset)}
         />

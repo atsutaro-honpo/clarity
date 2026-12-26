@@ -25,6 +25,7 @@ import {
   type TimeOfDayKey,
   type WorldBiomeKey,
 } from '../games/WorldPresets';
+import { CLARITY_BUILD_SHA } from '../utils/buildInfo';
 import { AI_STUDIO_BLUEPRINTS, type AIStudioBlueprint } from './aiStudioPresets';
 
 type AIStudioTab = 'builder' | 'mcp' | 'spec';
@@ -497,6 +498,20 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
                 }}
               >
                 23 MCP Tools · 15 キャラ · 6 地形
+              </span>
+              <span
+                style={{
+                  fontSize: 10,
+                  fontWeight: 700,
+                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                  padding: '2px 7px',
+                  borderRadius: 999,
+                  background: 'rgba(148, 163, 184, 0.16)',
+                  border: '1px solid rgba(148, 163, 184, 0.35)',
+                  color: '#cbd5e1',
+                }}
+              >
+                build {CLARITY_BUILD_SHA}
               </span>
             </div>
             <div style={{ fontSize: 11.5, color: '#cbd5e1', marginTop: 2 }}>

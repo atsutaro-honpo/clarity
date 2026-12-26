@@ -348,13 +348,15 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
       <div
         style={{
           position: 'absolute',
-          top: isMobile ? 'calc(max(8px, env(safe-area-inset-top)) + 90px)' : 56,
+          ...(isMobile
+            ? { top: 'calc(max(8px, env(safe-area-inset-top)) + 90px)' }
+            : { bottom: stampTarget ? 60 : 14 }),
           left: '50%',
           transform: 'translateX(-50%)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          flexWrap: isMobile ? 'wrap' : 'nowrap',
+          flexWrap: 'wrap',
           gap: isMobile ? 6 : 10,
           width: isMobile ? 'calc(100% - 20px)' : 'auto',
           maxWidth: 'calc(100% - 20px)',

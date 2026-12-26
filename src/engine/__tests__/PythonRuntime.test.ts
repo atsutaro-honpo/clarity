@@ -638,4 +638,73 @@ def on_update(self, ctx, dt, collisions, state):
     expect(parsed.eul[2]).toBeCloseTo(tsEul.rotationZ, 6);
     expect(actor.transform.rotationY).toBeCloseTo(tsEul.rotationY, 6);
   });
+
+  it('round-trips printable ASCII sentinels, preserves literal __CLARITY_ strings, and ignores non-finite numeric writes', () => {
+    const { ctx } = createPythonTestCtx();
+    const runtime = new ScriptRuntime();
+    const actor = ctx.scene.add(
+      createEntity({
+        name: 'SentinelActor',
+        tag: 'player',
+        transform: {
+          x: 1 / 3,
+          y: -0,
+          z: 67.3,
+          rotationY: 2.5,
+          scaleX: 9007199254740991,
+        },
+        components: {
+          custom: {
+            literal: '__CLARITY_CUSTOM__',
+          },
+        },
+      })
+    );
+
+    const script: ScriptBehavior = {
+      enabled: true,
+      language: 'python',
+      code: `
+import json, math
+
+def on_start(self, ctx, state):
+    out = {
+        "x": self.transform.x,
+        "y": self.transform.y,
+        "y_neg_zero": math.copysign(1.0, self.transform.y) < 0.0,
+        "z": self.transform.z,
+        "big_int": self.transform.scaleX,
+        "literal": self.components.custom.literal,
+    }
+    self.transform.x = float("nan")
+    self.transform.y = float("inf")
+    self.transform.z = float("-inf")
+    ctx.set_variable("sentinel_check", json.dumps(out))
+`,
+    };
+
+    runtime.stepEntity(actor, script, ctx, 1 / 60, [], []);
+    expect(script.lastError).toBeUndefined();
+
+    const parsed = JSON.parse(String(ctx.getVariable('sentinel_check'))) as {
+      x: number;
+      y: number;
+      y_neg_zero: boolean;
+      z: number;
+      big_int: number;
+      literal: string;
+    };
+
+    expect(parsed.x).toBeCloseTo(1 / 3, 12);
+    expect(Object.is(parsed.y, -0)).toBe(true);
+    expect(parsed.y_neg_zero).toBe(true);
+    expect(parsed.z).toBeCloseTo(67.3, 12);
+    expect(parsed.big_int).toBe(9007199254740991);
+    expect(parsed.literal).toBe('__CLARITY_CUSTOM__');
+
+    // Non-finite writes from Python must be ignored, preserving prior finite transform values
+    expect(actor.transform.x).toBeCloseTo(1 / 3, 12);
+    expect(Object.is(actor.transform.y, -0)).toBe(true);
+    expect(actor.transform.z).toBeCloseTo(67.3, 12);
+  });
 });

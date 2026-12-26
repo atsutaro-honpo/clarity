@@ -1,8 +1,25 @@
+import { execSync } from 'node:child_process';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 const procEnv = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
 const tempRoot = procEnv?.TEMP || procEnv?.TMP || procEnv?.TMPDIR;
+
+function resolveBuildSha(): string {
+  const ghSha = procEnv?.GITHUB_SHA?.trim();
+  if (ghSha && ghSha.length >= 7) {
+    return ghSha.slice(0, 7);
+  }
+  try {
+    const gitSha = execSync('git rev-parse --short HEAD', { encoding: 'utf8' }).trim();
+    if (gitSha) return gitSha;
+  } catch {
+    // ignore when git is unavailable
+  }
+  return 'dev';
+}
+
+const BUILD_SHA = resolveBuildSha();
 
 /**
  * Clarity Studio / Clarity Player（Web アプリ / Tauri EXE 向け）の Vite ビルド設定。
@@ -12,6 +29,9 @@ const tempRoot = procEnv?.TEMP || procEnv?.TMP || procEnv?.TMPDIR;
 export default defineConfig({
   base: './',
   plugins: [react()],
+  define: {
+    __CLARITY_BUILD_SHA__: JSON.stringify(BUILD_SHA),
+  },
   ...(tempRoot ? { cacheDir: `${tempRoot}/clarity-engine-app-vite-cache` } : {}),
   build: {
     outDir: 'dist-app',

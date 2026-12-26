@@ -21,6 +21,13 @@ describe('SoundManager (BGM, Volume & Spatial Audio)', () => {
     sound.stopBgm();
     expect(sound.getBgmPreset()).toBe('none');
 
+    // Non-finite inputs are ignored safely without corrupting volume or throwing
+    sound.setMasterVolume(0.45);
+    sound.setMasterVolume(Number.NaN);
+    expect(sound.getMasterVolume()).toBeCloseTo(0.45, 3);
+    expect(() => sound.playTone(Number.NaN, 440, 0.1)).not.toThrow();
+    expect(() => sound.playTone(440, 440, 0)).not.toThrow();
+
     // Does not throw in headless Node environment
     expect(() =>
       sound.playSpatialTone({ x: 5, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, { frequency: 440 })

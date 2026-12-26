@@ -754,7 +754,7 @@ export const AI_STUDIO_BLUEPRINTS: readonly AIStudioBlueprint[] = [
           type: 'label',
           label: 'F キーでネオンビーム発射！',
           x: 50,
-          y: 20,
+          y: 88,
           color: 'rgba(15, 23, 42, 0.72)',
           textColor: '#bae6fd',
           fontSize: 12,

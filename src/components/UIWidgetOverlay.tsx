@@ -19,6 +19,7 @@ export interface UIWidgetOverlayProps {
   getScene: () => Scene | null;
   isMobile?: boolean;
   hasTouchControls?: boolean;
+  topSafeInsetPx?: number;
   onTriggerWidget: (widgetId: string) => void;
   onSelectVoxelBlock: (preset: VoxelBlockPreset) => void;
 }
@@ -33,6 +34,7 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
     getScene,
     isMobile = false,
     hasTouchControls = false,
+    topSafeInsetPx = 0,
     onTriggerWidget,
     onSelectVoxelBlock,
   }) => {
@@ -308,6 +310,13 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
           const isBottomTouchShift =
             hasTouchControls && mode === 'play' && (effY >= 70 || isMobileKartStatus) && !isRankTouch && !isWeaponHud;
           const isRightMobileAnchor = isMobile && mode === 'play' && !isCenteredPill && !isRankTouch && effX >= 75;
+          const isHorizontalCenter =
+            isCenteredPill || (!isRightMobileAnchor && !isRankTouch && effX === 50);
+          const topStyle = isBottomTouchShift
+            ? `calc(${effY}% - ${isMobile ? 102 : 114}px)`
+            : isHorizontalCenter && !isMobile && effY <= 24 && topSafeInsetPx > 0
+              ? `max(${topSafeInsetPx}px, ${effY}%)`
+              : `${effY}%`;
 
           const basePos: React.CSSProperties = {
             position: 'absolute',
@@ -319,12 +328,10 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
               : {
                   ...(isRightMobileAnchor
                     ? { right: 'max(10px, env(safe-area-inset-right))' }
-                    : isCenteredPill
+                    : isHorizontalCenter
                       ? { left: '50%', transform: 'translateX(-50%)' }
                       : { left: `${effX}%` }),
-                  top: isBottomTouchShift
-                    ? `calc(${effY}% - ${isMobile ? 102 : 114}px)`
-                    : `${effY}%`,
+                  top: topStyle,
                 }),
             zIndex: 5,
           };
@@ -463,12 +470,16 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
                 fontSize: labelFontSize,
                 fontWeight: 700,
                 pointerEvents: 'none',
-                ...(isCenteredPill
+                ...(isHorizontalCenter
                   ? {
                       whiteSpace: 'nowrap',
                       maxWidth: 'calc(100% - 24px)',
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
+                    }
+                  : undefined),
+                ...(isCenteredPill
+                  ? {
                       border: '1px solid rgba(255,255,255,0.22)',
                       boxShadow: '0 4px 14px rgba(0,0,0,0.35)',
                     }
