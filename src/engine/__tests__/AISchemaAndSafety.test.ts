@@ -1,18 +1,60 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   BEHAVIOR_CATALOG,
+  CHARACTER_PRESETS,
+  GameEngine,
+  SimpleAABBPhysics,
+  buildAISelfRepairPrompt,
+  buildWebAIBuilderPrompt,
   createEntity,
+  diagnoseScene,
+  executeAIBridgeTool,
+  extractAIJsonPayload,
   generateAISpecMarkdown,
   getSceneSummary,
   preloadPythonRuntime,
   serializeEntity,
   validatePythonSafety,
   validateSceneJSON,
+  type IRenderer,
   type SceneJSON,
 } from '../index';
 import { ASSET_CATALOG } from '../../games/AssetCatalog';
 import { createKartGrandPrixScene } from '../../games/KartSampleGame';
+import { SandboxGame } from '../../games/SandboxGame';
 import { TUTORIAL_SCENES } from '../../games/TutorialScenes';
+import { WORLD_BIOME_PRESETS } from '../../games/WorldPresets';
+import { AI_STUDIO_BLUEPRINTS } from '../../studios/aiStudioPresets';
+
+function createHeadlessRenderer(): IRenderer {
+  return {
+    init: () => {},
+    render: () => {},
+    resize: () => {},
+    setCameraMode: () => {},
+    getCameraMode: () => '3d',
+    setCameraTarget: () => {},
+    setCameraPose: () => {},
+    getCameraYaw: () => 0,
+    setFpsActive: () => {},
+    focusOnEntity: () => {},
+    shakeCamera: () => {},
+    setBloomEnabled: () => {},
+    isBloomEnabled: () => true,
+    setDebugCollidersVisible: () => {},
+    isDebugCollidersVisible: () => false,
+    getRenderStats: () => ({ fps: 60, drawCalls: 1, triangles: 12, geometries: 1 }),
+    captureViewport: () => null,
+    setGizmoMode: () => {},
+    getGizmoMode: () => 'translate',
+    setSnap: () => {},
+    getSnap: () => null,
+    attachGizmo: () => {},
+    setSelectedEntityId: () => {},
+    setSelectedEntityIds: () => {},
+    dispose: () => {},
+  };
+}
 
 describe('AI Integration Step 1: SceneJSON Schema, Summary, AST Safety & Spec Generator', () => {
   beforeAll(async () => {
@@ -140,6 +182,98 @@ def on_start(self, ctx, state):
     expect(codes.has('unknown_widget_type')).toBe(true);
   });
 
+  it('validates character3d proportions/styles/scales and splineRoad3d controlPoints', () => {
+    const validScene = {
+      version: 2,
+      entities: [
+        {
+          id: 'hero',
+          name: 'Hero',
+          tag: 'player',
+          renderable: {
+            type: 'character3d',
+            color: '#2563eb',
+            character: { presetId: 'heroic_knight', proportions: 'heroic', faceStyle: 'determined', headScale: 1.0 },
+          },
+        },
+        {
+          id: 'dino',
+          name: 'Dino',
+          tag: 'enemy',
+          renderable: {
+            type: 'character3d',
+            color: '#16a34a',
+            character: { presetId: 'trex', proportions: 'beast' },
+          },
+        },
+        {
+          id: 'sheep',
+          name: 'Sheep',
+          tag: 'animal',
+          renderable: {
+            type: 'character3d',
+            color: '#f8fafc',
+            character: { presetId: 'sheep_white', proportions: 'animal' },
+          },
+        },
+      ],
+    };
+    const okRes = validateSceneJSON(validScene);
+    expect(okRes.valid, JSON.stringify(okRes.errors)).toBe(true);
+    expect(okRes.warnings).toEqual([]);
+
+    const badCharAndRoad = {
+      version: 2,
+      entities: [
+        {
+          id: 'bad_char',
+          name: 'BadChar',
+          tag: 'npc',
+          renderable: {
+            type: 'character3d',
+            color: '#fff',
+            character: {
+              presetId: 'not_a_real_preset',
+              proportions: 'giant',
+              faceStyle: 'angry_laser',
+              headScale: -1,
+            },
+          },
+        },
+        {
+          id: 'bad_road_short',
+          name: 'ShortRoad',
+          tag: 'road',
+          renderable: {
+            type: 'splineRoad3d',
+            color: '#333',
+            splineRoad: { controlPoints: [{ x: 0, y: 0, z: 0 }] },
+          },
+        },
+        {
+          id: 'bad_road_nan',
+          name: 'NaNRoad',
+          tag: 'road',
+          renderable: {
+            type: 'splineRoad3d',
+            color: '#333',
+            splineRoad: {
+              controlPoints: [
+                { x: 0, y: 0, z: 0 },
+                { x: Number.NaN, y: 0, z: 10 },
+              ],
+            },
+          },
+        },
+      ],
+    };
+    const badRes = validateSceneJSON(badCharAndRoad);
+    expect(badRes.valid).toBe(false);
+    expect(badRes.warnings.some((w) => w.code === 'unknown_character_preset')).toBe(true);
+    expect(badRes.errors.filter((e) => e.code === 'invalid_character_field').length).toBeGreaterThanOrEqual(3);
+    expect(badRes.errors.filter((e) => e.code === 'invalid_spline_road').length).toBeGreaterThanOrEqual(2);
+  });
+
   it('produces compact getSceneSummary omitting Data URLs and large spline arrays', () => {
     const road = createEntity({
       id: 'road_1',
@@ -176,7 +310,7 @@ def on_start(self, ctx, state):
     expect(summary.variables.wood).toBe(40);
   });
 
-  it('generates AI specification markdown from live BEHAVIOR_CATALOG and supplied assets', () => {
+  it('generates AI specification markdown with all 15 character presets, shaders, world presets, and level APIs', () => {
     const md = generateAISpecMarkdown({
       assets: ASSET_CATALOG.map((a) => ({
         id: a.id,
@@ -184,16 +318,135 @@ def on_start(self, ctx, state):
         category: a.category,
         description: a.description,
       })),
+      worldPresets: WORLD_BIOME_PRESETS.map(({ key, label, description }) => ({
+        key,
+        label,
+        description,
+      })),
     });
 
     for (const item of BEHAVIOR_CATALOG) {
       expect(md).toContain(`\`${item.key}\``);
     }
+    for (const preset of CHARACTER_PRESETS) {
+      expect(md).toContain(`\`${preset.id}\``);
+    }
     expect(md).toContain('on_start');
     expect(md).toContain('on_update');
     expect(md).toContain('on_collide');
     expect(md).toContain('apply_damage');
+    expect(md).toContain('WaterShader');
+    expect(md).toContain('SurfaceTextures');
+    expect(md).toContain('manage_levels');
+    expect(md).toContain('ctx.load_level');
+    expect(md).toContain('load_world_preset');
     expect(md).toContain('禁止 import');
     expect(md).toContain(`(${ASSET_CATALOG.length} 種)`);
+  });
+
+  it('extracts raw JSON, fenced Markdown JSON, batch ops, and builds new/remix/repair prompts', () => {
+    const rawScene = extractAIJsonPayload(
+      JSON.stringify({
+        version: 2,
+        entities: [{ id: 'p', name: 'Player', tag: 'player', characterPreset: 'trex' }],
+      })
+    );
+    expect(rawScene.ok).toBe(true);
+    if (rawScene.ok && rawScene.payload.kind === 'scene') {
+      expect(rawScene.payload.scene.entities[0].renderable.type).toBe('character3d');
+      expect(rawScene.payload.scene.entities[0].renderable.character?.presetId).toBe('trex');
+    } else {
+      throw new Error('Expected scene payload');
+    }
+
+    const fenced = extractAIJsonPayload(
+      '以下がゲーム JSON です:\n```json\n{"version":2,"visuals":{"bloomEnabled":true},"entities":[{"id":"s","name":"Sheep","tag":"animal","characterPreset":"sheep_pink"}]}\n```\n楽しんでください！'
+    );
+    expect(fenced.ok).toBe(true);
+    if (fenced.ok && fenced.payload.kind === 'scene') {
+      expect(fenced.payload.visuals?.bloomEnabled).toBe(true);
+      expect(fenced.payload.scene.entities[0].renderable.character?.presetId).toBe('sheep_pink');
+    } else {
+      throw new Error('Expected fenced scene payload');
+    }
+
+    const batch = extractAIJsonPayload('```json\n{"ops":[{"op":"set_environment","environment":{"skyPreset":"night"}}]}\n```');
+    expect(batch.ok).toBe(true);
+    expect(batch.ok && batch.payload.kind).toBe('batch');
+
+    const bad = extractAIJsonPayload('これは JSON ではないテキストです');
+    expect(bad.ok).toBe(false);
+
+    const newPrompt = buildWebAIBuilderPrompt({
+      goalJa: '恐竜から逃げるゲーム',
+      mode: 'new',
+      includePacks: ['core'],
+      worldPresets: WORLD_BIOME_PRESETS.map(({ key, label, description }) => ({ key, label, description })),
+    });
+    expect(newPrompt).toContain('恐竜から逃げるゲーム');
+    expect(newPrompt).toContain('SceneJSON (version: 2)');
+
+    const summary = getSceneSummary({ version: 2, entities: [] });
+    const remixPrompt = buildWebAIBuilderPrompt({
+      goalJa: '夜にしてボスを追加',
+      mode: 'remix',
+      includePacks: ['core', 'royale'],
+      currentSummary: summary,
+    });
+    expect(remixPrompt).toContain('現在のシーン要約');
+    expect(remixPrompt).toContain('apply_batch');
+
+    const repairPrompt = buildAISelfRepairPrompt({
+      diagnostics: {
+        valid: false,
+        safetyCheckedByAst: true,
+        errors: [{ path: '$.entities[0]', code: 'forbidden_import', message: 'import js 禁止' }],
+        warnings: [],
+        diagnostics: [{ severity: 'warning', code: 'floating_collectible', path: '$.entities[1]', message: '浮いています' }],
+        stats: { entityCount: 2, triggerCount: 0, scriptCount: 1, uiWidgetCount: 0, playerCount: 1 },
+      },
+      currentSummary: summary,
+    });
+    expect(repairPrompt).toContain('forbidden_import');
+    expect(repairPrompt).toContain('floating_collectible');
+  });
+
+  it('validates all 3 AI_STUDIO_BLUEPRINTS (0 errors, 0 diagnostics) and runs 60 frames with 0 scriptErrors including kaiju KeyF damage', async () => {
+    expect(AI_STUDIO_BLUEPRINTS).toHaveLength(3);
+
+    for (const bp of AI_STUDIO_BLUEPRINTS) {
+      const diag = diagnoseScene(bp.scene, { checkPythonSafety: true });
+      expect(diag.valid, `${bp.id} errors: ${JSON.stringify(diag.errors)}`).toBe(true);
+      expect(diag.errors, bp.id).toEqual([]);
+      expect(diag.diagnostics, `${bp.id} diagnostics: ${JSON.stringify(diag.diagnostics)}`).toEqual([]);
+
+      const engine = new GameEngine({
+        container: {} as HTMLElement,
+        renderer: createHeadlessRenderer(),
+        physics: new SimpleAABBPhysics(),
+        game: new SandboxGame(),
+      });
+      engine.importSceneJSON(JSON.stringify(bp.scene));
+
+      const inspectRes = await executeAIBridgeTool(engine, 'play_and_inspect', {
+        frames: 60,
+        stopAfter: true,
+        ...(bp.id === 'kaiju_arena'
+          ? { inputs: [{ key: 'KeyF', startFrame: 5, endFrame: 7 }] }
+          : {}),
+      });
+      expect(inspectRes.ok, `${bp.id}: ${inspectRes.error ?? ''}`).toBe(true);
+      const data = inspectRes.data as {
+        scriptErrors: unknown[];
+        variables: Record<string, unknown>;
+      };
+      expect(data.scriptErrors, `${bp.id} scriptErrors`).toEqual([]);
+
+      if (bp.id === 'kaiju_arena') {
+        expect(Number(data.variables.boss_hp)).toBeLessThan(120);
+      }
+
+      engine.dispose();
+    }
   });
 });

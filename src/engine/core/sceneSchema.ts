@@ -6,6 +6,10 @@ import {
   getBehaviorCatalogByPack,
 } from './behaviors/catalog';
 import type { BehaviorPackId } from './behaviors/types';
+import {
+  CHARACTER_PRESETS,
+  type CharacterProportions,
+} from './CharacterModel';
 import type { RenderableType } from './Entity';
 import type { Scene, SceneJSON, SkyPreset, VariableValue } from './Scene';
 import { validatePythonSafety } from './ScriptRuntime';
@@ -30,6 +34,12 @@ export interface ValidateSceneOptions {
   checkPythonSafety?: boolean;
 }
 
+export interface AISpecWorldPresetEntry {
+  key: string;
+  label: string;
+  description: string;
+}
+
 const VALID_RENDERABLE_TYPES = new Set<RenderableType>([
   'box3d',
   'plane2d',
@@ -44,6 +54,39 @@ const VALID_RENDERABLE_TYPES = new Set<RenderableType>([
   'character3d',
   'empty',
 ]);
+
+export const VALID_CHARACTER_PROPORTIONS = new Set<CharacterProportions>([
+  'blocky',
+  'heroic',
+  'beast',
+  'animal',
+]);
+export const VALID_CHARACTER_FACE_STYLES = new Set([
+  'smile',
+  'determined',
+  'cute',
+  'visor',
+  'cyclops',
+  'cat',
+]);
+export const VALID_CHARACTER_HAT_STYLES = new Set([
+  'none',
+  'cap',
+  'back_cap',
+  'helmet',
+  'crown',
+  'ears',
+  'antenna',
+  'wizard',
+]);
+export const VALID_CHARACTER_ACCESSORIES = new Set([
+  'none',
+  'cape',
+  'backpack',
+  'sword',
+  'wings',
+]);
+const KNOWN_CHARACTER_PRESET_IDS = new Set(CHARACTER_PRESETS.map((p) => p.id));
 
 const VALID_COLLIDER_SHAPES = new Set(['box', 'sphere', 'capsule']);
 const VALID_WIDGET_TYPES = new Set<UIWidgetType>([
@@ -217,6 +260,107 @@ export function validateSceneJSON(
           code: 'unknown_renderable_type',
           message: `未知の renderable.type です: "${String(raw.renderable.type)}"`,
         });
+      } else {
+        if (raw.renderable.character !== undefined) {
+          if (!isPlainObject(raw.renderable.character)) {
+            errors.push({
+              path: `${base}.renderable.character`,
+              code: 'invalid_character',
+              message: 'renderable.character はオブジェクトである必要があります。',
+            });
+          } else {
+            const ch = raw.renderable.character;
+            if (
+              ch.presetId !== undefined &&
+              typeof ch.presetId === 'string' &&
+              ch.presetId.trim() &&
+              !KNOWN_CHARACTER_PRESET_IDS.has(ch.presetId)
+            ) {
+              warnings.push({
+                path: `${base}.renderable.character.presetId`,
+                code: 'unknown_character_preset',
+                message: `未知の character presetId です: "${ch.presetId}"`,
+              });
+            }
+            if (
+              ch.proportions !== undefined &&
+              (typeof ch.proportions !== 'string' ||
+                !VALID_CHARACTER_PROPORTIONS.has(ch.proportions as CharacterProportions))
+            ) {
+              errors.push({
+                path: `${base}.renderable.character.proportions`,
+                code: 'invalid_character_field',
+                message: `character.proportions は ${Array.from(VALID_CHARACTER_PROPORTIONS).join(' / ')} のいずれかである必要があります。`,
+              });
+            }
+            if (
+              ch.faceStyle !== undefined &&
+              (typeof ch.faceStyle !== 'string' || !VALID_CHARACTER_FACE_STYLES.has(ch.faceStyle))
+            ) {
+              errors.push({
+                path: `${base}.renderable.character.faceStyle`,
+                code: 'invalid_character_field',
+                message: `character.faceStyle は ${Array.from(VALID_CHARACTER_FACE_STYLES).join(' / ')} のいずれかである必要があります。`,
+              });
+            }
+            if (
+              ch.hatStyle !== undefined &&
+              (typeof ch.hatStyle !== 'string' || !VALID_CHARACTER_HAT_STYLES.has(ch.hatStyle))
+            ) {
+              errors.push({
+                path: `${base}.renderable.character.hatStyle`,
+                code: 'invalid_character_field',
+                message: `character.hatStyle は ${Array.from(VALID_CHARACTER_HAT_STYLES).join(' / ')} のいずれかである必要があります。`,
+              });
+            }
+            if (
+              ch.accessory !== undefined &&
+              (typeof ch.accessory !== 'string' || !VALID_CHARACTER_ACCESSORIES.has(ch.accessory))
+            ) {
+              errors.push({
+                path: `${base}.renderable.character.accessory`,
+                code: 'invalid_character_field',
+                message: `character.accessory は ${Array.from(VALID_CHARACTER_ACCESSORIES).join(' / ')} のいずれかである必要があります。`,
+              });
+            }
+            for (const scaleField of ['headScale', 'bodyWidth', 'limbLength'] as const) {
+              const sv = ch[scaleField];
+              if (sv !== undefined && (!isFiniteNumber(sv) || sv <= 0)) {
+                errors.push({
+                  path: `${base}.renderable.character.${scaleField}`,
+                  code: 'invalid_character_field',
+                  message: `character.${scaleField} は 0 より大きい有限数値である必要があります (${String(sv)})`,
+                });
+              }
+            }
+          }
+        }
+        if (raw.renderable.type === 'splineRoad3d' && raw.renderable.splineRoad !== undefined) {
+          const sr = raw.renderable.splineRoad;
+          if (!isPlainObject(sr) || !Array.isArray(sr.controlPoints) || sr.controlPoints.length < 2) {
+            errors.push({
+              path: `${base}.renderable.splineRoad`,
+              code: 'invalid_spline_road',
+              message: 'splineRoad.controlPoints は 2 点以上の配列である必要があります。',
+            });
+          } else {
+            for (let pi = 0; pi < sr.controlPoints.length; pi++) {
+              const pt = sr.controlPoints[pi];
+              if (
+                !isPlainObject(pt) ||
+                !isFiniteNumber(pt.x) ||
+                !isFiniteNumber(pt.y) ||
+                !isFiniteNumber(pt.z)
+              ) {
+                errors.push({
+                  path: `${base}.renderable.splineRoad.controlPoints[${pi}]`,
+                  code: 'invalid_spline_road',
+                  message: `制御点 [${pi}] には有限の x / y / z が必要です。`,
+                });
+              }
+            }
+          }
+        }
       }
     }
 
@@ -400,6 +544,15 @@ export function validateSceneJSON(
           code: 'invalid_bgm_preset',
           message: `未知の bgmPreset です: "${String(env.bgmPreset)}"`,
         });
+      }
+      for (const envNumField of ['fogNear', 'fogFar', 'ambientIntensity'] as const) {
+        if (env[envNumField] !== undefined && !isFiniteNumber(env[envNumField])) {
+          errors.push({
+            path: `$.environment.${envNumField}`,
+            code: 'invalid_environment_number',
+            message: `environment.${envNumField} は有限数値である必要があります。`,
+          });
+        }
       }
     }
   }
@@ -733,6 +886,8 @@ export interface SceneEntitySummary {
   isTrigger: boolean;
   parentId?: string;
   behaviors: string[];
+  characterPreset?: string;
+  characterProportions?: CharacterProportions;
   splinePointsCount?: number;
   scriptInfo?: {
     enabled: boolean;
@@ -795,6 +950,14 @@ export function getSceneSummary(sceneOrJson: Scene | SceneJSON): SceneSummary {
       behaviors: compKeys,
     };
     if (e.parentId) item.parentId = e.parentId;
+    if (e.renderable.type === 'character3d' && e.renderable.character) {
+      if (e.renderable.character.presetId) {
+        item.characterPreset = e.renderable.character.presetId;
+      }
+      if (e.renderable.character.proportions) {
+        item.characterProportions = e.renderable.character.proportions;
+      }
+    }
     if (e.renderable.splineRoad?.controlPoints) {
       item.splinePointsCount = e.renderable.splineRoad.controlPoints.length;
     }
@@ -837,13 +1000,23 @@ export interface AISpecAssetEntry {
   description: string;
 }
 
+const DEFAULT_WORLD_PRESET_ENTRIES: readonly AISpecWorldPresetEntry[] = [
+  { key: 'plains', label: '広大な平原', description: '200×200 の草原・丘・小道・木々・あずまや' },
+  { key: 'mountains_lake', label: '山脈と湖', description: '雪冠の山々・中央の湖・木製桟橋と針葉樹' },
+  { key: 'ocean_islands', label: '海と島々', description: '220×220 海原・砂浜付き4島・木橋・灯台' },
+  { key: 'river_valley', label: '川と渓谷', description: '渓谷の川・滝・両岸草原・2本の橋' },
+  { key: 'desert_oasis', label: '砂漠とオアシス', description: '200×200 砂丘・ピラミッド・オアシス・ヤシ' },
+  { key: 'cityscape', label: '街並み', description: '十字道路・噴水公園・発光窓ビル・街灯' },
+];
+
 /**
- * 現在の BEHAVIOR_CATALOG（Core / Genre Pack 分離済み）と Python 3.14 snake_case API から
- * 外部 AI 向けプロンプト仕様書をコード生成する（ドキュメント陳腐化防止）。
+ * 現在の BEHAVIOR_CATALOG（Core / Genre Pack 分離済み）・CHARACTER_PRESETS・
+ * 環境/シェーダー仕様・Python 3.14 snake_case API から外部 AI 向けプロンプト仕様書をコード生成する。
  * includePacks: ['core'] を渡すと AI が迷わない最小コア仕様書だけを生成できる。
  */
 export function generateAISpecMarkdown(options?: {
   assets?: readonly AISpecAssetEntry[];
+  worldPresets?: readonly AISpecWorldPresetEntry[];
   includePacks?: readonly BehaviorPackId[];
 }): string {
   const includedPacks = options?.includePacks ?? ALL_BEHAVIOR_PACKS;
@@ -890,6 +1063,49 @@ ${formatRows(items)}\n`;
     ? `\n## ジャンル固有拡張パック（特定ジャンル制作時のみ使用）\n${genrePackSections}`
     : '';
 
+  const characterRows = CHARACTER_PRESETS.map(
+    (p) =>
+      `| \`${p.id}\` | \`${p.appearance.proportions ?? 'blocky'}\` | ${p.emoji} ${p.label} | ${p.description} |`
+  ).join('\n');
+
+  const characterSection = `
+## Character Studio (\`character3d\`) 仕様 (${CHARACTER_PRESETS.length} プリセット)
+- **ショートカット**: Entity（または \`spawn_entities\` / \`update_entity\` / Web AI JSON）に \`"characterPreset": "trex"\` を指定すると、\`renderable.type = "character3d"\` と全外観が自動展開されます。\`renderable.character\` の一部だけ書けば部分上書きマージされます。
+- \`proportions\`: ${Array.from(VALID_CHARACTER_PROPORTIONS).map((v) => `\`${v}\``).join(' / ')}
+- \`faceStyle\`: ${Array.from(VALID_CHARACTER_FACE_STYLES).map((v) => `\`${v}\``).join(' / ')}
+- \`hatStyle\`: ${Array.from(VALID_CHARACTER_HAT_STYLES).map((v) => `\`${v}\``).join(' / ')}
+- \`accessory\`: ${Array.from(VALID_CHARACTER_ACCESSORIES).map((v) => `\`${v}\``).join(' / ')}
+- \`headScale\` / \`bodyWidth\` / \`limbLength\`: 正の有限数値（既定 \`1.0\`）
+- MCP \`list_character_presets\` で \`proportions\` / キーワード絞り込みが可能。
+
+| presetId | proportions | 名前 | 特徴 |
+|---|---|---|---|
+${characterRows}
+`;
+
+  const worldPresetList =
+    options?.worldPresets && options.worldPresets.length > 0
+      ? options.worldPresets
+      : DEFAULT_WORLD_PRESET_ENTRIES;
+  const worldPresetLines = worldPresetList
+    .map((w) => `- \`${w.key}\`: ${w.label} — ${w.description}`)
+    .join('\n');
+
+  const environmentSection = `
+## 環境・描画シェーダー・ワールドプリセット仕様
+- \`environment\` フィールド: \`backgroundColor\`, \`skyPreset\` (\`none|morning|day|sunset|night\`), \`bgmPreset\` (\`none|adventure|dungeon|chill\`), \`fogEnabled\`, \`fogColor\`, \`fogNear\`, \`fogFar\`, \`ambientIntensity\` (0〜5)
+- MCP \`set_environment\` の任意 \`visuals\` フィールド: \`bloomEnabled\`, \`realisticWater\`, \`realisticEnvironment\`, \`cloudScale\` (0〜3), \`sunGlowScale\` (0〜3), \`waveScale\` (0〜3), \`fresnelScale\` (0〜3)
+- **SurfaceTextures 自動質感**: \`box3d\` / \`cylinder3d\` / \`sphere3d\` / \`cone3d\` に \`tag: "terrain" | "ground" | "nature" | "building" | "road"\` を付けると、名前（\`snow\`, \`sand\`, \`rock\`, \`wood\`, \`road\` 等）または色から \`grass\` / \`sand\` / \`rock\` / \`wood\` / \`asphalt\` / \`snow\` のプロシージャル材質が自動適用されます。
+- **WaterShader 水面・滝シェーダー**: \`tag: "water"\` の \`box3d\` / \`cylinder3d\` は反射・波紋付きのリアル水面に自動変換されます（縦長または名前に \`waterfall\` を含むと滝モード）。
+- **主な \`renderable\` PBR・形状フィールド**: \`roundness\` (0〜0.5), \`roughness\`, \`metalness\`, \`emissive\`, \`emissiveIntensity\`, \`opacity\`, \`blockPreset\`, \`splineRoad\` (\`controlPoints\` 2点以上), \`modelUrl\` (glTF/GLB)
+- **ワールドプリセット**（MCP \`load_world_preset\`、\`timeOfDay\`: \`morning | day | sunset | night\`）:
+${worldPresetLines}
+
+## マルチステージ（Level）管理
+- MCP \`manage_levels\`: \`action\` = \`"list" | "add" | "switch" | "rename" | "delete"\`（\`switch\` 時は \`carryVariables: true\` で変数引継ぎ可）。
+- Python からは \`ctx.load_level(name_or_id)\` でステージ遷移可能。
+`;
+
   const assetSection =
     options?.assets && options.assets.length > 0
       ? `\n## 内蔵 AssetCatalog (${options.assets.length} 種)\n` +
@@ -901,8 +1117,8 @@ ${formatRows(items)}\n`;
 
   return `# Clarity Engine — 外部 AI ゲーム生成仕様書（自動生成）
 
-## 出力ルール
-- ルートは \`SceneJSON\` (\`version: 2\`, \`entities: [...]\`)。
+## 出力フォーマット・ルール
+- ルートは \`SceneJSON\`（\`version: 2\`, \`entities: [...]\`）またはバッチ操作 \`{ "ops": [...] }\`（MCP \`apply_batch\` 互換、Web AI スタジオにもそのまま貼り付け可）。
 - \`renderable.type\`: ${Array.from(VALID_RENDERABLE_TYPES).map((t) => `\`${t}\``).join(' / ')}
 - \`colliderShape\`: \`box\` / \`sphere\` / \`capsule\`（回転スロープ/壁は \`box\` + \`isStatic: true\`）
 - \`uiWidgets[].type\`: \`button\` / \`label\` / \`bar\` / \`crosshair\` / \`hotbar\` (\`hotbarMode: "voxel" | "build"\`) / \`minimap\`
@@ -911,7 +1127,7 @@ ${formatRows(items)}\n`;
 - すべての数値は有限値（\`NaN\` / \`Infinity\` 禁止）、\`width/height/depth > 0\`、\`id\` は一意。
 - 迷ったらまず **Core Behavior**（汎用プリミティブ）＋ \`script\`（Python 3.14）で構築し、ジャンル固有パックは明示的に必要な場合のみ使用する。
 
-${coreSection}${genreWrapper}${assetSection}
+${coreSection}${genreWrapper}${characterSection}${environmentSection}${assetSection}
 ## スクリプト仕様（Python 3.14 / Pyodide 一本化・snake_case API）
 - \`components.script\`: \`{ "enabled": true, "language": "python", "code": "..." }\`
 - フック関数（必要なものだけ定義）:
@@ -921,7 +1137,7 @@ ${coreSection}${genreWrapper}${assetSection}
 - 公開 API（\`snake_case\` 統一）:
   - \`ctx.input.is_down(code)\` / \`is_any_down(codes)\` / \`was_pressed(code)\` / \`was_released(code)\`
   - \`ctx.scene.get(id)\` / \`find_by_tag(tag)\` / \`find_one_by_tag(tag)\` / \`add(entity)\` / \`remove(id)\`
-  - \`ctx.get_variable(name)\` / \`set_variable(name, val)\` / \`get_hud()\` / \`set_hud(partial_dict)\`
+  - \`ctx.get_variable(name)\` / \`set_variable(name, val)\` / \`get_hud()\` / \`set_hud(partial_dict)\` / \`load_level(name_or_id)\`
   - \`ctx.get_camera_aim_ray()\` / \`ctx.raycast(origin, direction, options)\` / \`ctx.set_camera_pose(pose_dict)\`
   - \`ctx.sound.play_tone(...)\` / \`play_coin()\` / \`play_jump()\` / \`play_hit()\` / \`play_clear()\` / \`play_game_over()\`
   - \`ctx.particles.emit(options_dict)\` / \`print(...)\` / \`log(...)\`

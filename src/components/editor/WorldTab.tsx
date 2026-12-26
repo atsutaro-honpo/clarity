@@ -1195,6 +1195,11 @@ export const WorldTab: React.FC<WorldTabProps> = React.memo(
                     category: a.category,
                     description: a.description,
                   })),
+                  worldPresets: WORLD_BIOME_PRESETS.map(({ key, label, description }) => ({
+                    key,
+                    label,
+                    description,
+                  })),
                 });
                 void navigator.clipboard?.writeText(md).then(
                   () => setJsonStatus('AI 向け仕様書（Markdown）をコピーしました！'),

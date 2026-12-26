@@ -102,6 +102,7 @@ async function main() {
       [
         'get_ai_spec',
         'list_assets',
+        'list_character_presets',
         'get_scene_summary',
         'validate_scene',
         'export_scene',
@@ -114,7 +115,9 @@ async function main() {
         'delete_ui_widget',
         'clear_scene',
         'load_sample',
+        'load_world_preset',
         'set_environment',
+        'manage_levels',
         'apply_batch',
         'play_and_inspect',
         'stop_play',
@@ -212,7 +215,7 @@ async function main() {
     assert.equal(capRes.result.content[0].data.length, 180000);
     wsSock.destroy();
 
-    console.log('MCP bridge smoke test PASSED (20 tools, 401 token check, 403 origin check, 101 WS relay, fragmented PNG).');
+    console.log('MCP bridge smoke test PASSED (23 tools, 401 token check, 403 origin check, 101 WS relay, fragmented PNG).');
   } finally {
     child.stdin.end();
     child.kill();

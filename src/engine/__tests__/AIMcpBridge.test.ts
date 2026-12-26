@@ -44,7 +44,7 @@ function createMockRenderer(
   };
 }
 
-describe('AI Integration Step 2: Local MCP Bridge & All 20 Tools', () => {
+describe('AI Integration Step 2: Local MCP Bridge & All 23 Tools', () => {
   beforeAll(async () => {
     await preloadPythonRuntime();
   });
@@ -849,6 +849,281 @@ def on_update(self, ctx, dt, collisions, state):
       (globalThis as { WebSocket?: unknown }).WebSocket = origWS;
       vi.useRealTimers();
     }
+
+    engine.dispose();
+  });
+
+  it('supports list_character_presets, characterPreset shortcuts, set_environment visuals, load_world_preset, and manage_levels', async () => {
+    const setBloomSpy = vi.fn();
+    const setWaterSpy = vi.fn();
+    const setEnvSpy = vi.fn();
+    const setSkyLabSpy = vi.fn();
+    const setWaterLabSpy = vi.fn();
+    const mockRenderer: IRenderer = {
+      ...createMockRenderer(),
+      setBloomEnabled: setBloomSpy,
+      isBloomEnabled: () => setBloomSpy.mock.calls.at(-1)?.[0] ?? true,
+      setRealisticWater: setWaterSpy,
+      isRealisticWater: () => setWaterSpy.mock.calls.at(-1)?.[0] ?? true,
+      setRealisticEnvironment: setEnvSpy,
+      isRealisticEnvironment: () => setEnvSpy.mock.calls.at(-1)?.[0] ?? true,
+      setSkyShaderLab: setSkyLabSpy,
+      setWaterShaderLab: setWaterLabSpy,
+    };
+
+    const engine = new GameEngine({
+      container: {} as HTMLElement,
+      renderer: mockRenderer,
+      physics: new SimpleAABBPhysics(),
+      game: new SandboxGame(),
+    });
+    engine.setGame(new SandboxGame());
+
+    const worldPresets = [
+      { key: 'plains', label: '広大な平原', description: '草原' },
+      { key: 'desert_oasis', label: '砂漠とオアシス', description: '砂丘' },
+    ];
+    const loadWorldSpy = vi.fn((biome: string, timeOfDay: string) => {
+      if (!worldPresets.some((w) => w.key === biome)) return null;
+      return { biome, timeOfDay, entityCount: 45 };
+    });
+    const opts = {
+      listWorldPresets: () => worldPresets,
+      loadWorldPreset: loadWorldSpy,
+    };
+
+    // 1. list_character_presets
+    const allChars = await executeAIBridgeTool(engine, 'list_character_presets', {}, opts);
+    expect(allChars.ok).toBe(true);
+    expect((allChars.data as { totalCount: number }).totalCount).toBe(15);
+
+    const beastChars = await executeAIBridgeTool(
+      engine,
+      'list_character_presets',
+      { proportions: 'beast' },
+      opts
+    );
+    expect(beastChars.ok).toBe(true);
+    const beastIds = (beastChars.data as { presets: Array<{ id: string }> }).presets.map((p) => p.id);
+    expect(beastIds).toContain('trex');
+    expect(beastIds).toContain('kaiju_neon');
+
+    const sheepChars = await executeAIBridgeTool(
+      engine,
+      'list_character_presets',
+      { query: 'sheep' },
+      opts
+    );
+    expect(sheepChars.ok).toBe(true);
+    const sheepIds = (sheepChars.data as { presets: Array<{ id: string }> }).presets.map((p) => p.id);
+    expect(sheepIds).toContain('sheep_white');
+    expect(sheepIds).toContain('sheep_pink');
+
+    const badProp = await executeAIBridgeTool(
+      engine,
+      'list_character_presets',
+      { proportions: 'giant' },
+      opts
+    );
+    expect(badProp.ok).toBe(false);
+
+    // 2. spawn_entities & update_entity with characterPreset shortcut and partial overrides
+    const spawnBadPreset = await executeAIBridgeTool(
+      engine,
+      'spawn_entities',
+      {
+        entities: [{ id: 'bad_p', name: 'Bad', tag: 'npc', characterPreset: 'unknown_monster' }],
+      },
+      opts
+    );
+    expect(spawnBadPreset.ok).toBe(false);
+
+    const spawnPreset = await executeAIBridgeTool(
+      engine,
+      'spawn_entities',
+      {
+        entities: [
+          {
+            id: 'ai_trex',
+            name: 'AI Dino',
+            tag: 'enemy',
+            characterPreset: 'trex',
+            renderable: {
+              type: 'character3d',
+              color: '#22c55e',
+              character: { hatStyle: 'crown' },
+            },
+          },
+        ],
+      },
+      opts
+    );
+    expect(spawnPreset.ok).toBe(true);
+    const spawned = engine.scene.get('ai_trex');
+    expect(spawned?.renderable.type).toBe('character3d');
+    expect(spawned?.renderable.character?.presetId).toBe('trex');
+    expect(spawned?.renderable.character?.proportions).toBe('beast');
+    expect(spawned?.renderable.character?.hatStyle).toBe('crown');
+
+    const updBadPreset = await executeAIBridgeTool(
+      engine,
+      'update_entity',
+      { id: 'ai_trex', patch: { characterPreset: 'nonexistent_preset' } },
+      opts
+    );
+    expect(updBadPreset.ok).toBe(false);
+
+    const updPreset = await executeAIBridgeTool(
+      engine,
+      'update_entity',
+      {
+        id: 'ai_trex',
+        patch: {
+          characterPreset: 'sheep_pink',
+          renderable: { type: 'character3d', character: { accessory: 'wings' } },
+        },
+      },
+      opts
+    );
+    expect(updPreset.ok).toBe(true);
+    expect(engine.scene.get('ai_trex')?.renderable.character?.presetId).toBe('sheep_pink');
+    expect(engine.scene.get('ai_trex')?.renderable.character?.proportions).toBe('animal');
+    expect(engine.scene.get('ai_trex')?.renderable.character?.accessory).toBe('wings');
+
+    // 3. set_environment with visuals & validation
+    const okVisuals = await executeAIBridgeTool(
+      engine,
+      'set_environment',
+      {
+        environment: { skyPreset: 'night' },
+        visuals: {
+          bloomEnabled: false,
+          realisticWater: true,
+          realisticEnvironment: true,
+          cloudScale: 1.5,
+          waveScale: 2.0,
+        },
+      },
+      opts
+    );
+    expect(okVisuals.ok).toBe(true);
+    expect(setBloomSpy).toHaveBeenCalledWith(false);
+    expect(setWaterSpy).toHaveBeenCalledWith(true);
+    expect(setEnvSpy).toHaveBeenCalledWith(true);
+    expect(setSkyLabSpy).toHaveBeenCalledWith({ cloudScale: 1.5 });
+    expect(setWaterLabSpy).toHaveBeenCalledWith({ waveScale: 2.0 });
+
+    const badVisualKey = await executeAIBridgeTool(
+      engine,
+      'set_environment',
+      { visuals: { hackFlag: true } },
+      opts
+    );
+    expect(badVisualKey.ok).toBe(false);
+
+    const badVisualRange = await executeAIBridgeTool(
+      engine,
+      'set_environment',
+      { visuals: { waveScale: 9.9 } },
+      opts
+    );
+    expect(badVisualRange.ok).toBe(false);
+
+    const badEnvUrl = await executeAIBridgeTool(
+      engine,
+      'set_environment',
+      { environment: { customBgmUrl: 'https://evil.example.com/bgm.mp3' } },
+      opts
+    );
+    expect(badEnvUrl.ok).toBe(false);
+
+    // 4. load_world_preset
+    const badTime = await executeAIBridgeTool(
+      engine,
+      'load_world_preset',
+      { biome: 'plains', timeOfDay: 'midnight' },
+      opts
+    );
+    expect(badTime.ok).toBe(false);
+
+    const unknownBiome = await executeAIBridgeTool(
+      engine,
+      'load_world_preset',
+      { biome: 'volcano', timeOfDay: 'sunset' },
+      opts
+    );
+    expect(unknownBiome.ok).toBe(false);
+    expect((unknownBiome.data as { availableBiomes: unknown[] }).availableBiomes).toEqual(
+      worldPresets
+    );
+
+    const okWorld = await executeAIBridgeTool(
+      engine,
+      'load_world_preset',
+      { biome: 'desert_oasis', timeOfDay: 'sunset' },
+      opts
+    );
+    expect(okWorld.ok).toBe(true);
+    expect(loadWorldSpy).toHaveBeenCalledWith('desert_oasis', 'sunset');
+
+    // 5. manage_levels (list exempt from requireConfirm; add/rename/switch/delete; cannot delete last)
+    const confirmSpy = vi.fn(() => true);
+    const listRes = await executeAIBridgeTool(
+      engine,
+      'manage_levels',
+      { action: 'list' },
+      { ...opts, requireConfirm: true, confirmAction: confirmSpy }
+    );
+    expect(listRes.ok).toBe(true);
+    expect(confirmSpy).not.toHaveBeenCalled();
+    const initialLevelId = (listRes.data as { activeLevelId: string }).activeLevelId;
+
+    const addRes = await executeAIBridgeTool(
+      engine,
+      'manage_levels',
+      { action: 'add', name: 'Stage 2' },
+      opts
+    );
+    expect(addRes.ok).toBe(true);
+    const stage2Id = (addRes.data as { createdLevel: { id: string } }).createdLevel.id;
+
+    const renameRes = await executeAIBridgeTool(
+      engine,
+      'manage_levels',
+      { action: 'rename', id: stage2Id, name: 'Boss Stage' },
+      opts
+    );
+    expect(renameRes.ok).toBe(true);
+    expect(
+      (renameRes.data as { levels: Array<{ id: string; name: string }> }).levels.find(
+        (l) => l.id === stage2Id
+      )?.name
+    ).toBe('Boss Stage');
+
+    const switchRes = await executeAIBridgeTool(
+      engine,
+      'manage_levels',
+      { action: 'switch', id: initialLevelId, carryVariables: true },
+      opts
+    );
+    expect(switchRes.ok).toBe(true);
+    expect((switchRes.data as { activeLevelId: string }).activeLevelId).toBe(initialLevelId);
+
+    const delStage2 = await executeAIBridgeTool(
+      engine,
+      'manage_levels',
+      { action: 'delete', id: stage2Id },
+      opts
+    );
+    expect(delStage2.ok).toBe(true);
+
+    const delLast = await executeAIBridgeTool(
+      engine,
+      'manage_levels',
+      { action: 'delete', id: initialLevelId },
+      opts
+    );
+    expect(delLast.ok).toBe(false);
 
     engine.dispose();
   });

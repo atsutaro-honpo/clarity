@@ -37,6 +37,8 @@ export interface TopToolbarProps {
   onChangeTimeScale: (scale: number) => void;
   onToggleXRay: () => void;
   onOpenSampleGallery: () => void;
+  onOpenAIStudio?: () => void;
+  aiConnected?: boolean;
   onToggleObjectBrowser: () => void;
   onToggleAssetBrowser: () => void;
   onOpenCharacterStudio: () => void;
@@ -93,7 +95,7 @@ const ToolbarButton: React.FC<ToolbarButtonProps> = ({
 
 interface ToolButtonDef {
   key: string;
-  label: string;
+  label: React.ReactNode;
   helpTitle: string;
   helpText: string;
   onClick: () => void;
@@ -127,6 +129,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   onChangeTimeScale,
   onToggleXRay,
   onOpenSampleGallery,
+  onOpenAIStudio,
+  aiConnected = false,
   onToggleObjectBrowser,
   onToggleAssetBrowser,
   onOpenCharacterStudio,
@@ -366,6 +370,42 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               >
                 🎮
               </ToolbarButton>
+              {onOpenAIStudio && (
+                <ToolbarButton
+                  onClick={onOpenAIStudio}
+                  ariaLabel="AI スタジオ"
+                  title="AIで作る"
+                  style={{
+                    position: 'relative',
+                    minHeight: 38,
+                    minWidth: 38,
+                    padding: '0 8px',
+                    borderRadius: 9,
+                    border: `1px solid ${aiConnected ? '#34d399' : '#38bdf8'}`,
+                    background: aiConnected
+                      ? 'rgba(6, 78, 59, 0.88)'
+                      : 'rgba(12, 74, 110, 0.88)',
+                    color: '#e0f2fe',
+                    fontSize: 16,
+                    fontWeight: 700,
+                  }}
+                >
+                  🤖
+                  {aiConnected && (
+                    <span
+                      style={{
+                        position: 'absolute',
+                        top: 3,
+                        right: 3,
+                        width: 7,
+                        height: 7,
+                        borderRadius: '50%',
+                        background: '#4ade80',
+                      }}
+                    />
+                  )}
+                </ToolbarButton>
+              )}
               {playButton}
             </>
           ) : (
@@ -392,6 +432,39 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
       color: '#e0e7ff',
       fontWeight: 700,
     },
+    ...(onOpenAIStudio
+      ? [
+          {
+            key: 'ai-studio',
+            label: (
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <span>🤖 AIで作る</span>
+                {aiConnected && (
+                  <span
+                    style={{
+                      width: 7,
+                      height: 7,
+                      borderRadius: '50%',
+                      background: '#4ade80',
+                      display: 'inline-block',
+                    }}
+                  />
+                )}
+              </span>
+            ),
+            helpTitle: 'Clarity AI Studio',
+            helpText:
+              'ブラウザ上で Web AI プロンプト作成・JSON 検証・日本語 Diff 反映・15キャラ/6地形プリセット・ローカル MCP (23ツール) 連携を体験できます。',
+            onClick: onOpenAIStudio,
+            border: aiConnected ? '#34d399' : '#38bdf8',
+            background: aiConnected
+              ? 'rgba(6, 78, 59, 0.82)'
+              : 'linear-gradient(135deg, rgba(2, 132, 199, 0.82), rgba(79, 70, 229, 0.78))',
+            color: '#f0f9ff',
+            fontWeight: 700,
+          } satisfies ToolButtonDef,
+        ]
+      : []),
     {
       key: 'hierarchy',
       label: '🌳 Hierarchy',

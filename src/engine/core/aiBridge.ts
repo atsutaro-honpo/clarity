@@ -1,14 +1,24 @@
 import type { BgmPreset } from '../audio/SoundManager';
 import type { CameraPose } from '../renderer/IRenderer';
 import { diffScenes, type SceneDiffReport } from './aiEducation';
+import {
+  resolveCharacterPresetOnEntity,
+  resolveCharacterPresetOnPatch,
+} from './aiPayload';
 import { ALL_BEHAVIOR_PACKS, CORE_BEHAVIOR_CATALOG } from './behaviors/catalog';
 import type { BehaviorPackId } from './behaviors/types';
+import { CHARACTER_PRESETS, type CharacterProportions } from './CharacterModel';
 import type { GameEngine, EntityUpdatePatch } from './Engine';
 import type { CreateEntityOptions, Entity } from './Entity';
 import { explainPythonError } from './pythonCoach';
 import { serializeEntity, type SkyPreset, type WorldEnvironment } from './Scene';
 import {
   type AISpecAssetEntry,
+  type AISpecWorldPresetEntry,
+  VALID_CHARACTER_ACCESSORIES,
+  VALID_CHARACTER_FACE_STYLES,
+  VALID_CHARACTER_HAT_STYLES,
+  VALID_CHARACTER_PROPORTIONS,
   diagnoseScene,
   generateAISpecMarkdown,
   getSceneSummary,
@@ -64,6 +74,12 @@ export interface AILoadSampleResult {
   mode: 'edit' | 'play';
 }
 
+export interface AILoadWorldPresetResult {
+  biome: string;
+  timeOfDay: string;
+  entityCount: number;
+}
+
 export interface AIBridgeToolOptions {
   resolveAsset?: (assetId: string, x: number, y: number, z: number) => CreateEntityOptions[] | null;
   listAssets?: () => readonly AISpecAssetEntry[];
@@ -72,6 +88,11 @@ export interface AIBridgeToolOptions {
     sampleId: string,
     options?: { autoPlay?: boolean }
   ) => Promise<AILoadSampleResult | null> | AILoadSampleResult | null;
+  listWorldPresets?: () => readonly AISpecWorldPresetEntry[];
+  loadWorldPreset?: (
+    biome: string,
+    timeOfDay: SkyPreset
+  ) => Promise<AILoadWorldPresetResult | null> | AILoadWorldPresetResult | null;
   requireConfirm?: boolean;
   confirmAction?: (toolName: string, summaryJa: string) => boolean | Promise<boolean>;
 }
@@ -86,9 +107,18 @@ const MUTATING_TOOLS = new Set([
   'set_environment',
   'clear_scene',
   'load_sample',
+  'load_world_preset',
+  'manage_levels',
   'apply_batch',
   'undo_last_action',
 ]);
+
+function isMutatingToolCall(name: string, args: Record<string, unknown> = {}): boolean {
+  if (name === 'manage_levels' && args.action === 'list') {
+    return false;
+  }
+  return MUTATING_TOOLS.has(name);
+}
 
 const VALID_PACK_IDS = new Set<BehaviorPackId>(ALL_BEHAVIOR_PACKS);
 const BATCH_OP_TO_TOOL: Record<string, string> = {
@@ -102,6 +132,12 @@ const BATCH_OP_TO_TOOL: Record<string, string> = {
 };
 
 const VALID_SKY_PRESETS = new Set<SkyPreset>(['none', 'morning', 'day', 'sunset', 'night']);
+const VALID_TIME_OF_DAY = new Set<'morning' | 'day' | 'sunset' | 'night'>([
+  'morning',
+  'day',
+  'sunset',
+  'night',
+]);
 const VALID_BGM_PRESETS = new Set<BgmPreset>(['none', 'adventure', 'dungeon', 'chill']);
 const ALLOWED_ENV_KEYS = new Set([
   'backgroundColor',
@@ -112,6 +148,15 @@ const ALLOWED_ENV_KEYS = new Set([
   'fogNear',
   'fogFar',
   'ambientIntensity',
+]);
+const ALLOWED_VISUAL_KEYS = new Set([
+  'bloomEnabled',
+  'realisticWater',
+  'realisticEnvironment',
+  'cloudScale',
+  'sunGlowScale',
+  'waveScale',
+  'fresnelScale',
 ]);
 
 interface InputKeySchedule {
@@ -278,6 +323,46 @@ function parseEnvironmentPatch(
   return { patch };
 }
 
+interface VisualsPatch {
+  bloomEnabled?: boolean;
+  realisticWater?: boolean;
+  realisticEnvironment?: boolean;
+  cloudScale?: number;
+  sunGlowScale?: number;
+  waveScale?: number;
+  fresnelScale?: number;
+}
+
+function parseVisualsPatch(raw: unknown): { patch?: VisualsPatch; error?: string } {
+  if (raw === undefined || raw === null) return {};
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    return { error: 'visuals はオブジェクトで指定してください。' };
+  }
+  const obj = raw as Record<string, unknown>;
+  const keys = Object.keys(obj);
+  if (keys.length === 0) return {};
+
+  const patch: VisualsPatch = {};
+  for (const key of keys) {
+    if (!ALLOWED_VISUAL_KEYS.has(key)) {
+      return { error: `未対応または許可されていない visuals キーです: "${key}"` };
+    }
+    const val = obj[key];
+    if (key === 'bloomEnabled' || key === 'realisticWater' || key === 'realisticEnvironment') {
+      if (typeof val !== 'boolean') {
+        return { error: `visuals.${key} は boolean で指定してください。` };
+      }
+      patch[key] = val;
+    } else {
+      if (typeof val !== 'number' || !Number.isFinite(val) || val < 0 || val > 3) {
+        return { error: `visuals.${key} は 0〜3 の有限数値で指定してください。` };
+      }
+      patch[key as 'cloudScale' | 'sunGlowScale' | 'waveScale' | 'fresnelScale'] = val;
+    }
+  }
+  return { patch };
+}
+
 function parseInputSchedules(
   raw: unknown,
   frames: number
@@ -359,7 +444,7 @@ export function isLocalhostWebSocketUrl(rawUrl: string): boolean {
 }
 
 /**
- * 外部 AI (MCP) から受け取った 18 種の AI 制作・検証ツール要求を、
+ * 外部 AI (MCP) から受け取った 23 種の AI 制作・検証ツール要求を、
  * 安全ゲート（Python AST / Scene スキーマ / Undo 記録 / 非ブロッキング確認）経由で実行する。
  */
 export async function executeAIBridgeTool(
@@ -368,7 +453,7 @@ export async function executeAIBridgeTool(
   args: Record<string, unknown> = {},
   options: AIBridgeToolOptions = {}
 ): Promise<AIBridgeToolResult> {
-  if (options.requireConfirm && MUTATING_TOOLS.has(name) && options.confirmAction) {
+  if (options.requireConfirm && isMutatingToolCall(name, args) && options.confirmAction) {
     const allowed = await options.confirmAction(
       name,
       `外部 AI がツール「${name}」でシーンまたはスクリプトを変更しようとしています。実行しますか？（Undo で戻せます）`
@@ -403,17 +488,68 @@ export async function executeAIBridgeTool(
       }
       const includeAssets = args.includeAssets === true;
       const assets = includeAssets && options.listAssets ? options.listAssets() : undefined;
+      const worldPresets = options.listWorldPresets ? options.listWorldPresets() : undefined;
       const specMarkdown = generateAISpecMarkdown({
         includePacks,
         ...(assets ? { assets } : {}),
+        ...(worldPresets ? { worldPresets } : {}),
       });
       return {
         ok: true,
         data: {
           includePacks,
           coreBehaviorCount: CORE_BEHAVIOR_CATALOG.length,
+          characterPresetCount: CHARACTER_PRESETS.length,
+          worldPresetCount: worldPresets?.length ?? 6,
           assetCount: assets?.length ?? 0,
           specMarkdown,
+        },
+      };
+    }
+
+    case 'list_character_presets': {
+      const propRaw =
+        typeof args.proportions === 'string' && args.proportions.trim()
+          ? args.proportions.trim()
+          : null;
+      if (propRaw && !VALID_CHARACTER_PROPORTIONS.has(propRaw as CharacterProportions)) {
+        return {
+          ok: false,
+          error: `proportions は ${Array.from(VALID_CHARACTER_PROPORTIONS).join(' / ')} のいずれかで指定してください。`,
+        };
+      }
+      const query =
+        typeof args.query === 'string' && args.query.trim()
+          ? args.query.trim().toLowerCase()
+          : null;
+      const filtered = CHARACTER_PRESETS.filter((p) => {
+        const prop = p.appearance.proportions ?? 'blocky';
+        if (propRaw && prop !== propRaw) return false;
+        if (query) {
+          const hay = `${p.id} ${p.label} ${p.description} ${prop}`.toLowerCase();
+          if (!hay.includes(query)) return false;
+        }
+        return true;
+      }).map((p) => ({
+        id: p.id,
+        label: p.label,
+        emoji: p.emoji,
+        description: p.description,
+        proportions: p.appearance.proportions ?? 'blocky',
+        faceStyle: p.appearance.faceStyle,
+        hatStyle: p.appearance.hatStyle,
+        accessory: p.appearance.accessory,
+      }));
+      return {
+        ok: true,
+        data: {
+          presets: filtered,
+          filteredCount: filtered.length,
+          totalCount: CHARACTER_PRESETS.length,
+          proportions: Array.from(VALID_CHARACTER_PROPORTIONS),
+          faceStyles: Array.from(VALID_CHARACTER_FACE_STYLES),
+          hatStyles: Array.from(VALID_CHARACTER_HAT_STYLES),
+          accessories: Array.from(VALID_CHARACTER_ACCESSORIES),
         },
       };
     }
@@ -504,7 +640,22 @@ export async function executeAIBridgeTool(
         }
         toSpawn = resolved;
       } else if (Array.isArray(args.entities)) {
-        toSpawn = args.entities as CreateEntityOptions[];
+        const resolvedList: CreateEntityOptions[] = [];
+        for (let i = 0; i < args.entities.length; i++) {
+          const item = args.entities[i];
+          if (!item || typeof item !== 'object' || Array.isArray(item)) {
+            return { ok: false, error: `entities[${i}] はオブジェクトで指定してください。` };
+          }
+          const resolved = resolveCharacterPresetOnEntity(item as Record<string, unknown>);
+          if (!resolved.entity) {
+            return {
+              ok: false,
+              error: `entities[${i}]: ${resolved.error ?? '不正な characterPreset です'}`,
+            };
+          }
+          resolvedList.push(resolved.entity as CreateEntityOptions);
+        }
+        toSpawn = resolvedList;
       } else {
         return { ok: false, error: 'assetId または entities 配列を指定してください。' };
       }
@@ -555,12 +706,22 @@ export async function executeAIBridgeTool(
       if (!id || !engine.scene.has(id)) {
         return { ok: false, error: `対象 Entity が見つかりません: "${id}"` };
       }
-      const patch =
-        args.patch && typeof args.patch === 'object' ? (args.patch as EntityUpdatePatch) : null;
-      if (!patch) {
+      const rawPatch =
+        args.patch && typeof args.patch === 'object' && !Array.isArray(args.patch)
+          ? (args.patch as Record<string, unknown>)
+          : null;
+      if (!rawPatch) {
         return { ok: false, error: 'patch オブジェクトを指定してください。' };
       }
-      engine.updateEntity(id, patch);
+      const existing = engine.scene.get(id);
+      const resolvedPatch = resolveCharacterPresetOnPatch(
+        rawPatch,
+        existing?.renderable.character
+      );
+      if (!resolvedPatch.patch) {
+        return { ok: false, error: resolvedPatch.error ?? '不正な characterPreset です。' };
+      }
+      engine.updateEntity(id, resolvedPatch.patch as EntityUpdatePatch);
       return {
         ok: true,
         data: {
@@ -714,20 +875,248 @@ export async function executeAIBridgeTool(
       };
     }
 
-    case 'set_environment': {
-      const parsed = parseEnvironmentPatch(args.environment, engine.scene.getEnvironment());
-      if (!parsed.patch) {
-        return { ok: false, error: parsed.error ?? '環境設定が不正です。' };
+    case 'load_world_preset': {
+      if (!options.loadWorldPreset) {
+        return { ok: false, error: 'ワールドプリセットローダーが未設定です。' };
       }
-      engine.updateEnvironment(parsed.patch);
+      const biome = typeof args.biome === 'string' ? args.biome.trim() : '';
+      const rawTime = args.timeOfDay === undefined ? 'day' : args.timeOfDay;
+      if (
+        typeof rawTime !== 'string' ||
+        !VALID_TIME_OF_DAY.has(rawTime as 'morning' | 'day' | 'sunset' | 'night')
+      ) {
+        return {
+          ok: false,
+          error: `timeOfDay は ${Array.from(VALID_TIME_OF_DAY).join(' / ')} のいずれかで指定してください。`,
+          data: {
+            availableBiomes: options.listWorldPresets?.() ?? [],
+            timeOfDayOptions: ['morning', 'day', 'sunset', 'night'],
+          },
+        };
+      }
+      const timeOfDay = rawTime as 'morning' | 'day' | 'sunset' | 'night';
+      if (!biome) {
+        return {
+          ok: false,
+          error: 'biome を指定してください。',
+          data: {
+            availableBiomes: options.listWorldPresets?.() ?? [],
+            timeOfDayOptions: ['morning', 'day', 'sunset', 'night'],
+          },
+        };
+      }
+      const loaded = await options.loadWorldPreset(biome, timeOfDay);
+      if (!loaded) {
+        return {
+          ok: false,
+          error: `ワールドプリセットが見つかりません: "${biome}"`,
+          data: {
+            availableBiomes: options.listWorldPresets?.() ?? [],
+            timeOfDayOptions: ['morning', 'day', 'sunset', 'night'],
+          },
+        };
+      }
+      return {
+        ok: true,
+        data: {
+          ...loaded,
+          ...(includeSummary ? { summary: getSceneSummary(engine.scene) } : {}),
+        },
+      };
+    }
+
+    case 'set_environment': {
+      const hasEnv = args.environment !== undefined;
+      const hasVisuals = args.visuals !== undefined;
+      if (!hasEnv && !hasVisuals) {
+        return {
+          ok: false,
+          error: 'environment または visuals の少なくとも一方を指定してください。',
+        };
+      }
+
+      let envPatch: Partial<WorldEnvironment> | undefined;
+      if (hasEnv) {
+        const parsedEnv = parseEnvironmentPatch(args.environment, engine.scene.getEnvironment());
+        if (!parsedEnv.patch) {
+          return { ok: false, error: parsedEnv.error ?? '環境設定が不正です。' };
+        }
+        envPatch = parsedEnv.patch;
+      }
+
+      let visualsPatch: VisualsPatch | undefined;
+      if (hasVisuals) {
+        const parsedVisuals = parseVisualsPatch(args.visuals);
+        if (parsedVisuals.error) {
+          return { ok: false, error: parsedVisuals.error };
+        }
+        visualsPatch = parsedVisuals.patch;
+        if (!envPatch && !visualsPatch) {
+          return {
+            ok: false,
+            error: 'visuals に更新対象フィールドを 1 つ以上指定してください。',
+          };
+        }
+      }
+
+      if (envPatch) {
+        engine.updateEnvironment(envPatch);
+      }
+      if (visualsPatch) {
+        if (visualsPatch.bloomEnabled !== undefined) {
+          engine.setBloomEnabled(visualsPatch.bloomEnabled);
+        }
+        if (visualsPatch.realisticWater !== undefined) {
+          engine.setRealisticWater(visualsPatch.realisticWater);
+        }
+        if (visualsPatch.realisticEnvironment !== undefined) {
+          engine.setRealisticEnvironment(visualsPatch.realisticEnvironment);
+        }
+        if (visualsPatch.cloudScale !== undefined || visualsPatch.sunGlowScale !== undefined) {
+          engine.setSkyShaderLab({
+            ...(visualsPatch.cloudScale !== undefined
+              ? { cloudScale: visualsPatch.cloudScale }
+              : {}),
+            ...(visualsPatch.sunGlowScale !== undefined
+              ? { sunGlowScale: visualsPatch.sunGlowScale }
+              : {}),
+          });
+        }
+        if (visualsPatch.waveScale !== undefined || visualsPatch.fresnelScale !== undefined) {
+          engine.setWaterShaderLab({
+            ...(visualsPatch.waveScale !== undefined ? { waveScale: visualsPatch.waveScale } : {}),
+            ...(visualsPatch.fresnelScale !== undefined
+              ? { fresnelScale: visualsPatch.fresnelScale }
+              : {}),
+          });
+        }
+      }
+
       return {
         ok: true,
         data: {
           environment: toSafeEnvironment(engine.scene.getEnvironment()),
+          visuals: {
+            bloomEnabled: engine.isBloomEnabled(),
+            realisticWater: engine.isRealisticWater(),
+            realisticEnvironment: engine.isRealisticEnvironment(),
+          },
           entityCount: engine.scene.getAll().length,
           ...(includeSummary ? { summary: getSceneSummary(engine.scene) } : {}),
         },
       };
+    }
+
+    case 'manage_levels': {
+      const action = typeof args.action === 'string' ? args.action.trim() : '';
+      const snap = engine.getSnapshot();
+      switch (action) {
+        case 'list': {
+          return {
+            ok: true,
+            data: {
+              action: 'list',
+              activeLevelId: snap.activeLevelId,
+              levels: snap.levels,
+            },
+          };
+        }
+        case 'add': {
+          const nameArg =
+            typeof args.name === 'string' && args.name.trim() ? args.name.trim() : undefined;
+          const created = engine.addLevel(nameArg);
+          const nextSnap = engine.getSnapshot();
+          return {
+            ok: true,
+            data: {
+              action: 'add',
+              createdLevel: { id: created.id, name: created.name },
+              activeLevelId: nextSnap.activeLevelId,
+              levels: nextSnap.levels,
+            },
+          };
+        }
+        case 'switch': {
+          const target =
+            typeof args.id === 'string' && args.id.trim()
+              ? args.id.trim()
+              : typeof args.name === 'string' && args.name.trim()
+                ? args.name.trim()
+                : '';
+          if (!target) {
+            return { ok: false, error: 'switch には id または name を指定してください。' };
+          }
+          const switched = engine.switchLevel(target, args.carryVariables === true);
+          if (!switched) {
+            return {
+              ok: false,
+              error: `指定されたステージが見つかりません: "${target}"`,
+              data: { levels: snap.levels },
+            };
+          }
+          const nextSnap = engine.getSnapshot();
+          return {
+            ok: true,
+            data: {
+              action: 'switch',
+              activeLevelId: nextSnap.activeLevelId,
+              levels: nextSnap.levels,
+              ...(includeSummary ? { summary: getSceneSummary(engine.scene) } : {}),
+            },
+          };
+        }
+        case 'rename': {
+          const targetId = typeof args.id === 'string' ? args.id.trim() : '';
+          const nextName = typeof args.name === 'string' ? args.name.trim() : '';
+          if (!targetId || !nextName) {
+            return { ok: false, error: 'rename には id と空でない name を指定してください。' };
+          }
+          if (!snap.levels.some((l) => l.id === targetId)) {
+            return { ok: false, error: `指定されたステージ ID が見つかりません: "${targetId}"` };
+          }
+          engine.renameLevel(targetId, nextName);
+          const nextSnap = engine.getSnapshot();
+          return {
+            ok: true,
+            data: {
+              action: 'rename',
+              activeLevelId: nextSnap.activeLevelId,
+              levels: nextSnap.levels,
+            },
+          };
+        }
+        case 'delete': {
+          const targetId = typeof args.id === 'string' ? args.id.trim() : '';
+          if (!targetId) {
+            return { ok: false, error: 'delete には id を指定してください。' };
+          }
+          if (!snap.levels.some((l) => l.id === targetId)) {
+            return { ok: false, error: `指定されたステージ ID が見つかりません: "${targetId}"` };
+          }
+          if (snap.levels.length <= 1) {
+            return { ok: false, error: '最後の 1 つのステージは削除できません。' };
+          }
+          const deleted = engine.deleteLevel(targetId);
+          if (!deleted) {
+            return { ok: false, error: `ステージを削除できませんでした: "${targetId}"` };
+          }
+          const nextSnap = engine.getSnapshot();
+          return {
+            ok: true,
+            data: {
+              action: 'delete',
+              deletedId: targetId,
+              activeLevelId: nextSnap.activeLevelId,
+              levels: nextSnap.levels,
+            },
+          };
+        }
+        default:
+          return {
+            ok: false,
+            error: 'manage_levels の action は list / add / switch / rename / delete のいずれかで指定してください。',
+          };
+      }
     }
 
     case 'apply_batch': {
@@ -772,6 +1161,8 @@ export async function executeAIBridgeTool(
               listAssets: options.listAssets,
               listSamples: options.listSamples,
               loadSample: options.loadSample,
+              listWorldPresets: options.listWorldPresets,
+              loadWorldPreset: options.loadWorldPreset,
               requireConfirm: false,
             });
             if (!subRes.ok) {
@@ -1323,7 +1714,7 @@ export class ClarityAIBridgeClient {
     this.toolCallCount++;
     this.emit();
 
-    const isMutating = MUTATING_TOOLS.has(msg.tool);
+    const isMutating = isMutatingToolCall(msg.tool, msg.args ?? {});
     const beforeSnap = isMutating ? this.engine.scene.toJSON() : null;
 
     const result = await executeAIBridgeTool(this.engine, msg.tool, msg.args ?? {}, {
@@ -1331,6 +1722,8 @@ export class ClarityAIBridgeClient {
       listAssets: this.options.listAssets,
       listSamples: this.options.listSamples,
       loadSample: this.options.loadSample,
+      listWorldPresets: this.options.listWorldPresets,
+      loadWorldPreset: this.options.loadWorldPreset,
       requireConfirm: this.requireConfirm,
       confirmAction: this.options.confirmAction,
     });

@@ -66,6 +66,23 @@ const MCP_TOOLS = [
     },
   },
   {
+    name: 'list_character_presets',
+    description:
+      'Character Studio の全 15 プリセット（blocky / heroic / beast / animal）と顔・帽子・アクセサリ選択肢を取得する。spawn_entities / update_entity の characterPreset で使用可能。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        proportions: {
+          type: 'string',
+          enum: ['blocky', 'heroic', 'beast', 'animal'],
+          description: '体型プロポーションで絞り込む',
+        },
+        query: { type: 'string', description: 'ID / ラベル / 説明のキーワード絞り込み' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'get_scene_summary',
     description:
       '現在の Clarity Studio シーンの軽量サマリー（Entity 一覧・Behavior・変数・UIWidget・環境）を取得する。',
@@ -108,7 +125,7 @@ const MCP_TOOLS = [
   {
     name: 'spawn_entities',
     description:
-      'AssetCatalog の assetId、または entities 配列を指定して一括配置する（Undo 記録付き）。既定は軽量応答（entityCount のみ）で、includeSummary: true を指定すると全 summary も返す。',
+      'AssetCatalog の assetId、または entities 配列（各要素に characterPreset ショートカット可）を指定して一括配置する（Undo 記録付き）。既定は軽量応答（entityCount のみ）で、includeSummary: true を指定すると全 summary も返す。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -123,7 +140,7 @@ const MCP_TOOLS = [
   },
   {
     name: 'update_entity',
-    description: '指定 ID の Entity の transform / renderable / 物理設定を更新する（Undo 記録付き）。',
+    description: '指定 ID の Entity の transform / renderable / characterPreset / 物理設定を更新する（Undo 記録付き）。',
     inputSchema: {
       type: 'object',
       required: ['id', 'patch'],
@@ -224,12 +241,44 @@ const MCP_TOOLS = [
     },
   },
   {
-    name: 'set_environment',
+    name: 'load_world_preset',
     description:
-      'シーン環境（backgroundColor / skyPreset / bgmPreset / fogEnabled / fogColor / fogNear / fogFar / ambientIntensity）を更新する（Undo 記録付き）。',
+      '内蔵 6 バイオーム（plains / mountains_lake / ocean_islands / river_valley / desert_oasis / cityscape）× 4 時間帯（morning / day / sunset / night）のワールド地形プリセットを読み込む。',
     inputSchema: {
       type: 'object',
-      required: ['environment'],
+      required: ['biome'],
+      properties: {
+        biome: {
+          type: 'string',
+          enum: [
+            'plains',
+            'mountains_lake',
+            'ocean_islands',
+            'river_valley',
+            'desert_oasis',
+            'cityscape',
+          ],
+          description: 'ワールドバイオームキー',
+        },
+        timeOfDay: {
+          type: 'string',
+          enum: ['morning', 'day', 'sunset', 'night'],
+          description: '時間帯（デフォルト "day"）',
+        },
+        includeSummary: {
+          type: 'boolean',
+          description: '応答に全 scene summary を含めるか（デフォルト false、全体確認は get_scene_summary を推奨）',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'set_environment',
+    description:
+      'シーン環境（backgroundColor / skyPreset / bgmPreset / fogEnabled / fogColor / fogNear / fogFar / ambientIntensity）と描画品質シェーダー設定（visuals）を更新する（Undo 記録付き）。',
+    inputSchema: {
+      type: 'object',
       properties: {
         environment: {
           type: 'object',
@@ -245,8 +294,41 @@ const MCP_TOOLS = [
           },
           additionalProperties: false,
         },
+        visuals: {
+          type: 'object',
+          properties: {
+            bloomEnabled: { type: 'boolean' },
+            realisticWater: { type: 'boolean' },
+            realisticEnvironment: { type: 'boolean' },
+            cloudScale: { type: 'number', minimum: 0, maximum: 3 },
+            sunGlowScale: { type: 'number', minimum: 0, maximum: 3 },
+            waveScale: { type: 'number', minimum: 0, maximum: 3 },
+            fresnelScale: { type: 'number', minimum: 0, maximum: 3 },
+          },
+          additionalProperties: false,
+        },
         includeSummary: { type: 'boolean', description: '応答に全 scene summary を含めるか（デフォルト false、全体確認は get_scene_summary を推奨）' },
       },
+    },
+  },
+  {
+    name: 'manage_levels',
+    description:
+      'プロジェクト内の複数ステージ（Level）を管理する（list / add / switch / rename / delete）。action: "list" は読み取り専用。',
+    inputSchema: {
+      type: 'object',
+      required: ['action'],
+      properties: {
+        action: { type: 'string', enum: ['list', 'add', 'switch', 'rename', 'delete'] },
+        id: { type: 'string', description: '対象ステージ ID（switch / rename / delete）' },
+        name: { type: 'string', description: 'ステージ名（add / switch / rename）' },
+        carryVariables: { type: 'boolean', description: 'switch 時にグローバル変数を引き継ぐか' },
+        includeSummary: {
+          type: 'boolean',
+          description: 'switch 応答に全 scene summary を含めるか（デフォルト false）',
+        },
+      },
+      additionalProperties: false,
     },
   },
   {

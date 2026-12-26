@@ -25,6 +25,7 @@ import {
 import { SandboxGame } from './games/SandboxGame';
 import type { TutorialDefinition } from './games/TutorialScenes';
 import {
+  WORLD_BIOME_PRESETS,
   createWorldPresetScene,
   type TimeOfDayKey,
   type WorldBiomeKey,
@@ -76,6 +77,11 @@ const SampleGalleryModal = lazy(() =>
     default: m.SampleGalleryModal,
   }))
 );
+const AIStudioModal = lazy(() =>
+  import('./studios/AIStudioModal').then((m) => ({
+    default: m.AIStudioModal,
+  }))
+);
 import {
   INITIAL_HUD,
   INITIAL_SNAPSHOT,
@@ -110,6 +116,15 @@ export const App: React.FC = () => {
     lastDiff: null,
     recentActivities: [],
   });
+  const [mcpRequireConfirm, setMcpRequireConfirm] = useState<boolean>(() => {
+    try {
+      if (typeof window === 'undefined') return true;
+      return window.localStorage.getItem('clarity_mcp_require_confirm_v1') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const [showAIStudio, setShowAIStudio] = useState(false);
   const [snapshot, setSnapshot] = useState<EngineSnapshot>(INITIAL_SNAPSHOT);
   const [variables, setVariables] = useState<Record<string, VariableValue>>({});
   const prevModeRef = useRef<EngineSnapshot['mode']>(INITIAL_SNAPSHOT.mode);
@@ -417,6 +432,33 @@ export const App: React.FC = () => {
           entityCount: snap.entities.length,
           uiWidgetCount: snap.uiWidgets.length,
           mode: snap.mode,
+        };
+      },
+      listWorldPresets: () =>
+        WORLD_BIOME_PRESETS.map(({ key, label, description }) => ({
+          key,
+          label,
+          description,
+        })),
+      loadWorldPreset: (biome, timeOfDay) => {
+        const matched = WORLD_BIOME_PRESETS.find((b) => b.key === biome);
+        if (!matched) return null;
+        const safeTime =
+          timeOfDay === 'morning' ||
+          timeOfDay === 'day' ||
+          timeOfDay === 'sunset' ||
+          timeOfDay === 'night'
+            ? timeOfDay
+            : 'day';
+        setActiveGame('sandbox');
+        setActiveTutorial(null);
+        engine.setGame(new SandboxGame());
+        engine.importSceneJSON(JSON.stringify(createWorldPresetScene(matched.key, safeTime)));
+        engine.setCameraMode('3d');
+        return {
+          biome: matched.key,
+          timeOfDay: safeTime,
+          entityCount: engine.scene.getAll().length,
         };
       },
       confirmAction: (toolName, summaryJa) =>
@@ -907,6 +949,8 @@ export const App: React.FC = () => {
           onChangeTimeScale={(scale) => engineRef.current?.setTimeScale(scale)}
           onToggleXRay={() => engineRef.current?.setXRayEnabled(!snapshot.xrayEnabled)}
           onOpenSampleGallery={() => setShowSampleGallery(true)}
+          onOpenAIStudio={() => setShowAIStudio(true)}
+          aiConnected={aiBridgeState.status === 'connected'}
           onToggleObjectBrowser={() => setShowObjectBrowser((v) => !v)}
           onToggleAssetBrowser={() => setShowAssetBrowser((v) => !v)}
           onOpenCharacterStudio={() => handleOpenCharacterStudio()}
@@ -1117,9 +1161,14 @@ export const App: React.FC = () => {
           onSetSkyShaderLab={(params) => engineRef.current?.setSkyShaderLab(params)}
           aiBridgeState={aiBridgeState}
           onConnectAIBridge={(url, token, requireConfirm) => {
+            setMcpRequireConfirm(requireConfirm);
             aiBridgeRef.current?.setRequireConfirm(requireConfirm);
             try {
               if (typeof window !== 'undefined') {
+                window.localStorage.setItem(
+                  'clarity_mcp_require_confirm_v1',
+                  requireConfirm ? '1' : '0'
+                );
                 window.sessionStorage.setItem(
                   'clarity_mcp_session_v1',
                   JSON.stringify({ url: url.trim(), token: token.trim() })
@@ -1140,9 +1189,20 @@ export const App: React.FC = () => {
             }
             aiBridgeRef.current?.disconnect();
           }}
-          onSetAIBridgeConfirm={(requireConfirm) =>
-            aiBridgeRef.current?.setRequireConfirm(requireConfirm)
-          }
+          onSetAIBridgeConfirm={(requireConfirm) => {
+            setMcpRequireConfirm(requireConfirm);
+            try {
+              if (typeof window !== 'undefined') {
+                window.localStorage.setItem(
+                  'clarity_mcp_require_confirm_v1',
+                  requireConfirm ? '1' : '0'
+                );
+              }
+            } catch {
+              // ignore storage errors
+            }
+            aiBridgeRef.current?.setRequireConfirm(requireConfirm);
+          }}
           onGetHistoryTimeline={() => engineRef.current?.getHistoryTimeline() ?? []}
           onPreviewHistorySnapshot={(snap) => engineRef.current?.previewHistorySnapshot(snap)}
           onToggleDebugColliders={() =>
@@ -1401,6 +1461,95 @@ export const App: React.FC = () => {
             activeTutorialId={activeTutorial?.id ?? null}
             onLoadTutorial={handleLoadTutorial}
             onClose={() => setShowSampleGallery(false)}
+          />
+        </Suspense>
+        </ModalErrorBoundary>
+      )}
+
+      {showAIStudio && (
+        <ModalErrorBoundary
+          title="Clarity AI Studio"
+          onClose={() => setShowAIStudio(false)}
+        >
+        <Suspense fallback={null}>
+          <AIStudioModal
+            isMobile={isMobile}
+            engineRef={engineRef}
+            aiBridgeState={aiBridgeState}
+            mcpRequireConfirm={mcpRequireConfirm}
+            onConnectAIBridge={(url, token, requireConfirm) => {
+              setMcpRequireConfirm(requireConfirm);
+              aiBridgeRef.current?.setRequireConfirm(requireConfirm);
+              try {
+                if (typeof window !== 'undefined') {
+                  window.localStorage.setItem(
+                    'clarity_mcp_require_confirm_v1',
+                    requireConfirm ? '1' : '0'
+                  );
+                  window.sessionStorage.setItem(
+                    'clarity_mcp_session_v1',
+                    JSON.stringify({ url: url.trim(), token: token.trim() })
+                  );
+                }
+              } catch {
+                // ignore storage errors
+              }
+              aiBridgeRef.current?.connect(url, token, { autoReconnect: true });
+            }}
+            onDisconnectAIBridge={() => {
+              try {
+                if (typeof window !== 'undefined') {
+                  window.sessionStorage.removeItem('clarity_mcp_session_v1');
+                }
+              } catch {
+                // ignore storage errors
+              }
+              aiBridgeRef.current?.disconnect();
+            }}
+            onSetAIBridgeConfirm={(requireConfirm) => {
+              setMcpRequireConfirm(requireConfirm);
+              try {
+                if (typeof window !== 'undefined') {
+                  window.localStorage.setItem(
+                    'clarity_mcp_require_confirm_v1',
+                    requireConfirm ? '1' : '0'
+                  );
+                }
+              } catch {
+                // ignore storage errors
+              }
+              aiBridgeRef.current?.setRequireConfirm(requireConfirm);
+            }}
+            onSpawnPresetCharacter={(name, appearance) => {
+              const engine = engineRef.current;
+              if (!engine) return;
+              const isBeast = appearance.proportions === 'beast';
+              const isAnimal = appearance.proportions === 'animal';
+              const jitterX = Number(((Math.random() - 0.5) * 4).toFixed(2));
+              const added = engine.addEntity({
+                name,
+                tag: isAnimal ? 'animal' : isBeast ? 'enemy' : 'npc',
+                transform: isBeast
+                  ? { x: jitterX, y: 1.8, z: 0, width: 1.4, height: 2.5, depth: 1.8 }
+                  : isAnimal
+                    ? { x: jitterX, y: 1.0, z: 0, width: 0.9, height: 1.15, depth: 1.25 }
+                    : { x: jitterX, y: 1.5, z: 0, width: 0.9, height: 1.8, depth: 0.75 },
+                renderable: {
+                  type: 'character3d',
+                  color: appearance.shirtColor,
+                  character: appearance,
+                },
+                gravityScale: 1,
+                components: { patrol: createDefaultBehavior('patrol') },
+              });
+              engine.focusEntity(added.id);
+            }}
+            onLoadWorldPreset={handleLoadWorldPreset}
+            onPlayNow={() => {
+              setShowAIStudio(false);
+              engineRef.current?.play();
+            }}
+            onClose={() => setShowAIStudio(false)}
           />
         </Suspense>
         </ModalErrorBoundary>

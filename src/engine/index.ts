@@ -31,6 +31,7 @@ export {
   type CharacterAccessoryStyle,
   type CharacterActionPose,
   type CharacterAnimPreviewMode,
+  type CharacterProportions,
 } from './core/CharacterModel';
 export {
   createEntity,
@@ -131,6 +132,7 @@ export {
   getSceneSummary,
   validateSceneJSON,
   type AISpecAssetEntry,
+  type AISpecWorldPresetEntry,
   type SceneDiagnostic,
   type SceneDiagnosticsResult,
   type SceneEntitySummary,
@@ -140,6 +142,16 @@ export {
   type ValidateSceneOptions,
 } from './core/sceneSchema';
 export {
+  extractAIJsonPayload,
+  buildWebAIBuilderPrompt,
+  buildAISelfRepairPrompt,
+  resolveCharacterPresetOnEntity,
+  resolveCharacterPresetOnPatch,
+  type ParsedAIPayload,
+  type WebAIBuilderPromptOptions,
+  type AISelfRepairPromptOptions,
+} from './core/aiPayload';
+export {
   ClarityAIBridgeClient,
   executeAIBridgeTool,
   isLocalhostWebSocketUrl,
@@ -148,6 +160,7 @@ export {
   type AIBridgeStateSnapshot,
   type AIBridgeToolOptions,
   type AIBridgeToolResult,
+  type AILoadWorldPresetResult,
 } from './core/aiBridge';
 export {
   createBlankChallenge,
