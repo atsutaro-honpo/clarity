@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
+  CHARACTER_PRESETS,
   ClarityAIBridgeClient,
   GameEngine,
   SimpleAABBPhysics,
@@ -895,7 +896,7 @@ def on_update(self, ctx, dt, collisions, state):
     // 1. list_character_presets
     const allChars = await executeAIBridgeTool(engine, 'list_character_presets', {}, opts);
     expect(allChars.ok).toBe(true);
-    expect((allChars.data as { totalCount: number }).totalCount).toBe(15);
+    expect((allChars.data as { totalCount: number }).totalCount).toBe(CHARACTER_PRESETS.length);
 
     const beastChars = await executeAIBridgeTool(
       engine,

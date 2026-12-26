@@ -68,7 +68,7 @@ const MCP_TOOLS = [
   {
     name: 'list_character_presets',
     description:
-      'Character Studio の全 15 プリセット（blocky / heroic / beast / animal）と顔・帽子・アクセサリ選択肢を取得する。spawn_entities / update_entity の characterPreset で使用可能。',
+      'Character Studio の全 17 プリセット（blocky / heroic / beast / animal）と顔・帽子・アクセサリ選択肢を取得する。spawn_entities / update_entity の characterPreset で使用可能。',
     inputSchema: {
       type: 'object',
       properties: {
