@@ -133,45 +133,6 @@ const LIGHT_FORWARD = LIGHT_OFFSET.clone().normalize();
 const LIGHT_RIGHT = new THREE.Vector3(0, 1, 0).cross(LIGHT_FORWARD).normalize();
 const LIGHT_UP = LIGHT_FORWARD.clone().cross(LIGHT_RIGHT).normalize();
 
-export function sanitizeCameraPose(pose: CameraPose): CameraPose | null {
-  if (
-    !Number.isFinite(pose.x) ||
-    !Number.isFinite(pose.y) ||
-    !Number.isFinite(pose.z) ||
-    !Number.isFinite(pose.lookAtX) ||
-    !Number.isFinite(pose.lookAtY) ||
-    !Number.isFinite(pose.lookAtZ)
-  ) {
-    return null;
-  }
-  let upX = pose.upX ?? 0;
-  let upY = pose.upY ?? 1;
-  let upZ = pose.upZ ?? 0;
-  if (
-    !Number.isFinite(upX) ||
-    !Number.isFinite(upY) ||
-    !Number.isFinite(upZ) ||
-    Math.hypot(upX, upY, upZ) < 1e-4
-  ) {
-    upX = 0;
-    upY = 1;
-    upZ = 0;
-  }
-  const fov =
-    pose.fov !== undefined
-      ? Number.isFinite(pose.fov)
-        ? Math.max(10, Math.min(120, pose.fov))
-        : undefined
-      : undefined;
-  return {
-    ...pose,
-    upX,
-    upY,
-    upZ,
-    fov,
-  };
-}
-
 const DEFAULT_SHOULDER_HERO_APPEARANCE: CharacterAppearance = {
   presetId: 'br_hero',
   proportions: 'heroic',
@@ -333,6 +294,7 @@ export class ThreeRenderer implements IRenderer {
   private readonly playerWorldPos = new THREE.Vector3();
   private readonly aimOriginVec = new THREE.Vector3();
   private readonly aimDirVec = new THREE.Vector3();
+  private readonly yawDirVec = new THREE.Vector3();
   private playerHorizontalSpeed = 0;
   private playerVy = 0;
   private playerGrounded = true;
@@ -995,7 +957,20 @@ export class ThreeRenderer implements IRenderer {
   }
 
   getCameraYaw(): number {
-    return this.fpsYaw;
+    if (this.cameraMode === 'fps' && this.fpsActive) {
+      return this.fpsYaw;
+    }
+    if (this.cameraMode === '2d' && !this.cameraPoseOverride) {
+      return 0;
+    }
+    if (this.perspCamera) {
+      this.perspCamera.getWorldDirection(this.yawDirVec);
+      const horizLenSq = this.yawDirVec.x * this.yawDirVec.x + this.yawDirVec.z * this.yawDirVec.z;
+      if (horizLenSq > 1e-6) {
+        return Math.atan2(-this.yawDirVec.x, -this.yawDirVec.z);
+      }
+    }
+    return 0;
   }
 
   getCameraAimRay(): { origin: { x: number; y: number; z: number }; direction: { x: number; y: number; z: number } } | null {
@@ -1064,18 +1039,11 @@ export class ThreeRenderer implements IRenderer {
   }
 
   setCameraTarget(x: number, y: number, z = 0): void {
-    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return;
     this.cameraTarget.set(x, y, z);
   }
 
   setCameraPose(pose: CameraPose | null): void {
-    if (pose) {
-      const safe = sanitizeCameraPose(pose);
-      if (!safe) return;
-      this.cameraPoseOverride = safe;
-    } else {
-      this.cameraPoseOverride = null;
-    }
+    this.cameraPoseOverride = pose ? { ...pose } : null;
     if (!pose && this.perspCamera) {
       const aspect = this.width / Math.max(1, this.height);
       this.perspCamera.up.set(0, 1, 0);
@@ -1518,35 +1486,14 @@ export class ThreeRenderer implements IRenderer {
         this.voxelHighlightBox.visible = false;
       }
 
-      if (
-        !Number.isFinite(upX) ||
-        !Number.isFinite(upY) ||
-        !Number.isFinite(upZ) ||
-        Math.hypot(upX, upY, upZ) < 1e-4
-      ) {
-        upX = 0;
-        upY = 1;
-        upZ = 0;
-      }
-
       this.perspCamera.up.set(upX, upY, upZ);
-      if (
-        Number.isFinite(px) &&
-        Number.isFinite(py) &&
-        Number.isFinite(pz) &&
-        Number.isFinite(lx) &&
-        Number.isFinite(ly) &&
-        Number.isFinite(lz)
-      ) {
-        this.perspCamera.position.set(px, py, pz);
-        if (fov !== undefined && Number.isFinite(fov)) {
-          this.perspCamera.fov = Math.max(10, Math.min(120, fov));
-          this.perspCamera.far = 650;
-          this.perspCamera.updateProjectionMatrix();
-        }
-        this.perspCamera.lookAt(lx, ly, lz);
-        this.cameraTarget.set(lx, ly, lz);
+      this.perspCamera.position.set(px, py, pz);
+      if (fov !== undefined) {
+        this.perspCamera.fov = fov;
+        this.perspCamera.far = 650;
+        this.perspCamera.updateProjectionMatrix();
       }
+      this.perspCamera.lookAt(lx, ly, lz);
 
       if (this.activeCamera !== this.perspCamera) {
         this.activeCamera = this.perspCamera;
@@ -1554,6 +1501,7 @@ export class ThreeRenderer implements IRenderer {
         if (this.transformControls) this.transformControls.camera = this.activeCamera;
       }
 
+      this.cameraTarget.set(lx, ly, lz);
       this.prevCameraTarget.copy(this.cameraTarget);
       this.syncShadowTracking(this.cameraTarget);
       return this.computeShakeOffset(dt);
@@ -2198,55 +2146,41 @@ export class ThreeRenderer implements IRenderer {
         const obj = rec.object;
         // ギズモドラッグ中の対象は Three -> Entity の逆流同期中なので上書きしない
         if (!(this.isDraggingGizmo && this.attachedEntityId === entity.id)) {
-          const t = entity.transform;
-          const posFinite =
-            Number.isFinite(t.x) && Number.isFinite(t.y) && Number.isFinite(t.z);
-          const rotFinite =
-            Number.isFinite(t.rotationX) &&
-            Number.isFinite(t.rotationY) &&
-            Number.isFinite(t.rotationZ);
           const prev = interpolation?.prevPoses.get(entity.id);
-          if (interpolation && prev && posFinite && rotFinite) {
-            const prevPosFinite =
-              Number.isFinite(prev.x) && Number.isFinite(prev.y) && Number.isFinite(prev.z);
-            const prevRotFinite =
-              Number.isFinite(prev.rx) && Number.isFinite(prev.ry) && Number.isFinite(prev.rz);
-            if (prevPosFinite && prevRotFinite) {
-              const dx = t.x - prev.x;
-              const dy = t.y - prev.y;
-              const dz = t.z - prev.z;
-              const d2 = dx * dx + dy * dy + dz * dz;
-              if (d2 > 1e-8 && d2 < 64) {
-                const a = interpolation.alpha;
-                obj.position.set(prev.x + dx * a, prev.y + dy * a, prev.z + dz * a);
-                obj.rotation.set(
-                  lerpAngle(prev.rx, t.rotationX, a),
-                  lerpAngle(prev.ry, t.rotationY, a),
-                  lerpAngle(prev.rz, t.rotationZ, a)
-                );
-              } else {
-                obj.position.set(t.x, t.y, t.z);
-                obj.rotation.set(t.rotationX, t.rotationY, t.rotationZ);
-              }
+          if (interpolation && prev) {
+            const dx = entity.transform.x - prev.x;
+            const dy = entity.transform.y - prev.y;
+            const dz = entity.transform.z - prev.z;
+            const d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 > 1e-8 && d2 < 64) {
+              const a = interpolation.alpha;
+              obj.position.set(prev.x + dx * a, prev.y + dy * a, prev.z + dz * a);
+              obj.rotation.set(
+                lerpAngle(prev.rx, entity.transform.rotationX, a),
+                lerpAngle(prev.ry, entity.transform.rotationY, a),
+                lerpAngle(prev.rz, entity.transform.rotationZ, a)
+              );
             } else {
-              obj.position.set(t.x, t.y, t.z);
-              obj.rotation.set(t.rotationX, t.rotationY, t.rotationZ);
+              obj.position.set(entity.transform.x, entity.transform.y, entity.transform.z);
+              obj.rotation.set(
+                entity.transform.rotationX,
+                entity.transform.rotationY,
+                entity.transform.rotationZ
+              );
             }
           } else {
-            if (posFinite) {
-              obj.position.set(t.x, t.y, t.z);
-            }
-            if (rotFinite) {
-              obj.rotation.set(t.rotationX, t.rotationY, t.rotationZ);
-            }
+            obj.position.set(entity.transform.x, entity.transform.y, entity.transform.z);
+            obj.rotation.set(
+              entity.transform.rotationX,
+              entity.transform.rotationY,
+              entity.transform.rotationZ
+            );
           }
-          if (
-            Number.isFinite(t.scaleX) &&
-            Number.isFinite(t.scaleY) &&
-            Number.isFinite(t.scaleZ)
-          ) {
-            obj.scale.set(t.scaleX, t.scaleY, t.scaleZ);
-          }
+          obj.scale.set(
+            entity.transform.scaleX,
+            entity.transform.scaleY,
+            entity.transform.scaleZ
+          );
         }
 
         obj.visible = entity.renderable.visible ?? true;

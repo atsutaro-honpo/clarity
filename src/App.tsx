@@ -125,7 +125,6 @@ export const App: React.FC = () => {
     }
   });
   const [showAIStudio, setShowAIStudio] = useState(false);
-  const [topToolbarInsetPx, setTopToolbarInsetPx] = useState(0);
   const [snapshot, setSnapshot] = useState<EngineSnapshot>(INITIAL_SNAPSHOT);
   const [variables, setVariables] = useState<Record<string, VariableValue>>({});
   const prevModeRef = useRef<EngineSnapshot['mode']>(INITIAL_SNAPSHOT.mode);
@@ -477,17 +476,42 @@ export const App: React.FC = () => {
     const unsubBridge = aiBridge.onChange(setAiBridgeState);
 
     // 同一タブでの HMR / リロード時は sessionStorage に保持されたローカル MCP 接続情報を自動復元
+    // また localhost/127.0.0.1 環境では ?mcpPort=4175&mcpToken=... によるワンクリック接続もサポート（トークンは即座に URL から除去）
     try {
       if (typeof window !== 'undefined') {
         const savedConfirm = window.localStorage.getItem('clarity_mcp_require_confirm_v1');
         if (savedConfirm === '0') aiBridge.setRequireConfirm(false);
         else if (savedConfirm === '1') aiBridge.setRequireConfirm(true);
 
-        const rawSession = window.sessionStorage.getItem('clarity_mcp_session_v1');
-        if (rawSession) {
-          const parsed = JSON.parse(rawSession) as { url?: unknown; token?: unknown };
-          if (typeof parsed.url === 'string' && typeof parsed.token === 'string' && parsed.token.trim()) {
-            aiBridge.connect(parsed.url, parsed.token, { autoReconnect: true });
+        const isLocalHost =
+          window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
+        const params = new URLSearchParams(window.location.search);
+        const queryToken = params.get('mcpToken')?.trim() ?? '';
+        const queryPortRaw = params.get('mcpPort')?.trim() ?? '4175';
+        const queryPort = Number(queryPortRaw);
+
+        if (isLocalHost && queryToken && Number.isInteger(queryPort) && queryPort >= 1 && queryPort <= 65535) {
+          const quickUrl = `ws://127.0.0.1:${queryPort}`;
+          params.delete('mcpToken');
+          params.delete('mcpPort');
+          const nextSearch = params.toString();
+          const cleanedUrl =
+            window.location.pathname +
+            (nextSearch ? `?${nextSearch}` : '') +
+            window.location.hash;
+          window.history.replaceState(null, '', cleanedUrl);
+          window.sessionStorage.setItem(
+            'clarity_mcp_session_v1',
+            JSON.stringify({ url: quickUrl, token: queryToken })
+          );
+          aiBridge.connect(quickUrl, queryToken, { autoReconnect: true });
+        } else {
+          const rawSession = window.sessionStorage.getItem('clarity_mcp_session_v1');
+          if (rawSession) {
+            const parsed = JSON.parse(rawSession) as { url?: unknown; token?: unknown };
+            if (typeof parsed.url === 'string' && typeof parsed.token === 'string' && parsed.token.trim()) {
+              aiBridge.connect(parsed.url, parsed.token, { autoReconnect: true });
+            }
           }
         }
       }
@@ -960,7 +984,6 @@ export const App: React.FC = () => {
           onOpenBackgroundStudio={() => setShowBackgroundStudio(true)}
           onChangeUIMode={handleChangeUIMode}
           onToggleEditorPanel={() => setShowEditorPanel((v) => !v)}
-          onHeightChange={setTopToolbarInsetPx}
           belowLeft={
             !isMobile &&
             (snapshot.xrayEnabled || (uiMode === 'engineer' && snapshot.mode === 'play')) ? (
@@ -985,7 +1008,6 @@ export const App: React.FC = () => {
           getScene={getScene}
           isMobile={isMobile}
           hasTouchControls={isMobile || isTouch}
-          topSafeInsetPx={topToolbarInsetPx}
           onTriggerWidget={(id) => engineRef.current?.triggerUIWidget(id)}
           onSelectVoxelBlock={(preset) => engineRef.current?.setActiveVoxelBlock(preset)}
         />

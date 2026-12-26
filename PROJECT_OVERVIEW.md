@@ -11,7 +11,7 @@ TypeScript + React + Three.js による **2D / 2.5D / 3D / FPS ハイブリッ�
   - `npm run build`: `vite build && tsc -p tsconfig.lib.json`（`dist/index.mjs`, `dist/index.cjs`, `dist/index.d.ts` を生成）
   - `npm run build:app`: `vite build --config vite.config.app.ts`（`dist-app/` へアプリ・Tauri 向け Web バンドルを生成）
   - `npm run mcp`: 依存ゼロのローカル専用 MCP + WebSocket ブリッジ起動（`127.0.0.1:4175`）
-  - `npm run test:mcp`: MCP サーバーのスモークテスト（20 ツール・認証/Origin 拒否・大容量 PNG 分割中継）
+  - `npm run test:mcp`: MCP サーバーのスモークテスト（24 ツール・認証/Origin 拒否・大容量 PNG 分割中継）
   - `npm run verify:scene -- <scene.json>`: ブラウザ不要のヘッドレス検証 CLI（`diagnoseScene` + `play_and_inspect`）
 
 ---
@@ -96,7 +96,7 @@ src/
 │   │   ├── pythonCoach.ts                # 日本語エラー「先生モード」・コードの臭い診断・1行チャレンジ・Behavior→Python 解説
 │   │   ├── educationPresets.ts           # 物理手触りプリセット 4 種 & Unity / Unreal 概念対応表
 │   │   ├── sceneSchema.ts                # 外部 AI 連携 Step 1: SceneJSON 厳密バリデーター・diagnoseScene() 空間/ゲームプレイ診断・軽量サマリー・AI仕様書自動生成
-│   │   ├── aiBridge.ts                   # 外部 AI 連携 Step 2: 20 ツール制御コントローラ（get_ai_spec / list_assets / validate_scene / export_scene / apply_batch / load_sample / clear_scene / delete_ui_widget / traceEvery / collisionSummary 等）& 127.0.0.1 限定 WebSocket 自動再接続クライアント（sessionStorage・非ブロッキング確認対応・接続時 Pyodide 事前ロード）
+│   │   ├── aiBridge.ts                   # 外部 AI 連携 Step 2: 24 ツール制御コントローラ（get_ai_spec / list_assets / list_character_presets / validate_scene / export_scene / apply_batch / set_variables / load_sample / load_world_preset / manage_levels / clear_scene / delete_ui_widget / traceEvery / collisionSummary 等）& 127.0.0.1 限定 WebSocket 自動再接続クライアント（sessionStorage・非ブロッキング確認対応・接続時 Pyodide 事前ロード）
 │   │   ├── aiEducation.ts                # 外部 AI 連携 Step 3: SceneJSON/Python Diff 日本語解説・作業リプレイ・穴あきゲーム課題生成
 │   │   ├── Scene.ts                      # Entity 管理（Map）・親子階層（行列回転/スケール差分伝播）・Prefab・ゲーム変数・環境設定・UIWidget・JSON v2/v1 シリアライズ
 │   │   ├── ScriptRuntime.ts              # Pyodide (CPython 3.14 Wasm) 遅延ロード実行基盤・snake_case API プロキシ・仮想 clarity モジュール・sys.settrace ラインデバッガ（BP/ステップ/コールスタック/呼出履歴）

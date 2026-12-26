@@ -231,7 +231,7 @@ export const AI_STUDIO_BLUEPRINTS: readonly AIStudioBlueprint[] = [
           isStatic: false,
           isTrigger: false,
           components: {
-            playerControl: { mode: 'platformer', moveSpeed: 8.5, jumpForce: 12.6, flyMode: false },
+            playerControl: { mode: '3d', moveSpeed: 8.5, jumpForce: 12.6, flyMode: false },
             script: { enabled: true, language: 'python', code: DINO_PLAYER_SCRIPT },
           },
         },
@@ -438,7 +438,7 @@ export const AI_STUDIO_BLUEPRINTS: readonly AIStudioBlueprint[] = [
           isStatic: false,
           isTrigger: false,
           components: {
-            playerControl: { mode: 'platformer', moveSpeed: 8.2, jumpForce: 12.2, flyMode: false },
+            playerControl: { mode: '3d', moveSpeed: 8.2, jumpForce: 12.2, flyMode: false },
             script: { enabled: true, language: 'python', code: MEADOW_PLAYER_SCRIPT },
           },
         },
@@ -670,7 +670,7 @@ export const AI_STUDIO_BLUEPRINTS: readonly AIStudioBlueprint[] = [
           isStatic: false,
           isTrigger: false,
           components: {
-            playerControl: { mode: 'platformer', moveSpeed: 9.0, jumpForce: 12.6, flyMode: false },
+            playerControl: { mode: '3d', moveSpeed: 9.0, jumpForce: 12.6, flyMode: false },
             script: { enabled: true, language: 'python', code: KAIJU_PLAYER_SCRIPT },
           },
         },
@@ -754,7 +754,7 @@ export const AI_STUDIO_BLUEPRINTS: readonly AIStudioBlueprint[] = [
           type: 'label',
           label: 'F キーでネオンビーム発射！',
           x: 50,
-          y: 88,
+          y: 20,
           color: 'rgba(15, 23, 42, 0.72)',
           textColor: '#bae6fd',
           fontSize: 12,

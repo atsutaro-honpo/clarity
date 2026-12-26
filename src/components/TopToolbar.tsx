@@ -11,7 +11,6 @@ import {
   type UIExperienceMode,
 } from './editor/editorStyles';
 import { formatAutosaveTime } from '../utils/autosave';
-import { CLARITY_BUILD_SHA } from '../utils/buildInfo';
 import { PerfStatsPill } from './PerfOverlay';
 
 export interface TopToolbarProps {
@@ -48,7 +47,6 @@ export interface TopToolbarProps {
   onOpenBackgroundStudio: () => void;
   onChangeUIMode: (mode: UIExperienceMode) => void;
   onToggleEditorPanel: () => void;
-  onHeightChange?: (insetPx: number) => void;
   belowLeft?: React.ReactNode;
 }
 
@@ -141,35 +139,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   onOpenBackgroundStudio,
   onChangeUIMode,
   onToggleEditorPanel,
-  onHeightChange,
   belowLeft,
 }) => {
-  const primaryBarRef = React.useRef<HTMLDivElement | null>(null);
-
-  React.useEffect(() => {
-    if (!onHeightChange) return;
-    if (isMobile) {
-      onHeightChange(0);
-      return;
-    }
-    const el = primaryBarRef.current;
-    if (!el) return;
-    const report = () => {
-      onHeightChange(Math.ceil(el.getBoundingClientRect().height) + 20);
-    };
-    report();
-    let ro: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== 'undefined') {
-      ro = new ResizeObserver(report);
-      ro.observe(el);
-    }
-    window.addEventListener('resize', report);
-    return () => {
-      ro?.disconnect();
-      window.removeEventListener('resize', report);
-    };
-  }, [isMobile, onHeightChange]);
-
   const playButton = (
     <ToolbarButton
       onClick={onPlay}
@@ -337,7 +308,6 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         }}
       >
         <div
-          title={`Clarity v${ENGINE_VERSION} (${CLARITY_BUILD_SHA})`}
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -585,7 +555,6 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
       }}
     >
       <div
-        ref={primaryBarRef}
         style={{
           width: '100%',
           display: 'flex',
@@ -618,7 +587,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             paddingRight: 10,
             borderRight: '1px solid rgba(148, 163, 184, 0.28)',
           }}
-          title={`Clarity Engine v${ENGINE_VERSION} (${CLARITY_BUILD_SHA}) by atsutaro`}
+          title={`Clarity Engine v${ENGINE_VERSION} by atsutaro`}
         >
           <img
             src="./atsutaro-logo.png"
@@ -642,7 +611,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               letterSpacing: 0.3,
             }}
           >
-            Clarity v{ENGINE_VERSION} · {CLARITY_BUILD_SHA}
+            Clarity v{ENGINE_VERSION}
           </span>
         </div>
         <span>SCORE: {hud.score}</span>

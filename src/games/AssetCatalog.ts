@@ -432,7 +432,7 @@ export const ASSET_CATALOG: readonly AssetCatalogItem[] = [
             ...createDefaultBehavior('playerControl'),
             mode: '3d',
             moveSpeed: 9.5,
-            jumpSpeed: 11,
+            jumpForce: 11,
           },
         },
       },

@@ -8,9 +8,9 @@ import traceback
 from pyodide.ffi import to_js, JsProxy, jsnull
 import js
 
-_NUM_INT_PREFIX = "__CLARITY_INT__:"
-_NUM_FLT_PREFIX = "__CLARITY_FLT__:"
-_PROP_MISSING = "__CLARITY_MISSING__"
+_NUM_INT_PREFIX = "\\x00__INT__:"
+_NUM_FLT_PREFIX = "\\x00__FLT__:"
+_PROP_MISSING = "\\x00__MISSING__"
 
 def _is_js_nil(v):
     return v is None or v is jsnull
@@ -67,7 +67,7 @@ def _decode_safe_val(val):
     if _is_js_nil(val):
         return None
     if isinstance(val, str):
-        if val.startswith("__CLARITY_"):
+        if val and val[0] == "\\x00":
             if val.startswith(_NUM_INT_PREFIX):
                 return int(val[len(_NUM_INT_PREFIX):])
             if val.startswith(_NUM_FLT_PREFIX):

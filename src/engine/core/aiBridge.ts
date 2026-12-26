@@ -102,6 +102,7 @@ const MUTATING_TOOLS = new Set([
   'update_entity',
   'delete_entity',
   'set_entity_script',
+  'set_variables',
   'set_ui_widget',
   'delete_ui_widget',
   'set_environment',
@@ -122,10 +123,12 @@ function isMutatingToolCall(name: string, args: Record<string, unknown> = {}): b
 
 const VALID_PACK_IDS = new Set<BehaviorPackId>(ALL_BEHAVIOR_PACKS);
 const BATCH_OP_TO_TOOL: Record<string, string> = {
+  clear: 'clear_scene',
   spawn: 'spawn_entities',
   update: 'update_entity',
   delete: 'delete_entity',
   set_script: 'set_entity_script',
+  set_variables: 'set_variables',
   set_ui: 'set_ui_widget',
   delete_ui: 'delete_ui_widget',
   set_environment: 'set_environment',
@@ -444,7 +447,7 @@ export function isLocalhostWebSocketUrl(rawUrl: string): boolean {
 }
 
 /**
- * 外部 AI (MCP) から受け取った 23 種の AI 制作・検証ツール要求を、
+ * 外部 AI (MCP) から受け取った 24 種の AI 制作・検証ツール要求を、
  * 安全ゲート（Python AST / Scene スキーマ / Undo 記録 / 非ブロッキング確認）経由で実行する。
  */
 export async function executeAIBridgeTool(
@@ -713,15 +716,51 @@ export async function executeAIBridgeTool(
       if (!rawPatch) {
         return { ok: false, error: 'patch オブジェクトを指定してください。' };
       }
-      const existing = engine.scene.get(id);
+      const existing = engine.scene.get(id)!;
       const resolvedPatch = resolveCharacterPresetOnPatch(
         rawPatch,
-        existing?.renderable.character
+        existing.renderable.character
       );
       if (!resolvedPatch.patch) {
         return { ok: false, error: resolvedPatch.error ?? '不正な characterPreset です。' };
       }
-      engine.updateEntity(id, resolvedPatch.patch as EntityUpdatePatch);
+
+      const patchObj = resolvedPatch.patch;
+      const serialized = serializeEntity(existing);
+      const mergedTransform =
+        patchObj.transform && typeof patchObj.transform === 'object' && !Array.isArray(patchObj.transform)
+          ? { ...serialized.transform, ...(patchObj.transform as Record<string, unknown>) }
+          : patchObj.transform !== undefined
+            ? patchObj.transform
+            : serialized.transform;
+      const mergedRenderable =
+        patchObj.renderable && typeof patchObj.renderable === 'object' && !Array.isArray(patchObj.renderable)
+          ? { ...serialized.renderable, ...(patchObj.renderable as Record<string, unknown>) }
+          : patchObj.renderable !== undefined
+            ? patchObj.renderable
+            : serialized.renderable;
+
+      const previewEntity: Record<string, unknown> = {
+        ...serialized,
+        ...patchObj,
+        id: serialized.id,
+        parentId: undefined,
+        transform: mergedTransform,
+        renderable: mergedRenderable,
+      };
+      const patchCheck = validateSceneJSON(
+        { version: 2, entities: [previewEntity] },
+        { checkPythonSafety: false }
+      );
+      if (!patchCheck.valid) {
+        return {
+          ok: false,
+          error: `update_entity 検証エラー: ${patchCheck.errors.map((e) => `${e.path}: ${e.message}`).join('; ')}`,
+          data: { errors: patchCheck.errors },
+        };
+      }
+
+      engine.updateEntity(id, patchObj as EntityUpdatePatch);
       return {
         ok: true,
         data: {
@@ -792,9 +831,93 @@ export async function executeAIBridgeTool(
       return { ok: true, data: { entityId: id, safety } };
     }
 
+    case 'set_variables': {
+      const rawVars = args.variables;
+      const rawDelete = args.deleteKeys;
+      const hasVars = rawVars !== undefined;
+      const hasDeletes = rawDelete !== undefined;
+      if (!hasVars && !hasDeletes) {
+        return {
+          ok: false,
+          error: 'variables オブジェクトまたは deleteKeys 配列を指定してください。',
+        };
+      }
+
+      const toSet: Array<[string, number | string | boolean]> = [];
+      const toDelete = new Set<string>();
+
+      if (hasVars) {
+        if (!rawVars || typeof rawVars !== 'object' || Array.isArray(rawVars)) {
+          return { ok: false, error: 'variables はオブジェクトで指定してください。' };
+        }
+        for (const [k, v] of Object.entries(rawVars as Record<string, unknown>)) {
+          const key = k.trim();
+          if (!key) {
+            return { ok: false, error: '変数名は空でない文字列で指定してください。' };
+          }
+          if (v === null) {
+            toDelete.add(key);
+            continue;
+          }
+          if (
+            typeof v === 'string' ||
+            typeof v === 'boolean' ||
+            (typeof v === 'number' && Number.isFinite(v))
+          ) {
+            toSet.push([key, v]);
+          } else {
+            return {
+              ok: false,
+              error: `変数 "${key}" は有限数値 / 文字列 / boolean（または削除用 null）のみ指定できます。`,
+            };
+          }
+        }
+      }
+
+      if (hasDeletes) {
+        if (!Array.isArray(rawDelete)) {
+          return { ok: false, error: 'deleteKeys は文字列配列で指定してください。' };
+        }
+        for (let i = 0; i < rawDelete.length; i++) {
+          const item = rawDelete[i];
+          if (typeof item !== 'string' || !item.trim()) {
+            return { ok: false, error: `deleteKeys[${i}] は空でない文字列で指定してください。` };
+          }
+          toDelete.add(item.trim());
+        }
+      }
+
+      if (toSet.length === 0 && toDelete.size === 0) {
+        return { ok: false, error: '更新または削除する変数を 1 つ以上指定してください。' };
+      }
+
+      engine.pushHistory();
+      const updatedKeys: string[] = [];
+      const deletedKeys: string[] = [];
+      for (const [k, v] of toSet) {
+        engine.setVariable(k, v);
+        updatedKeys.push(k);
+      }
+      for (const k of toDelete) {
+        if (engine.deleteVariable(k)) {
+          deletedKeys.push(k);
+        }
+      }
+
+      return {
+        ok: true,
+        data: {
+          updatedKeys,
+          deletedKeys,
+          variables: engine.scene.getVariables(),
+          ...(includeSummary ? { summary: getSceneSummary(engine.scene) } : {}),
+        },
+      };
+    }
+
     case 'set_ui_widget': {
       const raw =
-        args.widget && typeof args.widget === 'object'
+        args.widget && typeof args.widget === 'object' && !Array.isArray(args.widget)
           ? (args.widget as CreateUIWidgetOptions)
           : null;
       if (!raw) {
@@ -803,6 +926,18 @@ export async function executeAIBridgeTool(
       const existing = raw.id
         ? engine.scene.getUIWidgets().find((w) => w.id === raw.id)
         : undefined;
+      const previewWidget = existing ? { ...existing, ...raw } : raw;
+      const widgetCheck = validateSceneJSON(
+        { version: 2, entities: [], uiWidgets: [previewWidget] },
+        { checkPythonSafety: false }
+      );
+      if (!widgetCheck.valid) {
+        return {
+          ok: false,
+          error: `set_ui_widget 検証エラー: ${widgetCheck.errors.map((e) => `${e.path}: ${e.message}`).join('; ')}`,
+          data: { errors: widgetCheck.errors },
+        };
+      }
       if (existing) {
         engine.updateUIWidget(existing.id, raw);
         return { ok: true, data: { widgetId: existing.id, action: 'updated' } };

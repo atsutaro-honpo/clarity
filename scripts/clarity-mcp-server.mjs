@@ -125,7 +125,7 @@ const MCP_TOOLS = [
   {
     name: 'spawn_entities',
     description:
-      'AssetCatalog の assetId、または entities 配列（各要素に characterPreset ショートカット可）を指定して一括配置する（Undo 記録付き）。既定は軽量応答（entityCount のみ）で、includeSummary: true を指定すると全 summary も返す。',
+      'AssetCatalog の assetId、または entities 配列（各要素に characterPreset ショートカット可）を指定して一括配置する（Undo 記録付き）。後続の set_script / update から参照する場合は id を明示指定すること。既定は軽量応答（entityCount のみ）で、includeSummary: true で全 summary も返す。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -133,20 +133,95 @@ const MCP_TOOLS = [
         x: { type: 'number' },
         y: { type: 'number' },
         z: { type: 'number' },
-        entities: { type: 'array', items: { type: 'object' } },
+        entities: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', description: '明示 ID（後続の set_script / parentId 等で参照する場合は指定推奨）' },
+              name: { type: 'string' },
+              tag: { type: 'string', description: '例: player, terrain, ground, water, coin, enemy, goal, prop' },
+              parentId: { type: 'string' },
+              isStatic: { type: 'boolean' },
+              isTrigger: { type: 'boolean' },
+              gravityScale: { type: 'number' },
+              colliderShape: { type: 'string', enum: ['box', 'sphere', 'capsule'] },
+              friction: { type: 'number' },
+              restitution: { type: 'number' },
+              characterPreset: { type: 'string', description: '例: heroic_knight, trex, kaiju_neon, sheep_white' },
+              transform: {
+                type: 'object',
+                properties: {
+                  x: { type: 'number' },
+                  y: { type: 'number' },
+                  z: { type: 'number' },
+                  width: { type: 'number', exclusiveMinimum: 0 },
+                  height: { type: 'number', exclusiveMinimum: 0 },
+                  depth: { type: 'number', exclusiveMinimum: 0 },
+                  rotationX: { type: 'number' },
+                  rotationY: { type: 'number' },
+                  rotationZ: { type: 'number' },
+                  scaleX: { type: 'number' },
+                  scaleY: { type: 'number' },
+                  scaleZ: { type: 'number' },
+                },
+              },
+              renderable: {
+                type: 'object',
+                properties: {
+                  type: {
+                    type: 'string',
+                    enum: [
+                      'box3d', 'plane2d', 'sphere3d', 'cylinder3d', 'cone3d',
+                      'capsule3d', 'torus3d', 'splineRoad3d', 'model3d',
+                      'pointLight', 'character3d', 'empty',
+                    ],
+                  },
+                  color: { type: 'string' },
+                  visible: { type: 'boolean' },
+                  roundness: { type: 'number' },
+                  roughness: { type: 'number' },
+                  metalness: { type: 'number' },
+                  emissive: { type: 'string' },
+                  emissiveIntensity: { type: 'number' },
+                  opacity: { type: 'number' },
+                  character: { type: 'object' },
+                  splineRoad: { type: 'object' },
+                },
+              },
+              components: { type: 'object', description: 'Core Behavior / script マップ（get_ai_spec 参照）' },
+            },
+          },
+        },
         includeSummary: { type: 'boolean', description: '応答に全 scene summary を含めるか（デフォルト false、全体確認は get_scene_summary を推奨）' },
       },
     },
   },
   {
     name: 'update_entity',
-    description: '指定 ID の Entity の transform / renderable / characterPreset / 物理設定を更新する（Undo 記録付き）。',
+    description: '指定 ID の Entity の transform / renderable / characterPreset / 物理設定をスキーマ検証付きで更新する（Undo 記録付き）。',
     inputSchema: {
       type: 'object',
       required: ['id', 'patch'],
       properties: {
         id: { type: 'string' },
-        patch: { type: 'object' },
+        patch: {
+          type: 'object',
+          properties: {
+            name: { type: 'string' },
+            tag: { type: 'string' },
+            isStatic: { type: 'boolean' },
+            isTrigger: { type: 'boolean' },
+            gravityScale: { type: 'number' },
+            colliderShape: { type: 'string', enum: ['box', 'sphere', 'capsule'] },
+            friction: { type: 'number' },
+            restitution: { type: 'number' },
+            lockRotations: { type: 'boolean' },
+            characterPreset: { type: 'string' },
+            transform: { type: 'object' },
+            renderable: { type: 'object' },
+          },
+        },
         includeSummary: { type: 'boolean', description: '応答に全 scene summary を含めるか（デフォルト false、全体確認は get_scene_summary を推奨）' },
       },
     },
@@ -180,12 +255,57 @@ const MCP_TOOLS = [
     },
   },
   {
+    name: 'set_variables',
+    description:
+      'シーンのグローバル変数（UIWidget の bindVariable や Python ctx.get_variable で参照）を一括設定・削除する（Undo 記録付き）。値に null を指定するか deleteKeys で削除できる。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        variables: {
+          type: 'object',
+          description: 'キーと値（有限数値 / 文字列 / boolean / 削除用 null）のマップ',
+          additionalProperties: {
+            type: ['number', 'string', 'boolean', 'null'],
+          },
+        },
+        deleteKeys: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '削除する変数キー名の配列',
+        },
+        includeSummary: {
+          type: 'boolean',
+          description: '応答に全 scene summary を含めるか（デフォルト false）',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'set_ui_widget',
-    description: 'HP バー・スコア・照準・ホットバー・ミニマップ等の UIWidget を追加または更新する。',
+    description: 'HP バー・スコア・照準・ホットバー・ミニマップ等の UIWidget をスキーマ検証付きで追加または更新する。',
     inputSchema: {
       type: 'object',
       required: ['widget'],
-      properties: { widget: { type: 'object' } },
+      properties: {
+        widget: {
+          type: 'object',
+          properties: {
+            id: { type: 'string', description: '既存 ID を指定すると更新、新規または省略で追加' },
+            type: { type: 'string', enum: ['button', 'label', 'bar', 'crosshair', 'hotbar', 'minimap'] },
+            label: { type: 'string' },
+            x: { type: 'number' },
+            y: { type: 'number' },
+            width: { type: 'number' },
+            height: { type: 'number' },
+            bindVariable: { type: 'string', description: '紐づけるシーン変数名（set_variables で初期値定義推奨）' },
+            maxValue: { type: 'number' },
+            color: { type: 'string' },
+            hotbarMode: { type: 'string', enum: ['voxel', 'build'] },
+            visible: { type: 'boolean' },
+          },
+        },
+      },
     },
   },
   {
@@ -334,15 +454,35 @@ const MCP_TOOLS = [
   {
     name: 'apply_batch',
     description:
-      'spawn / update / delete / set_script / set_ui / delete_ui / set_environment の複数操作（最大 50 件）を 1 回の Undo 履歴・失敗時自動ロールバック付きでアトミック実行する。',
+      'clear / spawn / update / delete / set_script / set_variables / set_ui / delete_ui / set_environment の複数操作（最大 50 件）を 1 回の Undo 履歴・失敗時自動ロールバック付きでアトミック実行する。',
     inputSchema: {
       type: 'object',
       required: ['ops'],
       properties: {
         ops: {
           type: 'array',
-          description: '各要素は { op: "spawn"|"update"|"delete"|"set_script"|"set_ui"|"delete_ui"|"set_environment", ...対応ツール引数 }',
-          items: { type: 'object' },
+          description:
+            '各要素は { op: "clear"|"spawn"|"update"|"delete"|"set_script"|"set_variables"|"set_ui"|"delete_ui"|"set_environment", ...対応ツール引数 }',
+          items: {
+            type: 'object',
+            required: ['op'],
+            properties: {
+              op: {
+                type: 'string',
+                enum: [
+                  'clear',
+                  'spawn',
+                  'update',
+                  'delete',
+                  'set_script',
+                  'set_variables',
+                  'set_ui',
+                  'delete_ui',
+                  'set_environment',
+                ],
+              },
+            },
+          },
         },
         includeSummary: {
           type: 'boolean',
@@ -500,7 +640,7 @@ function sendToolCallToEditor(tool, toolArgs) {
   if (!activeSocket || activeSocket.destroyed) {
     return Promise.reject(
       new Error(
-        `Clarity Studio が未接続です。エディタ右側 World タブ「ローカル AI (MCP) 接続」に ws://${HOST}:${serverPort} とトークンを入力して接続してください。`
+        `Clarity Studio が未接続です。上部ツールバー「🤖 AIで作る」→「🔌 ローカル MCP」タブで ws://${HOST}:${serverPort} とトークンを入力して接続してください（またはブラウザ URL に ?mcpPort=${serverPort}&mcpToken=<TOKEN> を付けて開けます）。`
       )
     );
   }
@@ -787,6 +927,9 @@ server.listen(PORT, HOST, () => {
     `[Clarity MCP] Listening on ws://${HOST}:${serverPort} (127.0.0.1 only)\n`
   );
   process.stderr.write(`[Clarity MCP] Session Token: ${TOKEN}\n`);
+  process.stderr.write(
+    `[Clarity MCP] Quick Connect Query (localhost only): ?mcpPort=${serverPort}&mcpToken=${TOKEN}\n`
+  );
 });
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });

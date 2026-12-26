@@ -44,7 +44,7 @@ function createMockRenderer(
   };
 }
 
-describe('AI Integration Step 2: Local MCP Bridge & All 23 Tools', () => {
+describe('AI Integration Step 2: Local MCP Bridge & All 24 Tools', () => {
   beforeAll(async () => {
     await preloadPythonRuntime();
   });
@@ -1124,6 +1124,110 @@ def on_update(self, ctx, dt, collisions, state):
       opts
     );
     expect(delLast.ok).toBe(false);
+
+    engine.dispose();
+  });
+
+  it('supports set_variables (with Undo), apply_batch clear/set_variables, and validates update_entity & set_ui_widget patches', async () => {
+    const engine = new GameEngine({
+      container: {} as HTMLElement,
+      renderer: createMockRenderer(),
+      physics: new SimpleAABBPhysics(),
+      game: new SandboxGame(),
+    });
+    engine.setGame(new SandboxGame());
+
+    // 1. set_variables: rejects invalid values (NaN / object), sets & deletes valid keys, supports Undo
+    const badVar = await executeAIBridgeTool(engine, 'set_variables', {
+      variables: { score: Number.NaN },
+    });
+    expect(badVar.ok).toBe(false);
+
+    const okVars = await executeAIBridgeTool(engine, 'set_variables', {
+      variables: { coins: 0, lives: 3, stageName: 'Forest', hardMode: true },
+    });
+    expect(okVars.ok).toBe(true);
+    expect(engine.scene.getVariable('coins')).toBe(0);
+    expect(engine.scene.getVariable('lives')).toBe(3);
+    expect(engine.scene.getVariable('stageName')).toBe('Forest');
+    expect(engine.scene.getVariable('hardMode')).toBe(true);
+
+    const delVars = await executeAIBridgeTool(engine, 'set_variables', {
+      variables: { hardMode: null },
+      deleteKeys: ['stageName'],
+    });
+    expect(delVars.ok).toBe(true);
+    expect(engine.scene.getVariable('hardMode')).toBeUndefined();
+    expect(engine.scene.getVariable('stageName')).toBeUndefined();
+
+    await executeAIBridgeTool(engine, 'undo_last_action', {});
+    expect(engine.scene.getVariable('hardMode')).toBe(true);
+    expect(engine.scene.getVariable('stageName')).toBe('Forest');
+
+    // 2. apply_batch with clear + set_variables + spawn + set_ui in one atomic Undo step
+    const batchRes = await executeAIBridgeTool(engine, 'apply_batch', {
+      ops: [
+        { op: 'clear', all: true },
+        { op: 'set_variables', variables: { coins: 5 } },
+        {
+          op: 'spawn',
+          entities: [
+            {
+              id: 'val_box',
+              name: 'ValBox',
+              tag: 'prop',
+              transform: { x: 0, y: 1, z: 0, width: 2, height: 2, depth: 2 },
+              renderable: { type: 'box3d', color: '#38bdf8' },
+            },
+          ],
+        },
+        {
+          op: 'set_ui',
+          widget: { id: 'ui_coins', type: 'label', label: 'Coins', bindVariable: 'coins', x: 10, y: 10 },
+        },
+      ],
+    });
+    expect(batchRes.ok).toBe(true);
+    expect(engine.scene.getAll()).toHaveLength(1);
+    expect(engine.scene.getVariable('coins')).toBe(5);
+    const diag = await executeAIBridgeTool(engine, 'validate_scene', {});
+    expect(diag.ok).toBe(true);
+    expect(
+      (diag.data as { diagnostics: Array<{ code: string }> }).diagnostics.some(
+        (d) => d.code === 'unbound_ui_variable'
+      )
+    ).toBe(false);
+
+    // 3. update_entity rejects non-positive dimensions / NaN / invalid renderable.type
+    const badDim = await executeAIBridgeTool(engine, 'update_entity', {
+      id: 'val_box',
+      patch: { transform: { width: -2 } },
+    });
+    expect(badDim.ok).toBe(false);
+    expect(engine.scene.get('val_box')?.transform.width).toBe(2);
+
+    const badNaN = await executeAIBridgeTool(engine, 'update_entity', {
+      id: 'val_box',
+      patch: { transform: { x: Number.NaN } },
+    });
+    expect(badNaN.ok).toBe(false);
+
+    const badRenderType = await executeAIBridgeTool(engine, 'update_entity', {
+      id: 'val_box',
+      patch: { renderable: { type: 'invalidMesh' } },
+    });
+    expect(badRenderType.ok).toBe(false);
+
+    // 4. set_ui_widget rejects unknown widget type and NaN coordinates
+    const badWidget = await executeAIBridgeTool(engine, 'set_ui_widget', {
+      widget: { type: 'unknownWidget', label: 'Bad', x: 10, y: 10 },
+    });
+    expect(badWidget.ok).toBe(false);
+
+    const badWidgetCoord = await executeAIBridgeTool(engine, 'set_ui_widget', {
+      widget: { id: 'ui_coins', x: Number.NaN },
+    });
+    expect(badWidgetCoord.ok).toBe(false);
 
     engine.dispose();
   });

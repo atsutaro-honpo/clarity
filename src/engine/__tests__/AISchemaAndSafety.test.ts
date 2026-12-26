@@ -340,6 +340,9 @@ def on_start(self, ctx, state):
     expect(md).toContain('manage_levels');
     expect(md).toContain('ctx.load_level');
     expect(md).toContain('load_world_preset');
+    expect(md).toContain('set_variables');
+    expect(md).toContain('ctx.get_hud().get("phase")');
+    expect(md).toContain('最小動作例');
     expect(md).toContain('禁止 import');
     expect(md).toContain(`(${ASSET_CATALOG.length} 種)`);
   });
@@ -420,6 +423,10 @@ def on_start(self, ctx, state):
       expect(diag.errors, bp.id).toEqual([]);
       expect(diag.diagnostics, `${bp.id} diagnostics: ${JSON.stringify(diag.diagnostics)}`).toEqual([]);
 
+      const playerDef = bp.scene.entities.find((e) => e.tag === 'player');
+      expect(playerDef?.components?.playerControl, `${bp.id} playerControl`).toBeDefined();
+      expect((playerDef?.components?.playerControl as { mode?: string } | undefined)?.mode, bp.id).toBe('3d');
+
       const engine = new GameEngine({
         container: {} as HTMLElement,
         renderer: createHeadlessRenderer(),
@@ -428,19 +435,28 @@ def on_start(self, ctx, state):
       });
       engine.importSceneJSON(JSON.stringify(bp.scene));
 
+      const startZ = playerDef?.transform.z ?? 0;
       const inspectRes = await executeAIBridgeTool(engine, 'play_and_inspect', {
         frames: 60,
         stopAfter: true,
         ...(bp.id === 'kaiju_arena'
           ? { inputs: [{ key: 'KeyF', startFrame: 5, endFrame: 7 }] }
-          : {}),
+          : bp.id === 'dino_escape'
+            ? { inputs: [{ key: 'ArrowUp', startFrame: 5, endFrame: 25 }] }
+            : {}),
       });
       expect(inspectRes.ok, `${bp.id}: ${inspectRes.error ?? ''}`).toBe(true);
       const data = inspectRes.data as {
         scriptErrors: unknown[];
         variables: Record<string, unknown>;
+        entityStates: Array<{ id: string; after: { pos: [number, number, number] } | null; deltaPos: [number, number, number] | null }>;
       };
       expect(data.scriptErrors, `${bp.id} scriptErrors`).toEqual([]);
+
+      if (bp.id === 'dino_escape') {
+        const dinoPlayer = data.entityStates.find((s) => s.id === 'dino_player');
+        expect(dinoPlayer?.after?.pos[2]).toBeLessThan(startZ - 1.5);
+      }
 
       if (bp.id === 'kaiju_arena') {
         expect(Number(data.variables.boss_hp)).toBeLessThan(120);

@@ -111,6 +111,7 @@ async function main() {
         'update_entity',
         'delete_entity',
         'set_entity_script',
+        'set_variables',
         'set_ui_widget',
         'delete_ui_widget',
         'clear_scene',
@@ -215,7 +216,7 @@ async function main() {
     assert.equal(capRes.result.content[0].data.length, 180000);
     wsSock.destroy();
 
-    console.log('MCP bridge smoke test PASSED (23 tools, 401 token check, 403 origin check, 101 WS relay, fragmented PNG).');
+    console.log('MCP bridge smoke test PASSED (24 tools, 401 token check, 403 origin check, 101 WS relay, fragmented PNG).');
   } finally {
     child.stdin.end();
     child.kill();

@@ -29,21 +29,31 @@ export function createPlayerControlPlugin(): BehaviorPlugin {
           player.vx = mx * ctrl.moveSpeed;
           player.vy = my * ctrl.moveSpeed;
         } else if (ctrl.mode === '3d') {
-          let mz = 0;
-          if (ctx.input.isAnyDown(['KeyW', 'ArrowUp'])) mz -= 1;
-          if (ctx.input.isAnyDown(['KeyS', 'ArrowDown'])) mz += 1;
-          const len = Math.hypot(mx, mz);
+          let forward = 0;
+          let right = 0;
+          if (ctx.input.isAnyDown(['KeyW', 'ArrowUp'])) forward += 1;
+          if (ctx.input.isAnyDown(['KeyS', 'ArrowDown'])) forward -= 1;
+          if (ctx.input.isAnyDown(['KeyD', 'ArrowRight'])) right += 1;
+          if (ctx.input.isAnyDown(['KeyA', 'ArrowLeft'])) right -= 1;
+          const len = Math.hypot(forward, right);
+          let worldX = 0;
+          let worldZ = 0;
           if (len > 0) {
-            mx /= len;
-            mz /= len;
-            const targetYaw = Math.atan2(mx, mz);
+            forward /= len;
+            right /= len;
+            const yaw = ctx.getCameraYaw();
+            const sinY = Math.sin(yaw);
+            const cosY = Math.cos(yaw);
+            worldX = -sinY * forward + cosY * right;
+            worldZ = -cosY * forward - sinY * right;
+            const targetYaw = Math.atan2(worldX, worldZ);
             let diff = targetYaw - player.transform.rotationY;
             while (diff > Math.PI) diff -= Math.PI * 2;
             while (diff < -Math.PI) diff += Math.PI * 2;
             player.transform.rotationY += diff * Math.min(1, 16 * dt);
           }
-          player.vx = mx * ctrl.moveSpeed;
-          player.vz = mz * ctrl.moveSpeed;
+          player.vx = worldX * ctrl.moveSpeed;
+          player.vz = worldZ * ctrl.moveSpeed;
           if (ctx.input.wasPressed('Space') && player.grounded) {
             player.vy = ctrl.jumpForce;
             player.grounded = false;

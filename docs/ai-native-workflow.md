@@ -2,11 +2,11 @@
 
 Clarity Engine は、外部 AI（MCP クライアント）が **仕様取得 → シーン構築 → 静的診断 → 仮想入力プレイ検証 → 視点キャプチャ → 自己修復** を 1 ループで回せる AI-Native 3D ゲームエンジンです。
 
-## 1. MCP ツール一覧（23 ツール）
+## 1. MCP ツール一覧（24 ツール）
 
 | カテゴリ | ツール | 概要 |
 |---|---|---|
-| 仕様・資産 | `get_ai_spec` | Core / Genre パック別の最新仕様書をコード生成（15キャラ/6地形/シェーダー/Level管理含む） |
+| 仕様・資産 | `get_ai_spec` | Core / Genre パック別の最新仕様書をコード生成（最小例・Python 戻り値型・15キャラ/6地形/シェーダー/Level管理含む） |
 | 仕様・資産 | `list_assets` | 内蔵 `AssetCatalog` をカテゴリ / キーワード検索 |
 | 仕様・資産 | `list_character_presets` | Character Studio の全 15 プリセット（`blocky`/`heroic`/`beast`/`animal`）を検索 |
 | 取得・診断 | `get_scene_summary` | 軽量なシーン構造サマリー（`characterPreset` / `characterProportions` 含む） |
@@ -14,13 +14,14 @@ Clarity Engine は、外部 AI（MCP クライアント）が **仕様取得 →
 | 取得・診断 | `export_scene` | `SceneJSON (version: 2)` をそのまま取得 |
 | 取得・診断 | `get_entity` | 単一 Entity の詳細と Python スクリプト全文 |
 | 編集 | `spawn_entities` | `assetId` または Entity 配列（`characterPreset` ショートカット対応）の一括配置 |
-| 編集 | `update_entity` | Transform / Renderable / `characterPreset` / 物理設定の更新 |
+| 編集 | `update_entity` | Transform / Renderable / `characterPreset` / 物理設定の更新（スキーマ検証付き） |
 | 編集 | `delete_entity` | ID / IDs 削除（`includeChildren` 対応） |
 | 編集 | `set_entity_script` | Python 3.14 スクリプト設定（AST 安全・構文検証付き） |
-| 編集 | `set_ui_widget` / `delete_ui_widget` | HUD・ミニマップ等の追加/更新/削除 |
+| 編集 | `set_variables` | シーンのグローバル変数（UI `bindVariable` 初期値等）を一括設定・削除 |
+| 編集 | `set_ui_widget` / `delete_ui_widget` | HUD・ミニマップ等の追加/更新/削除（スキーマ検証付き） |
 | 編集 | `set_environment` | 空・霧・BGM・環境光・`visuals`（Bloom / 水面 / 空シェーダー）の設定 |
 | 編集 | `manage_levels` | 複数ステージの `list` / `add` / `switch` / `rename` / `delete`（`list` は確認不要） |
-| 編集 | `apply_batch` | 最大 50 操作を 1 Undo 単位・失敗時自動ロールバックでアトミック実行 |
+| 編集 | `apply_batch` | `clear` / `set_variables` 含む最大 50 操作を 1 Undo 単位・失敗時自動ロールバックでアトミック実行 |
 | 編集 | `clear_scene` | Entity 一括消去（`all: true` で UI/変数/環境も初期化） |
 | 編集 | `load_sample` | 内蔵サンプル（例: `kart-grand-prix`, `br-battle-royale`）を直接読込 |
 | 編集 | `load_world_preset` | 内蔵 6 バイオーム × 4 時間帯のワールド地形プリセットを読込 |
@@ -38,12 +39,12 @@ Clarity Engine は、外部 AI（MCP クライアント）が **仕様取得 →
    - 作りたいアイデアを入力して「新規ゲーム生成」または「現在のシーンを改造」プロンプトをコピーし、ChatGPT / Claude / Gemini へ貼り付け。
    - 返ってきた `SceneJSON (version: 2)` または `{ "ops": [...] }`（Markdown ```` ```json ```` 付き回答のまま可）を貼り付け、「🔍 検証・診断」「🚀 検証してシーンへ反映」で Pyodide AST 安全ゲートと日本語 Diff を確認して反映。
    - エラーや診断警告がある場合は「📋 修正依頼プロンプトをコピー」で 1 ターン自己修復ループが可能。
-2. **🔌 ローカル MCP**: `npm run mcp` コマンドコピー・接続・確認ゲート ON/OFF・全 23 ツール一覧・操作ログ。
+2. **🔌 ローカル MCP**: `npm run mcp` コマンドコピー・Claude Desktop / Cursor / Antigravity 用設定 JSON コピー・接続・確認ゲート ON/OFF・全 24 ツール一覧・操作ログ。
 3. **📖 仕様書 & プリセット**: Core / 全パック+Assets の最新 Markdown 仕様書プレビュー、15 キャラプリセット即時配置、6 バイオーム × 4 時間帯ワールド読込。
 
 ## 3. 接続の安全性と開発体験
 
-- **127.0.0.1 / localhost 限定 WebSocket** + セッショントークン認証（Opt-in 接続）
+- **127.0.0.1 / localhost 限定 WebSocket** + セッショントークン認証（Opt-in 接続。localhost 環境では `?mcpPort=4175&mcpToken=...` でのワンクリック接続にも対応し、トークンは即座に URL から除去）
 - **非ブロッキング確認モーダル**：確認待ち中も `get_scene_summary` / `validate_scene` / `capture_viewport` / `manage_levels(list)` 等の読み取りツールをブロックしません（確認 ON/OFF は `localStorage` に保存）
 - **HMR / リロード自動再接続**：同一タブの `sessionStorage` に接続情報を保持し、サーバー再起動や HMR リロード時に指数バックオフ（最大 12 回）で自動再接続します（「切断する」で即時破棄）
 

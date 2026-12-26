@@ -25,7 +25,6 @@ import {
   type TimeOfDayKey,
   type WorldBiomeKey,
 } from '../games/WorldPresets';
-import { CLARITY_BUILD_SHA } from '../utils/buildInfo';
 import { AI_STUDIO_BLUEPRINTS, type AIStudioBlueprint } from './aiStudioPresets';
 
 type AIStudioTab = 'builder' | 'mcp' | 'spec';
@@ -56,6 +55,7 @@ const MCP_CAPABILITY_BADGES: ReadonlyArray<{ name: string; label: string; kind: 
   { name: 'update_entity', label: '個体更新', kind: 'write' },
   { name: 'delete_entity', label: '削除', kind: 'write' },
   { name: 'set_entity_script', label: 'Python書込', kind: 'write' },
+  { name: 'set_variables', label: 'グローバル変数', kind: 'write' },
   { name: 'set_ui_widget', label: 'UI追加/更新', kind: 'write' },
   { name: 'delete_ui_widget', label: 'UI削除', kind: 'write' },
   { name: 'clear_scene', label: 'シーン消去', kind: 'write' },
@@ -244,6 +244,72 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
     setLastDiagnostics(null);
     setLastDiff(null);
   };
+
+  const handleQuickPlayBlueprint = async (bp: AIStudioBlueprint): Promise<void> => {
+    const engine = engineRef.current;
+    if (!engine) {
+      setStatusKind('error');
+      setStatusMsg('エンジン初期化中です。少し待ってからお試しください。');
+      return;
+    }
+    setIdeaJa(bp.promptHintJa);
+    setBuilderMode('new');
+    const payload = bp.visuals ? { ...bp.scene, visuals: bp.visuals } : bp.scene;
+    setRawPaste(JSON.stringify(payload, null, 2));
+    setBusy(true);
+    setStatusKind('idle');
+    setStatusMsg(`「${bp.title}」を安全検証してシーンへ反映中...`);
+    try {
+      await preloadPythonRuntime();
+      if (engine.getSnapshot().mode === 'play') {
+        engine.stopPlay();
+      }
+      const report = diagnoseScene(bp.scene, { checkPythonSafety: true });
+      setLastDiagnostics(report);
+      if (!report.valid) {
+        setStatusKind('error');
+        setStatusMsg(`設計図の検証エラーが ${report.errors.length} 件見つかりました。`);
+        return;
+      }
+      const beforeSnap: SceneJSON = engine.scene.toJSON();
+      engine.importSceneJSON(JSON.stringify(bp.scene));
+      applyVisualsObj(engine, bp.visuals);
+      engine.setCameraMode('3d');
+      setLastDiff(diffScenes(beforeSnap, engine.scene.toJSON()));
+      setAppliedOnce(true);
+      setStatusKind('ok');
+      setStatusMsg(`🚀「${bp.title}」を反映しました！`);
+      onPlayNow();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const mcpClientConfigJson = useMemo(() => {
+    let port = '4175';
+    try {
+      const parsed = new URL(mcpUrl.trim());
+      if (parsed.port) port = parsed.port;
+    } catch {
+      // keep default port
+    }
+    const tokenVal = mcpToken.trim() || 'my-local-clarity-token';
+    return JSON.stringify(
+      {
+        mcpServers: {
+          'clarity-engine': {
+            command: 'node',
+            args: ['scripts/clarity-mcp-server.mjs', '--port', port],
+            env: {
+              CLARITY_MCP_TOKEN: tokenVal,
+            },
+          },
+        },
+      },
+      null,
+      2
+    );
+  }, [mcpUrl, mcpToken]);
 
   const handleValidateOnly = async (): Promise<void> => {
     const extracted = extractAIJsonPayload(rawPaste);
@@ -497,21 +563,7 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
                   color: '#6ee7b7',
                 }}
               >
-                23 MCP Tools · 15 キャラ · 6 地形
-              </span>
-              <span
-                style={{
-                  fontSize: 10,
-                  fontWeight: 700,
-                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-                  padding: '2px 7px',
-                  borderRadius: 999,
-                  background: 'rgba(148, 163, 184, 0.16)',
-                  border: '1px solid rgba(148, 163, 184, 0.35)',
-                  color: '#cbd5e1',
-                }}
-              >
-                build {CLARITY_BUILD_SHA}
+                24 MCP Tools · 15 キャラ · 6 地形
               </span>
             </div>
             <div style={{ fontSize: 11.5, color: '#cbd5e1', marginTop: 2 }}>
@@ -586,10 +638,8 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
                   }}
                 >
                   {AI_STUDIO_BLUEPRINTS.map((bp) => (
-                    <button
+                    <div
                       key={bp.id}
-                      type="button"
-                      onClick={() => handleLoadBlueprint(bp)}
                       style={{
                         textAlign: 'left',
                         padding: 10,
@@ -597,35 +647,76 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
                         border: '1px solid rgba(56, 189, 248, 0.28)',
                         background: 'rgba(30, 41, 59, 0.72)',
                         color: '#f8fafc',
-                        cursor: 'pointer',
                         display: 'flex',
                         flexDirection: 'column',
-                        gap: 4,
+                        justifyContent: 'space-between',
+                        gap: 6,
                       }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                        <span style={{ fontSize: 13.5, fontWeight: 700 }}>
-                          {bp.emoji} {bp.title}
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                          <span style={{ fontSize: 13.5, fontWeight: 700 }}>
+                            {bp.emoji} {bp.title}
+                          </span>
+                        </div>
+                        <span style={{ fontSize: 11, color: '#cbd5e1', lineHeight: 1.35 }}>
+                          {bp.subtitle}
+                        </span>
+                        <span
+                          style={{
+                            alignSelf: 'flex-start',
+                            marginTop: 2,
+                            fontSize: 10,
+                            fontWeight: 700,
+                            padding: '1px 6px',
+                            borderRadius: 999,
+                            background: 'rgba(56, 189, 248, 0.14)',
+                            color: '#7dd3fc',
+                          }}
+                        >
+                          {bp.badge}
                         </span>
                       </div>
-                      <span style={{ fontSize: 11, color: '#cbd5e1', lineHeight: 1.35 }}>
-                        {bp.subtitle}
-                      </span>
-                      <span
-                        style={{
-                          alignSelf: 'flex-start',
-                          marginTop: 2,
-                          fontSize: 10,
-                          fontWeight: 700,
-                          padding: '1px 6px',
-                          borderRadius: 999,
-                          background: 'rgba(56, 189, 248, 0.14)',
-                          color: '#7dd3fc',
-                        }}
-                      >
-                        {bp.badge}
-                      </span>
-                    </button>
+                      <div style={{ display: 'flex', gap: 6, marginTop: 2 }}>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleQuickPlayBlueprint(bp)}
+                          style={{
+                            flex: 1,
+                            padding: '6px 8px',
+                            borderRadius: 7,
+                            border: '1px solid #34d399',
+                            background: 'linear-gradient(135deg, #059669, #0284c7)',
+                            color: '#ffffff',
+                            fontSize: 11,
+                            fontWeight: 700,
+                            cursor: busy ? 'wait' : 'pointer',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          ▶ 即反映して遊ぶ
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleLoadBlueprint(bp)}
+                          style={{
+                            padding: '6px 8px',
+                            borderRadius: 7,
+                            border: '1px solid #475569',
+                            background: 'rgba(15, 23, 42, 0.85)',
+                            color: '#cbd5e1',
+                            fontSize: 11,
+                            fontWeight: 700,
+                            cursor: busy ? 'wait' : 'pointer',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          JSONを見る
+                        </button>
+                      </div>
+                    </div>
                   ))}
                 </div>
               </div>
@@ -1098,10 +1189,63 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
                 )}
               </div>
 
-              {/* 23 Tools capability grid */}
+              {/* MCP Client Config JSON Helper */}
+              <div style={cardStyle}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: 8,
+                    marginBottom: 8,
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: 12.5, fontWeight: 700, color: '#7dd3fc' }}>
+                      ⚙️ MCP クライアント設定 JSON（Claude Desktop / Cursor / Antigravity 向け）
+                    </div>
+                    <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
+                      固定トークン（<code>CLARITY_MCP_TOKEN</code>）を設定しておくと、毎回ログからトークンを転記せずに再接続できます。
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      writeClipboardOrFallback(mcpClientConfigJson, (ok) =>
+                        setMcpCopied(
+                          ok
+                            ? 'MCP クライアント設定 JSON をコピーしました！（cwd はプロジェクトルートに設定してください）'
+                            : 'コピーに失敗しました'
+                        )
+                      )
+                    }
+                    style={actionBtn('linear-gradient(135deg, #0284c7, #4f46e5)', '#38bdf8')}
+                  >
+                    📋 設定 JSON コピー
+                  </button>
+                </div>
+                <pre
+                  style={{
+                    margin: 0,
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    background: 'rgba(2, 6, 23, 0.9)',
+                    border: '1px solid #334155',
+                    fontSize: 11,
+                    lineHeight: 1.4,
+                    color: '#a5f3fc',
+                    overflow: 'auto',
+                  }}
+                >
+                  {mcpClientConfigJson}
+                </pre>
+              </div>
+
+              {/* 24 Tools capability grid */}
               <div style={cardStyle}>
                 <div style={{ fontSize: 12.5, fontWeight: 700, color: '#7dd3fc', marginBottom: 8 }}>
-                  🛠️ 利用可能な MCP ツール一覧（全 23 種）
+                  🛠️ 利用可能な MCP ツール一覧（全 24 種）
                 </div>
                 <div
                   style={{

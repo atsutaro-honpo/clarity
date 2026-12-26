@@ -172,7 +172,7 @@ function addExplorationPlayer(entities: Entity[], x: number, y: number, z: numbe
           ...createDefaultBehavior('playerControl'),
           mode: '3d',
           moveSpeed: 10,
-          jumpSpeed: 11,
+          jumpForce: 11,
         },
       },
     })

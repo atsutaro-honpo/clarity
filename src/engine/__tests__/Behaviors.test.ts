@@ -358,4 +358,66 @@ describe('BehaviorSystem', () => {
     expect(platform.transform.x).toBeCloseTo(0.6, 3);
     expect(rider.transform.x).toBeCloseTo(0.6, 3);
   });
+
+  it('moves 3d playerControl relative to camera yaw with arrow keys and normalizes diagonals', () => {
+    const scene = new Scene();
+    const { ctx } = createMockContext(scene);
+    const behaviors = new BehaviorSystem();
+
+    let camYaw = 0;
+    ctx.getCameraYaw = () => camYaw;
+
+    const player = scene.add(
+      createEntity({
+        name: 'Hero3D',
+        tag: 'player',
+        transform: { x: 0, y: 1, z: 0 },
+        components: {
+          playerControl: { mode: '3d', moveSpeed: 10, jumpForce: 12, flyMode: false },
+        },
+      })
+    );
+    player.grounded = true;
+
+    // yaw = 0 (camera looking toward -Z): ArrowUp moves -Z, ArrowRight moves +X, does not jump
+    ctx.input.setVirtualKey('ArrowUp', true);
+    behaviors.update(ctx, 1 / 60, []);
+    expect(player.vx).toBeCloseTo(0, 5);
+    expect(player.vz).toBeCloseTo(-10, 5);
+    expect(player.vy).toBe(0);
+
+    // Diagonal ArrowUp + ArrowRight normalized to speed 10
+    ctx.input.setVirtualKey('ArrowRight', true);
+    behaviors.update(ctx, 1 / 60, []);
+    expect(Math.hypot(player.vx, player.vz)).toBeCloseTo(10, 4);
+    expect(player.vx).toBeGreaterThan(0);
+    expect(player.vz).toBeLessThan(0);
+    ctx.input.setVirtualKey('ArrowRight', false);
+
+    // yaw = +PI/2 (camera looking toward -X): ArrowUp moves -X, ArrowRight moves -Z
+    camYaw = Math.PI / 2;
+    behaviors.update(ctx, 1 / 60, []);
+    expect(player.vx).toBeCloseTo(-10, 5);
+    expect(player.vz).toBeCloseTo(0, 5);
+
+    ctx.input.setVirtualKey('ArrowUp', false);
+    ctx.input.setVirtualKey('ArrowRight', true);
+    behaviors.update(ctx, 1 / 60, []);
+    expect(player.vx).toBeCloseTo(0, 5);
+    expect(player.vz).toBeCloseTo(-10, 5);
+
+    // yaw = PI (camera looking toward +Z): ArrowUp moves +Z, ArrowDown moves -Z
+    camYaw = Math.PI;
+    ctx.input.setVirtualKey('ArrowRight', false);
+    ctx.input.setVirtualKey('ArrowUp', true);
+    behaviors.update(ctx, 1 / 60, []);
+    expect(player.vx).toBeCloseTo(0, 5);
+    expect(player.vz).toBeCloseTo(10, 5);
+
+    ctx.input.setVirtualKey('ArrowUp', false);
+    ctx.input.setVirtualKey('ArrowDown', true);
+    behaviors.update(ctx, 1 / 60, []);
+    expect(player.vx).toBeCloseTo(0, 5);
+    expect(player.vz).toBeCloseTo(-10, 5);
+  });
 });

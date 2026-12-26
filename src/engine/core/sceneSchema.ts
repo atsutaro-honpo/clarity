@@ -1125,7 +1125,36 @@ ${worldPresetLines}
 - \`environment.skyPreset\`: \`none\` / \`morning\` / \`day\` / \`sunset\` / \`night\`
 - \`environment.bgmPreset\`: \`none\` / \`adventure\` / \`dungeon\` / \`chill\`
 - すべての数値は有限値（\`NaN\` / \`Infinity\` 禁止）、\`width/height/depth > 0\`、\`id\` は一意。
+- **\`id\` 明示ルール**: 後続の \`set_script\` / \`update\` / \`parentId\` / \`trackEntityIds\` から参照する Entity は、\`spawn\` 時に必ず \`"id": "player_1"\` のように明示 \`id\` を付けてください（省略すると自動 UUID になります）。
 - 迷ったらまず **Core Behavior**（汎用プリミティブ）＋ \`script\`（Python 3.14）で構築し、ジャンル固有パックは明示的に必要な場合のみ使用する。
+
+## 最小動作例（SceneJSON / apply_batch）
+\`\`\`json
+{
+  "version": 2,
+  "environment": { "skyPreset": "day", "bgmPreset": "adventure", "fogEnabled": false, "ambientIntensity": 1.0 },
+  "variables": { "coins": 0 },
+  "uiWidgets": [
+    { "id": "ui_coins", "type": "label", "label": "Coins", "bindVariable": "coins", "x": 16, "y": 16 }
+  ],
+  "entities": [
+    {
+      "id": "ground_1", "name": "Ground", "tag": "terrain", "isStatic": true,
+      "transform": { "x": 0, "y": -0.5, "z": 0, "width": 30, "height": 1, "depth": 30 },
+      "renderable": { "type": "box3d", "color": "#4ade80" }
+    },
+    {
+      "id": "player_1", "name": "Hero", "tag": "player", "isStatic": false, "characterPreset": "heroic_knight",
+      "transform": { "x": 0, "y": 1.2, "z": 0, "width": 1, "height": 1.8, "depth": 1 },
+      "components": { "playerControl": { "mode": "3d", "moveSpeed": 7, "jumpForce": 10 } }
+    }
+  ]
+}
+\`\`\`
+- **MCP \`apply_batch\` 記法（最大 50 操作・1 Undo・失敗時自動ロールバック）**:
+  - 対応 \`op\`: \`clear\` / \`set_environment\` / \`set_variables\` / \`spawn\` / \`update\` / \`delete\` / \`set_script\` / \`set_ui\` / \`delete_ui\`
+  - 例: \`{ "ops": [{ "op": "clear", "all": true }, { "op": "set_variables", "variables": { "coins": 0 } }, { "op": "spawn", "entities": [{ "id": "hero", "name": "Hero", "tag": "player", "characterPreset": "heroic_knight", "transform": { "x": 0, "y": 1.2, "z": 0, "width": 1, "height": 1.8, "depth": 1 } }] }, { "op": "set_script", "id": "hero", "code": "def on_start(self, ctx, state):\\n    ctx.set_variable(\\"coins\\", 0)\\n" }, { "op": "set_ui", "widget": { "id": "ui_coins", "type": "label", "label": "Coins", "bindVariable": "coins", "x": 16, "y": 16 } }] }\`
+- **長時間プレイ検証のコツ**: \`play_and_inspect\` は 1 回あたり最大 180 フレーム（3 秒）。続きを検証したいときは \`stopAfter: false\` で連続実行し、\`capture_viewport\` 確認後に \`stop_play\` で Edit モードへ戻します。
 
 ${coreSection}${genreWrapper}${characterSection}${environmentSection}${assetSection}
 ## スクリプト仕様（Python 3.14 / Pyodide 一本化・snake_case API）
@@ -1133,15 +1162,42 @@ ${coreSection}${genreWrapper}${characterSection}${environmentSection}${assetSect
 - フック関数（必要なものだけ定義）:
   - \`def on_start(self, ctx, state):\`
   - \`def on_update(self, ctx, dt, collisions, state):\`
-  - \`def on_collide(self, other, ctx, state):\`
-- 公開 API（\`snake_case\` 統一）:
-  - \`ctx.input.is_down(code)\` / \`is_any_down(codes)\` / \`was_pressed(code)\` / \`was_released(code)\`
+  - \`def on_collide(self, other, ctx, state):\`（接触判定は \`collisions\` 走査より \`on_collide\` を推奨）
+- 公開 API と戻り値型（**dict か属性アクセスかに注意**）:
+  - \`self\` / \`other\` / \`ctx.scene.get(id)\`: 属性アクセス（\`self.id\`, \`self.tag\`, \`self.transform.x/y/z\`, \`self.transform.rotationY\`, \`self.vx/vy/vz\`, \`self.grounded\`）
+  - \`ctx.input.is_down(code)\` / \`is_any_down(codes)\` / \`was_pressed(code)\` / \`was_released(code)\` → \`bool\`
   - \`ctx.scene.get(id)\` / \`find_by_tag(tag)\` / \`find_one_by_tag(tag)\` / \`add(entity)\` / \`remove(id)\`
-  - \`ctx.get_variable(name)\` / \`set_variable(name, val)\` / \`get_hud()\` / \`set_hud(partial_dict)\` / \`load_level(name_or_id)\`
-  - \`ctx.get_camera_aim_ray()\` / \`ctx.raycast(origin, direction, options)\` / \`ctx.set_camera_pose(pose_dict)\`
+  - \`ctx.get_variable(name)\` / \`set_variable(name, val)\` / \`load_level(name_or_id)\`
+  - \`ctx.get_hud()\` → **\`dict\`**（\`ctx.get_hud().get("phase")\` のようにキー参照。\`ctx.get_hud().phase\` はエラー！） / \`ctx.set_hud({"score": 100, "phase": "clear"})\`
+  - \`ctx.get_camera_aim_ray()\` → **\`dict | None\`**（\`ray["origin"]\`, \`ray["direction"]\`）
+  - \`ctx.raycast(origin, direction, options)\` → **\`State | None\`**（属性アクセス: \`hit.entity\`, \`hit.point.x\`, \`hit.normal.y\`, \`hit.distance\`）
+  - \`collisions\`（\`on_update\` 引数）→ CollisionEvent 配列（\`ev.entityA\`, \`ev.entityB\`, \`ev.isTrigger\`）
+  - \`ctx.set_camera_pose(pose_dict)\` / \`ctx.particles.emit(options_dict)\` / \`print(...)\` / \`log(...)\`
   - \`ctx.sound.play_tone(...)\` / \`play_coin()\` / \`play_jump()\` / \`play_hit()\` / \`play_clear()\` / \`play_game_over()\`
-  - \`ctx.particles.emit(options_dict)\` / \`print(...)\` / \`log(...)\`
   - \`from clarity import create_entity, apply_damage, SplinePath, basis_to_euler_xyz, State\`
+- 正答スニペット例:
+\`\`\`python
+def on_start(self, ctx, state):
+    state.score = 0
+    ctx.set_variable("coins", 0)
+
+def on_update(self, ctx, dt, collisions, state):
+    if ctx.get_hud().get("phase") != "playing":
+        return
+    if ctx.input.was_pressed("KeyF"):
+        ray = ctx.get_camera_aim_ray()
+        if ray:
+            hit = ctx.raycast(ray["origin"], ray["direction"], {"maxDistance": 40, "excludeId": self.id})
+            if hit and hit.entity.tag == "enemy":
+                apply_damage(hit.entity, 25, "player", ctx)
+
+def on_collide(self, other, ctx, state):
+    if other.tag == "coin":
+        ctx.scene.remove(other.id)
+        state.score += 1
+        ctx.set_variable("coins", state.score)
+        ctx.sound.play_coin()
+\`\`\`
 - **安全制約（AST 静的検証でブロック）**:
   - 禁止 import: \`js\`, \`pyodide\`, \`os\`, \`sys\`, \`subprocess\`, \`socket\`, \`ctypes\`, \`urllib\`, \`http\`, \`importlib\`, \`builtins\`, \`io\`, \`pickle\` 等
   - 禁止呼出: \`eval\`, \`exec\`, \`compile\`, \`__import__\`, \`open\`, \`globals\`, \`locals\`, \`vars\`

@@ -228,9 +228,9 @@ export async function preloadPythonRuntime(): Promise<void> {
         : { indexURL: customIndexURL ?? './pyodide/' };
 
       const py = (await pyodideMod.loadPyodide(loadOptions)) as unknown as PyodideInstance;
-      const NUM_INT_PREFIX = '__CLARITY_INT__:';
-      const NUM_FLT_PREFIX = '__CLARITY_FLT__:';
-      const PROP_MISSING = '__CLARITY_MISSING__';
+      const NUM_INT_PREFIX = '\x00__INT__:';
+      const NUM_FLT_PREFIX = '\x00__FLT__:';
+      const PROP_MISSING = '\x00__MISSING__';
 
       const encodeSafeJsVal = (val: unknown): unknown => {
         if (typeof val === 'number') {
@@ -290,10 +290,7 @@ export async function preloadPythonRuntime(): Promise<void> {
       py.globals.set(
         '_js_set_num_str',
         (obj: Record<string, unknown>, key: string, numStr: string): void => {
-          const n = Number(numStr);
-          if (Number.isFinite(n)) {
-            obj[key] = n;
-          }
+          obj[key] = Number(numStr);
         }
       );
       py.globals.set(

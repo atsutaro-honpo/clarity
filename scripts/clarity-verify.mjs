@@ -23,6 +23,30 @@ import {
   preloadPythonRuntime,
 } from '../dist/index.mjs';
 
+function warnIfDistStale() {
+  try {
+    const distPath = path.resolve(process.cwd(), 'dist/index.mjs');
+    const distMtime = fs.statSync(distPath).mtimeMs;
+    const watchFiles = [
+      'src/engine/core/sceneSchema.ts',
+      'src/engine/core/aiBridge.ts',
+      'src/engine/core/aiPayload.ts',
+      'src/engine/core/Engine.ts',
+    ];
+    for (const rel of watchFiles) {
+      const full = path.resolve(process.cwd(), rel);
+      if (fs.existsSync(full) && fs.statSync(full).mtimeMs > distMtime) {
+        console.error(
+          `[Clarity Verify] Warning: dist/index.mjs is older than ${rel}. Run "npm run build" to verify with the latest engine code.`
+        );
+        return;
+      }
+    }
+  } catch {
+    // ignore stat errors
+  }
+}
+
 function parseArgs(argv) {
   const opts = {
     scenePath: null,
@@ -96,6 +120,7 @@ class HeadlessSceneGame {
 }
 
 async function main() {
+  warnIfDistStale();
   const opts = parseArgs(process.argv.slice(2));
   if (!opts.scenePath) {
     console.error('Usage: npm run verify:scene -- <scene.json> [--frames 60] [--trace-every 15] [--inputs inputs.json] [--skip-play] [--json]');

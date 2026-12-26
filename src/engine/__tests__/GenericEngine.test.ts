@@ -18,7 +18,6 @@ import { ParticleSystem } from '../fx/ParticleSystem';
 import { stepPhysics } from '../physics/Collision';
 import { raycastScene } from '../physics/Raycast';
 import type { CameraPose } from '../renderer/IRenderer';
-import { sanitizeCameraPose } from '../renderer/ThreeRenderer';
 import { BreakoutSampleGame } from '../../games/BreakoutSampleGame';
 import { DemoGame } from '../../games/DemoGame';
 import { PlatformerGame } from '../../games/PlatformerGame';
@@ -392,96 +391,5 @@ def on_update(self, ctx, dt, collisions, state):
     const badRes = badPy.step(1);
     expect(badRes.error).toBeTruthy();
     expect(badRes.errorLine).toBe(2);
-  });
-
-  it('sanitizeCameraPose rejects non-finite coordinates, normalizes degenerate up vectors, and clamps fov', () => {
-    const valid = sanitizeCameraPose({
-      x: 1,
-      y: 2,
-      z: 3,
-      lookAtX: 4,
-      lookAtY: 5,
-      lookAtZ: 6,
-      upX: 0,
-      upY: 0,
-      upZ: 1,
-      fov: 65,
-    });
-    expect(valid).toEqual({
-      x: 1,
-      y: 2,
-      z: 3,
-      lookAtX: 4,
-      lookAtY: 5,
-      lookAtZ: 6,
-      upX: 0,
-      upY: 0,
-      upZ: 1,
-      fov: 65,
-    });
-
-    expect(
-      sanitizeCameraPose({
-        x: Number.NaN,
-        y: 0,
-        z: 0,
-        lookAtX: 0,
-        lookAtY: 0,
-        lookAtZ: 0,
-      })
-    ).toBeNull();
-    expect(
-      sanitizeCameraPose({
-        x: 0,
-        y: 0,
-        z: 0,
-        lookAtX: Number.POSITIVE_INFINITY,
-        lookAtY: 0,
-        lookAtZ: 0,
-      })
-    ).toBeNull();
-
-    const zeroUp = sanitizeCameraPose({
-      x: 0,
-      y: 5,
-      z: 10,
-      lookAtX: 0,
-      lookAtY: 0,
-      lookAtZ: 0,
-      upX: 0,
-      upY: 0,
-      upZ: 0,
-      fov: 200,
-    });
-    expect(zeroUp?.upX).toBe(0);
-    expect(zeroUp?.upY).toBe(1);
-    expect(zeroUp?.upZ).toBe(0);
-    expect(zeroUp?.fov).toBe(120);
-
-    const nanUpLowFov = sanitizeCameraPose({
-      x: 0,
-      y: 5,
-      z: 10,
-      lookAtX: 0,
-      lookAtY: 0,
-      lookAtZ: 0,
-      upX: Number.NaN,
-      upY: 1,
-      upZ: 0,
-      fov: 2,
-    });
-    expect(nanUpLowFov?.upY).toBe(1);
-    expect(nanUpLowFov?.fov).toBe(10);
-
-    const nanFov = sanitizeCameraPose({
-      x: 0,
-      y: 5,
-      z: 10,
-      lookAtX: 0,
-      lookAtY: 0,
-      lookAtZ: 0,
-      fov: Number.NaN,
-    });
-    expect(nanFov?.fov).toBeUndefined();
   });
 });

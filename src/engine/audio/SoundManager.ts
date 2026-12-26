@@ -58,19 +58,13 @@ export class SoundManager {
       return;
     }
     if (!this.ctx) {
-      try {
-        this.ctx = new AudioCtx();
-        this.masterGain = this.ctx.createGain();
-        this.masterGain.gain.value = this.muted ? 0 : this.masterVolume;
-        this.masterGain.connect(this.ctx.destination);
-      } catch {
-        this.ctx = null;
-        this.masterGain = null;
-        return;
-      }
+      this.ctx = new AudioCtx();
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = this.muted ? 0 : this.masterVolume;
+      this.masterGain.connect(this.ctx.destination);
     }
     if (this.ctx.state === 'suspended') {
-      void this.ctx.resume().catch(() => {});
+      void this.ctx.resume();
     }
   }
 
@@ -84,7 +78,6 @@ export class SoundManager {
   }
 
   setMasterVolume(volume: number): void {
-    if (!Number.isFinite(volume)) return;
     this.masterVolume = Math.max(0, Math.min(1, volume));
     this.syncMasterGain();
   }
@@ -237,59 +230,38 @@ export class SoundManager {
     delay = 0,
     pan = 0
   ): void {
-    if (
-      !Number.isFinite(freqStart) ||
-      !Number.isFinite(freqEnd) ||
-      !Number.isFinite(duration) ||
-      duration <= 0 ||
-      !Number.isFinite(volume) ||
-      !Number.isFinite(delay) ||
-      !Number.isFinite(pan)
-    ) {
-      return;
-    }
     const audio = this.ensureContext();
     if (!audio) {
       return;
     }
     const { ctx, out } = audio;
-    const safeFreqStart = Math.max(20, freqStart);
-    const safeFreqEnd = Math.max(20, freqEnd);
-    const safeDur = Math.max(0.015, duration);
-    const safeDelay = Math.max(0, delay);
-    const safeVol = Math.max(0.0002, Math.min(2, volume));
-    const now = ctx.currentTime + safeDelay;
-    const attackEnd = now + Math.min(0.01, safeDur * 0.4);
-    try {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
+    const now = ctx.currentTime + delay;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
 
-      osc.type = type;
-      osc.frequency.setValueAtTime(safeFreqStart, now);
-      if (safeFreqEnd !== safeFreqStart) {
-        osc.frequency.exponentialRampToValueAtTime(safeFreqEnd, now + safeDur);
-      }
-
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(safeVol, attackEnd);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + safeDur);
-
-      osc.connect(gain);
-
-      if (typeof ctx.createStereoPanner === 'function' && Math.abs(pan) > 0.01) {
-        const panner = ctx.createStereoPanner();
-        panner.pan.setValueAtTime(Math.max(-1, Math.min(1, pan)), now);
-        gain.connect(panner);
-        panner.connect(out);
-      } else {
-        gain.connect(out);
-      }
-
-      osc.start(now);
-      osc.stop(now + safeDur + 0.02);
-    } catch {
-      // ignore WebAudio scheduling errors
+    osc.type = type;
+    osc.frequency.setValueAtTime(freqStart, now);
+    if (freqEnd !== freqStart) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), now + duration);
     }
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(Math.max(0.0002, volume), now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    osc.connect(gain);
+
+    if (typeof ctx.createStereoPanner === 'function' && Math.abs(pan) > 0.01) {
+      const panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(Math.max(-1, Math.min(1, pan)), now);
+      gain.connect(panner);
+      panner.connect(out);
+    } else {
+      gain.connect(out);
+    }
+
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
   }
 
   /**
