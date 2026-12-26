@@ -245,6 +245,9 @@ export function createNativeBlockaCraftScene(): SceneJSON {
       roughness?: number;
       emissive?: string;
       emissiveIntensity?: number;
+      rotationY?: number;
+      visualPreset?: Entity['renderable']['visualPreset'];
+      visualAccent?: string;
     }
   ) => {
     entities.push(
@@ -252,7 +255,7 @@ export function createNativeBlockaCraftScene(): SceneJSON {
         id,
         name,
         tag,
-        transform: { x, y, z, width, height, depth },
+        transform: { x, y, z, width, height, depth, rotationY: opts?.rotationY ?? 0 },
         renderable: {
           type: 'box3d',
           color,
@@ -262,6 +265,8 @@ export function createNativeBlockaCraftScene(): SceneJSON {
           emissiveIntensity: opts?.emissiveIntensity,
           castShadow: tag !== 'water' && tag !== 'decor',
           receiveShadow: tag !== 'water',
+          visualPreset: opts?.visualPreset,
+          visualAccent: opts?.visualAccent,
         },
         isStatic: true,
         isTrigger: opts?.isTrigger ?? false,
@@ -776,13 +781,13 @@ export function createNativeBlockaCraftScene(): SceneJSON {
   entities.length = 0;
   entities.push(...cleanEntities);
 
-  // ==================== 7. 💎 5 つの秘宝（町・図書館・洞窟・森遺跡・要塞）＆ 山頂/要塞ゴール ====================
+  // ==================== 7. 💎 5 つの秘宝（町・図書館・洞窟・森遺跡・要塞）＆ 宝箱・クリスタル群・要塞ゴール ====================
   const treasureSpots: ReadonlyArray<{ id: string; name: string; x: number; y: number; z: number }> = [
-    { id: 'mc_relic_town', name: 'Town Brick House Relic', x: 13.5, y: 1.5, z: 6.5 },
-    { id: 'mc_relic_library', name: 'Enchanted Library Relic', x: 13, y: 2.3, z: -1 },
-    { id: 'mc_relic_cave', name: 'Crystal Cavern Relic', x: 16, y: 1.4, z: -19 },
-    { id: 'mc_relic_ruin', name: 'Ancient Forest Relic', x: -18, y: ruinBaseY + 1.5, z: 13 },
-    { id: 'mc_relic_fortress', name: 'Fortress Courtyard Relic', x: -15, y: fy0 + 1.5, z: -20 },
+    { id: 'mc_relic_town', name: 'Town Brick House Relic', x: 13.5, y: 1.35, z: 6.5 },
+    { id: 'mc_relic_library', name: 'Enchanted Library Relic', x: 13, y: 2.25, z: -1 },
+    { id: 'mc_relic_cave', name: 'Crystal Cavern Relic', x: 16, y: 1.35, z: -19 },
+    { id: 'mc_relic_ruin', name: 'Ancient Forest Relic', x: -18, y: ruinBaseY + 1.35, z: 13 },
+    { id: 'mc_relic_fortress', name: 'Fortress Courtyard Relic', x: -15, y: fy0 + 1.35, z: -20 },
   ];
   for (const t of treasureSpots) {
     entities.push(
@@ -790,38 +795,81 @@ export function createNativeBlockaCraftScene(): SceneJSON {
         id: t.id,
         name: t.name,
         tag: 'coin',
-        transform: { x: t.x, y: t.y, z: t.z, width: 0.9, height: 0.9, depth: 0.9 },
+        transform: { x: t.x, y: t.y, z: t.z, width: 1.15, height: 1.65, depth: 1.15 },
         renderable: {
-          type: 'torus3d',
-          color: '#22d3ee',
-          metalness: 0.8,
-          roughness: 0.18,
-          emissive: '#06b6d4',
-          emissiveIntensity: 0.55,
+          type: 'box3d',
+          color: '#facc15',
+          visualPreset: 'relic_pedestal',
+          visualAccent: '#38bdf8',
         },
         isStatic: true,
         isTrigger: true,
         components: {
           collectible: { score: 250, destroyOnCollect: true },
-          spinner: { speedX: 0, speedY: 2.8, speedZ: 0 },
         },
       })
     );
   }
 
-  // スケルトン要塞の最終ゴール（黒曜石ポータル前）
+  // クリスタル洞窟内の発光クリスタル群（GPU InstancedMesh 自動集約）
+  const caveCrystals: ReadonlyArray<readonly [number, number, number]> = [
+    [13.4, -12.6, 0.3],
+    [18.6, -13.2, 1.4],
+    [13.2, -17.6, 2.2],
+    [19.2, -17.8, 0.7],
+    [14.4, -20.2, 1.9],
+    [18.0, -20.4, 2.8],
+  ];
+  caveCrystals.forEach(([cx, cz, ry], i) => {
+    addDecorBlock(`mc_cave_crystal_${i}`, `Cavern Crystal ${i + 1}`, 'landmark', cx, 1.45, cz, 1.7, 2.1, 1.7, '#a855f7', {
+      isTrigger: true,
+      rotationY: ry,
+      visualPreset: 'crystal_cluster',
+      visualAccent: '#38bdf8',
+    });
+  });
+
+  // 町・遺跡・要塞の宝箱＆補給木箱ランドマーク（GPU InstancedMesh 自動集約）
+  const chestLandmarks: ReadonlyArray<readonly [string, number, number, number, number]> = [
+    ['Town Square Chest', 6.5, 1.0, 5.5, 0.3],
+    ['Forest Ruin Chest', -19.2, ruinBaseY + 1.0, 14.2, -0.5],
+    ['Fortress Vault Chest', -20.5, fy0 + 1.0, -19.5, 0.8],
+  ];
+  chestLandmarks.forEach(([label, cx, cy, cz, ry], i) => {
+    addDecorBlock(`mc_chest_prop_${i}`, label, 'landmark', cx, cy, cz, 1.3, 0.95, 0.95, '#f59e0b', {
+      isTrigger: true,
+      rotationY: ry,
+      visualPreset: 'treasure_chest',
+      visualAccent: '#fef08a',
+    });
+  });
+
+  const marketCrates: ReadonlyArray<readonly [number, number, number]> = [
+    [8.6, 10.6, 0.15],
+    [9.9, 10.8, -0.2],
+    [4.4, 8.2, 0.35],
+  ];
+  marketCrates.forEach(([cx, cz, ry], i) => {
+    addDecorBlock(`mc_town_crate_${i}`, `Town Supply Crate ${i + 1}`, 'decor', cx, 1.1, cz, 1.2, 1.2, 1.2, '#b45309', {
+      isTrigger: true,
+      rotationY: ry,
+      visualPreset: 'wooden_crate',
+      visualAccent: '#78350f',
+    });
+  });
+
+  // スケルトン要塞の最終ゴール（黒曜石ポータル前のエメラルド秘宝台座）
   entities.push(
     createEntity({
       id: 'mc_fortress_goal',
       name: 'Fortress Portal Goal',
       tag: 'goal',
-      transform: { x: -18, y: fy0 + 1.9, z: -18.5, width: 2.6, height: 2.8, depth: 2.6 },
+      transform: { x: -18, y: fy0 + 1.8, z: -18.5, width: 2.2, height: 2.6, depth: 2.2 },
       renderable: {
         type: 'box3d',
         color: '#10b981',
-        emissive: '#10b981',
-        emissiveIntensity: 0.75,
-        opacity: 0.72,
+        visualPreset: 'relic_pedestal',
+        visualAccent: '#34d399',
       },
       isStatic: true,
       isTrigger: true,
@@ -995,8 +1043,26 @@ export function createNativeBlockaCraftScene(): SceneJSON {
     [-34, -34], [-44, -22], [-36, 32], [-46, 40], [34, -32], [44, -22], [38, 34], [48, 24], [6, -42], [-6, 40],
   ];
   distantTrees.forEach(([tx, tz], i) => {
-    addDecorBlock(`mc_dist_trunk_${i}`, 'Distant Trunk', 'decor', tx, 2.5, tz, 1.4, 5, 1.4, '#6e4c2e', { isTrigger: true });
-    addDecorBlock(`mc_dist_leaf_${i}`, 'Distant Canopy', 'decor', tx, 6.2, tz, 5.2, 3.6, 5.2, '#2f7d24', { isTrigger: true });
+    addDecorBlock(`mc_dist_pine_${i}`, `Distant Pine ${i + 1}`, 'decor', tx, 5.2, tz, 4.8, 10.5, 4.8, '#166534', {
+      isTrigger: true,
+      rotationY: i * 0.7,
+      visualPreset: 'stylized_pine',
+      visualAccent: '#6b3e1e',
+    });
+  });
+
+  // 遠景の海に浮かぶヨット（Blocka Kart GP / Royale と統一した高品質ビジュアル）
+  addDecorBlock('mc_outer_boat_1', 'Valley Cove Sailboat A', 'decor', 78, 2.8, 56, 3.4, 6.2, 7.4, '#f8fafc', {
+    isTrigger: true,
+    rotationY: 0.75,
+    visualPreset: 'sailboat',
+    visualAccent: '#0284c7',
+  });
+  addDecorBlock('mc_outer_boat_2', 'Valley Cove Sailboat B', 'decor', 102, 2.8, 82, 3.4, 6.2, 7.4, '#f8fafc', {
+    isTrigger: true,
+    rotationY: 2.1,
+    visualPreset: 'sailboat',
+    visualAccent: '#0284c7',
   });
 
   const cloudSpots: ReadonlyArray<readonly [number, number, number, number, number]> = [

@@ -20,7 +20,7 @@ import {
   type CharacterRig,
 } from '../core/CharacterModel';
 import { type Entity, type SpriteSheetConfig } from '../core/Entity';
-import type { Scene, SkyPreset } from '../core/Scene';
+import type { Scene } from '../core/Scene';
 import type { Particle } from '../fx/ParticleSystem';
 import type {
   CameraMode,
@@ -37,16 +37,12 @@ import type {
 import { computeFocusCameraPosition, createPrimitiveGeometry, lerpAngle } from './PrimitiveGeometries';
 import { getStaticBatchBucket, type StaticBatchBucketSpec } from './StaticBatchUtils';
 import {
-  type SkyDomeAssets,
   type SkyShaderLabParams,
-  createSkyDome,
-  createSkyEnvironmentMap,
-  disposeSkyDomeAssets,
   getSkyDirectionalLightConfig,
-  getSkyStylizedFillConfig,
   getSkySunDirection,
   updateSkyDomeUniforms,
 } from './SkyDome';
+import { RendererEnvironmentSync } from './RendererEnvironmentSync';
 import {
   SurfaceTexturePack,
   type SurfaceKind,
@@ -89,8 +85,13 @@ import {
   animateVisualPresetRig,
   buildVisualPresetRig,
   disposeVisualPresetRig,
+  getVisualPresetMeta,
   getVisualPresetSignature,
-} from './KartVisuals';
+} from './VisualPresetRegistry';
+import {
+  VisualPresetInstancer,
+  getVisualPresetInstanceKey,
+} from './VisualPresetInstancer';
 
 interface CachedModel {
   scene: THREE.Group;
@@ -199,18 +200,13 @@ export class ThreeRenderer implements IRenderer {
   private dirLight: THREE.DirectionalLight | null = null;
   private rimLight: THREE.DirectionalLight | null = null;
   private shadowFloor: THREE.Mesh | null = null;
-  private skyDomeAssets: SkyDomeAssets | null = null;
+  private readonly envSync = new RendererEnvironmentSync();
   private skyShaderLab: SkyShaderLabParams = {
     debugLayer: 0,
     cloudScale: 1.0,
     sunGlowScale: 1.0,
   };
-  private lastSkyPreset: SkyPreset = 'none';
-  private lastSkyRealistic = true;
-  private envMapTarget: THREE.WebGLRenderTarget | null = null;
-  private lastIblKey = '';
   private surfacePack: SurfaceTexturePack | null = null;
-  private lastEnvKey = '';
 
   private composer: EffectComposer | null = null;
   private renderPass: RenderPass | null = null;
@@ -236,6 +232,8 @@ export class ThreeRenderer implements IRenderer {
   private readonly entityMeshes = new Map<string, EntityMeshRecord>();
   // 静的 Voxel / 汎用静的プリミティブ InstancedMesh 自動バッチング
   private readonly batcher = new StaticBatcher();
+  // 静的・複数配置の visualPreset GPU インスタンシング
+  private readonly visualInstancer = new VisualPresetInstancer();
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointerNdc = new THREE.Vector2();
 
@@ -309,12 +307,6 @@ export class ThreeRenderer implements IRenderer {
   private realisticWater = true;
   private realisticEnvironment = true;
   private waterTime = 0;
-  private currentSkyPreset: SkyPreset = 'none';
-  private currentBgColor = '#101624';
-  private currentFogEnabled = false;
-  private currentFogColor = '#101624';
-  private currentFogNear = 18;
-  private currentFogFar = 65;
   private readonly playerWorldPos = new THREE.Vector3();
   private readonly aimOriginVec = new THREE.Vector3();
   private readonly aimDirVec = new THREE.Vector3();
@@ -785,9 +777,18 @@ export class ThreeRenderer implements IRenderer {
         }
         return;
       }
+      if (
+        typeof document !== 'undefined' &&
+        document.activeElement instanceof HTMLElement &&
+        document.activeElement !== this.renderer.domElement
+      ) {
+        document.activeElement.blur();
+      }
       if (document.pointerLockElement !== this.renderer.domElement) {
         if (event.button === 0) {
-          this.renderer.domElement.requestPointerLock?.();
+          Promise.resolve(this.renderer.domElement.requestPointerLock?.()).catch(() => {
+            // Rapid re-lock right after Esc can reject in Chrome; ignore safely.
+          });
         }
         return;
       }
@@ -864,13 +865,17 @@ export class ThreeRenderer implements IRenderer {
       targets.push(rec.object);
     }
     this.batcher.appendRaycastTargets(targets);
+    this.visualInstancer.appendRaycastTargets(targets);
 
     const intersects = this.raycaster.intersectObjects(targets, true);
     let hitEntityId: string | null = null;
     let hitPoint: ViewportClickPoint | null = null;
     for (const hit of intersects) {
       if (hit.object instanceof THREE.InstancedMesh && hit.instanceId !== undefined) {
-        hitEntityId = this.batcher.resolveEntityId(hit.object, hit.instanceId) ?? null;
+        hitEntityId =
+          this.batcher.resolveEntityId(hit.object, hit.instanceId) ??
+          this.visualInstancer.resolveEntityId(hit.object, hit.instanceId) ??
+          null;
         if (hitEntityId) {
           hitPoint = { x: hit.point.x, y: hit.point.y, z: hit.point.z };
           break;
@@ -1106,8 +1111,7 @@ export class ThreeRenderer implements IRenderer {
     if (this.realisticEnvironment === enabled) return;
     this.realisticEnvironment = enabled;
     // 次フレームで空ドーム・IBL・地面質感を再同期する
-    this.lastEnvKey = '';
-    this.lastIblKey = '';
+    this.envSync.invalidate();
   }
 
   isRealisticEnvironment(): boolean {
@@ -1177,7 +1181,9 @@ export class ThreeRenderer implements IRenderer {
     const prevFar = useOverridePose ? this.perspCamera.far : 0;
     const prevRenderPassCamera = useOverridePose && this.renderPass ? this.renderPass.camera : null;
     const prevSkyPos =
-      useOverridePose && this.skyDomeAssets ? this.skyDomeAssets.mesh.position.clone() : null;
+      useOverridePose && this.envSync.skyDomeAssets
+        ? this.envSync.skyDomeAssets.mesh.position.clone()
+        : null;
     const prevHighlightVisible =
       useOverridePose && this.voxelHighlightBox ? this.voxelHighlightBox.visible : false;
     const prevGizmoVisible =
@@ -1199,8 +1205,8 @@ export class ThreeRenderer implements IRenderer {
         if (this.renderPass) {
           this.renderPass.camera = this.perspCamera;
         }
-        if (this.skyDomeAssets) {
-          this.skyDomeAssets.mesh.position.copy(this.perspCamera.position);
+        if (this.envSync.skyDomeAssets) {
+          this.envSync.skyDomeAssets.mesh.position.copy(this.perspCamera.position);
         }
         if (this.voxelHighlightBox) {
           this.voxelHighlightBox.visible = false;
@@ -1244,8 +1250,8 @@ export class ThreeRenderer implements IRenderer {
         if (this.renderPass && prevRenderPassCamera) {
           this.renderPass.camera = prevRenderPassCamera;
         }
-        if (this.skyDomeAssets && prevSkyPos) {
-          this.skyDomeAssets.mesh.position.copy(prevSkyPos);
+        if (this.envSync.skyDomeAssets && prevSkyPos) {
+          this.envSync.skyDomeAssets.mesh.position.copy(prevSkyPos);
         }
         if (this.voxelHighlightBox) {
           this.voxelHighlightBox.visible = prevHighlightVisible;
@@ -1278,7 +1284,7 @@ export class ThreeRenderer implements IRenderer {
         size.copy(bsize);
       }
     } else {
-      const b = this.batcher.getBounds(entityId);
+      const b = this.batcher.getBounds(entityId) ?? this.visualInstancer.getBounds(entityId);
       if (b) {
         targetPos = new THREE.Vector3(b.x, b.y, b.z);
         size.set(b.sx, b.sy, b.sz);
@@ -1443,7 +1449,7 @@ export class ThreeRenderer implements IRenderer {
       this.dirLight.target.updateMatrixWorld();
     }
     if (this.rimLight) {
-      const sunDir = getSkySunDirection(this.currentSkyPreset);
+      const sunDir = getSkySunDirection(this.envSync.currentSkyPreset);
       this.rimLight.position.set(
         target.x - sunDir.x * 22,
         target.y + 12,
@@ -1455,8 +1461,8 @@ export class ThreeRenderer implements IRenderer {
     if (this.shadowFloor) {
       this.shadowFloor.position.set(target.x, -4.01, target.z);
     }
-    if (this.skyDomeAssets) {
-      this.skyDomeAssets.mesh.position.copy(target);
+    if (this.envSync.skyDomeAssets) {
+      this.envSync.skyDomeAssets.mesh.position.copy(target);
     }
   }
 
@@ -1515,8 +1521,8 @@ export class ThreeRenderer implements IRenderer {
       const poseFar = computeOpenWorldCameraFar(
         scene.getAll(),
         650,
-        this.currentFogEnabled,
-        this.currentFogFar,
+        this.envSync.currentFogEnabled,
+        this.envSync.currentFogFar,
       );
       if (fov !== undefined || this.perspCamera.far < poseFar) {
         if (fov !== undefined) {
@@ -1553,8 +1559,8 @@ export class ThreeRenderer implements IRenderer {
       this.perspCamera.far = computeOpenWorldCameraFar(
         scene.getAll(),
         220,
-        this.currentFogEnabled,
-        this.currentFogFar,
+        this.envSync.currentFogEnabled,
+        this.envSync.currentFogFar,
       );
       this.perspCamera.updateProjectionMatrix();
 
@@ -1789,8 +1795,8 @@ export class ThreeRenderer implements IRenderer {
       const openWorldFar = computeOpenWorldCameraFar(
         scene.getAll(),
         500,
-        this.currentFogEnabled,
-        this.currentFogFar,
+        this.envSync.currentFogEnabled,
+        this.envSync.currentFogFar,
       );
       if (this.perspCamera.far < openWorldFar) {
         this.perspCamera.far = openWorldFar;
@@ -1954,106 +1960,22 @@ export class ThreeRenderer implements IRenderer {
     );
   }
 
-  private updateSkyDome(preset: SkyPreset): void {
-    if (preset === this.lastSkyPreset && this.realisticEnvironment === this.lastSkyRealistic) {
-      return;
-    }
-    this.lastSkyPreset = preset;
-    this.lastSkyRealistic = this.realisticEnvironment;
-
-    if (this.skyDomeAssets) {
-      this.threeScene.remove(this.skyDomeAssets.mesh);
-      disposeSkyDomeAssets(this.skyDomeAssets);
-      this.skyDomeAssets = null;
-    }
-
-    const assets = createSkyDome(preset, this.realisticEnvironment);
-    if (!assets) return;
-    this.skyDomeAssets = assets;
-    this.skyDomeAssets.mesh.position.copy(this.activeCamera ? this.activeCamera.position : this.cameraTarget);
-    this.threeScene.add(this.skyDomeAssets.mesh);
-  }
-
-  private updateEnvironmentIBL(preset: SkyPreset, backgroundColor: string): void {
-    if (!this.realisticEnvironment || !this.renderer) {
-      if (this.threeScene.environment) {
-        this.threeScene.environment = null;
-      }
-      if (this.envMapTarget) {
-        this.envMapTarget.dispose();
-        this.envMapTarget = null;
-      }
-      this.lastIblKey = '';
-      return;
-    }
-
-    const iblKey = `${preset}|${backgroundColor}`;
-    if (iblKey === this.lastIblKey) return;
-    this.lastIblKey = iblKey;
-
-    if (this.envMapTarget) {
-      this.envMapTarget.dispose();
-      this.envMapTarget = null;
-    }
-
-    const target = createSkyEnvironmentMap(this.renderer, preset, backgroundColor);
-    if (target) {
-      this.envMapTarget = target;
-      this.threeScene.environment = target.texture;
-      this.threeScene.environmentIntensity = preset === 'night' ? 0.5 : 0.86;
-    } else {
-      this.threeScene.environment = null;
-    }
-  }
-
   private syncEnvironment(scene: Scene): void {
-    const env = scene.getEnvironment();
-    const skyPreset: SkyPreset = env.skyPreset ?? 'none';
-    this.currentSkyPreset = skyPreset;
-    this.currentBgColor = env.backgroundColor;
-    this.currentFogEnabled = env.fogEnabled;
-    this.currentFogColor = env.fogColor;
-    this.currentFogNear = env.fogNear;
-    this.currentFogFar = env.fogFar;
-    const key = `${env.backgroundColor}|${skyPreset}|${this.realisticEnvironment}|${env.fogEnabled}|${env.fogColor}|${env.fogNear}|${env.fogFar}|${env.ambientIntensity}`;
-    if (key === this.lastEnvKey) return;
-    this.lastEnvKey = key;
-
-    this.threeScene.background = new THREE.Color(env.backgroundColor);
-    this.updateSkyDome(skyPreset);
-    this.updateEnvironmentIBL(skyPreset, env.backgroundColor);
-    if (env.fogEnabled) {
-      this.threeScene.fog = new THREE.Fog(env.fogColor, env.fogNear, env.fogFar);
-    } else {
-      this.threeScene.fog = null;
-    }
-    const fillCfg = getSkyStylizedFillConfig(skyPreset);
-    if (this.ambientLight) {
-      this.ambientLight.color.set(fillCfg.ambientColor);
-      this.ambientLight.intensity = env.ambientIntensity;
-    }
-    if (this.hemiLight) {
-      this.hemiLight.color.set(fillCfg.hemiSky);
-      this.hemiLight.groundColor.set(fillCfg.hemiGround);
-      this.hemiLight.intensity = fillCfg.hemiIntensity;
-    }
-    if (this.dirLight) {
-      const cfg = getSkyDirectionalLightConfig(skyPreset);
-      this.dirLight.color.set(cfg.color);
-      this.dirLight.intensity = cfg.intensity;
-    }
-    if (this.rimLight) {
-      const sunDir = getSkySunDirection(skyPreset);
-      this.rimLight.color.set(fillCfg.rimColor);
-      this.rimLight.intensity = fillCfg.rimIntensity;
-      this.rimLight.position.set(
-        this.cameraTarget.x - sunDir.x * 22,
-        this.cameraTarget.y + 12,
-        this.cameraTarget.z - sunDir.z * 22
-      );
-      this.rimLight.target.position.copy(this.cameraTarget);
-      this.rimLight.target.updateMatrixWorld();
-    }
+    const anchor = this.activeCamera ? this.activeCamera.position : this.cameraTarget;
+    this.envSync.sync(
+      scene,
+      this.threeScene,
+      this.renderer,
+      {
+        ambientLight: this.ambientLight,
+        hemiLight: this.hemiLight,
+        dirLight: this.dirLight,
+        rimLight: this.rimLight,
+      },
+      this.realisticEnvironment,
+      anchor,
+      this.cameraTarget
+    );
   }
 
   private canBatchVoxel(entity: Entity): boolean {
@@ -2128,21 +2050,53 @@ export class ThreeRenderer implements IRenderer {
       }
     }
 
-    const sunCfg = getSkyDirectionalLightConfig(this.currentSkyPreset);
-    this.waterEnvState.skyPreset = this.currentSkyPreset;
-    this.waterEnvState.backgroundColor = this.currentBgColor;
-    this.waterEnvState.fogEnabled = this.currentFogEnabled;
-    this.waterEnvState.fogColor = this.currentFogColor;
-    this.waterEnvState.fogNear = this.currentFogNear;
-    this.waterEnvState.fogFar = this.currentFogFar;
-    this.waterEnvState.sunDir.copy(getSkySunDirection(this.currentSkyPreset));
+    const sunCfg = getSkyDirectionalLightConfig(this.envSync.currentSkyPreset);
+    this.waterEnvState.skyPreset = this.envSync.currentSkyPreset;
+    this.waterEnvState.backgroundColor = this.envSync.currentBgColor;
+    this.waterEnvState.fogEnabled = this.envSync.currentFogEnabled;
+    this.waterEnvState.fogColor = this.envSync.currentFogColor;
+    this.waterEnvState.fogNear = this.envSync.currentFogNear;
+    this.waterEnvState.fogFar = this.envSync.currentFogFar;
+    this.waterEnvState.sunDir.copy(getSkySunDirection(this.envSync.currentSkyPreset));
     this.waterEnvState.sunColor = sunCfg.color;
     this.waterEnvState.sunIntensity = sunCfg.intensity;
     this.waterEnvState.playerPos.copy(this.playerWorldPos);
     this.waterEnvState.playerSpeed = this.playerHorizontalSpeed;
     this.waterEnvState.hasPlayer = this.hasPlayerInScene;
 
+    // 静的 visualPreset 候補を事前集計し、2個以上あるシグネチャのみ GPU Instancing へ振り分ける
+    const visualPresetCandidates = new Map<string, Entity[]>();
+    const instancedVisualIds = new Set<string>();
+    for (let i = 0; i < entities.length; i++) {
+      const entity = entities[i];
+      if (
+        !this.selectedEntityIds.has(entity.id) &&
+        this.attachedEntityId !== entity.id &&
+        VisualPresetInstancer.isEligible(entity)
+      ) {
+        const key = getVisualPresetInstanceKey(entity);
+        let bucket = visualPresetCandidates.get(key);
+        if (!bucket) {
+          bucket = [];
+          visualPresetCandidates.set(key, bucket);
+        }
+        bucket.push(entity);
+      }
+    }
+    const instancedVisualBuckets = new Map<string, Entity[]>();
+    for (const [key, list] of visualPresetCandidates.entries()) {
+      if (list.length >= 2) {
+        instancedVisualBuckets.set(key, list);
+        for (let i = 0; i < list.length; i++) {
+          instancedVisualIds.add(list[i].id);
+        }
+      }
+    }
+
     for (const entity of entities) {
+      if (instancedVisualIds.has(entity.id)) {
+        continue;
+      }
       if (this.canBatchVoxel(entity)) {
         const preset = entity.renderable.blockPreset!;
         let bucket = batchedByPreset.get(preset);
@@ -2306,9 +2260,32 @@ export class ThreeRenderer implements IRenderer {
           );
         }
 
-        // visualPreset プロシージャル3Dモデルアニメ更新
+        // visualPreset プロシージャル3Dモデルアニメ更新（遠距離装飾は距離カリング＋アニメ停止）
         if (rec.visualPresetRig) {
-          animateVisualPresetRig(rec.visualPresetRig, entity, this.waterTime, dt);
+          let culledByDistance = false;
+          if (
+            obj.visible &&
+            this.cameraMode !== '2d' &&
+            !this.selectedEntityIds.has(entity.id) &&
+            this.attachedEntityId !== entity.id &&
+            entity.renderable.visualPreset
+          ) {
+            const meta = getVisualPresetMeta(entity.renderable.visualPreset);
+            const cullDist = meta?.cullDistance;
+            if (cullDist && cullDist > 0) {
+              const camPos = this.activeCamera.position;
+              const dx = obj.position.x - camPos.x;
+              const dy = obj.position.y - camPos.y;
+              const dz = obj.position.z - camPos.z;
+              if (dx * dx + dy * dy + dz * dz > cullDist * cullDist) {
+                obj.visible = false;
+                culledByDistance = true;
+              }
+            }
+          }
+          if (!culledByDistance && obj.visible) {
+            animateVisualPresetRig(rec.visualPresetRig, entity, this.waterTime, dt);
+          }
         }
 
         // empty グループノードは選択中のみ軸マーカーを表示
@@ -2500,11 +2477,15 @@ export class ThreeRenderer implements IRenderer {
       staticBatched,
       (type, w, h, d, r) => this.getSharedGeometry(type, w, h, d, r)
     );
+    this.visualInstancer.sync(this.threeScene, instancedVisualBuckets);
     const maxChunkDist =
-      this.cameraMode !== '2d' && this.currentFogEnabled && this.currentFogFar > 0
-        ? this.currentFogFar + 24
+      this.cameraMode !== '2d' &&
+      this.envSync.currentFogEnabled &&
+      this.envSync.currentFogFar > 0
+        ? this.envSync.currentFogFar + 24
         : undefined;
     this.batcher.updateCulling(this.activeCamera.position, maxChunkDist);
+    this.visualInstancer.updateCulling(this.activeCamera.position, maxChunkDist);
     this.debugVisuals.syncColliderDebug(scene);
     this.splineHandles.sync(
       scene,
@@ -2640,17 +2621,19 @@ export class ThreeRenderer implements IRenderer {
 
     if (entity.renderable.visualPreset) {
       const vpRig = buildVisualPresetRig(entity, { castShadow, receiveShadow });
-      return {
-        object: vpRig.group,
-        renderType: type,
-        visualPresetSignature: getVisualPresetSignature(entity),
-        visualPresetRig: vpRig,
-        width,
-        height,
-        depth,
-        spriteTime: 0,
-        lastSpriteFrame: -1,
-      };
+      if (vpRig) {
+        return {
+          object: vpRig.group,
+          renderType: type,
+          visualPresetSignature: getVisualPresetSignature(entity),
+          visualPresetRig: vpRig,
+          width,
+          height,
+          depth,
+          spriteTime: 0,
+          lastSpriteFrame: -1,
+        };
+      }
     }
 
     if (this.realisticWater && isWaterEntity(entity)) {
@@ -3016,9 +2999,9 @@ export class ThreeRenderer implements IRenderer {
       overlay.sync(scene, this.activeCamera, dt, this.waterTime);
     }
     this.debugVisuals.syncXRayOverlay(scene, this.cameraTarget, dt);
-    if (this.skyDomeAssets) {
-      this.skyDomeAssets.mesh.position.copy(this.activeCamera.position);
-      updateSkyDomeUniforms(this.skyDomeAssets, this.waterTime, this.skyShaderLab);
+    if (this.envSync.skyDomeAssets) {
+      this.envSync.skyDomeAssets.mesh.position.copy(this.activeCamera.position);
+      updateSkyDomeUniforms(this.envSync.skyDomeAssets, this.waterTime, this.skyShaderLab);
     }
     const hasShake = shakeOffset.lengthSq() > 0;
 
@@ -3057,6 +3040,7 @@ export class ThreeRenderer implements IRenderer {
     this.disposeGroupMeshes(this.gliderMesh);
     this.gliderMesh = null;
     this.batcher.dispose(this.threeScene);
+    this.visualInstancer.dispose(this.threeScene);
 
     if (this.voxelHighlightBox) {
       this.threeScene.remove(this.voxelHighlightBox);
@@ -3075,17 +3059,7 @@ export class ThreeRenderer implements IRenderer {
     this.surfacePack?.dispose();
     this.surfacePack = null;
 
-    this.threeScene.environment = null;
-    if (this.envMapTarget) {
-      this.envMapTarget.dispose();
-      this.envMapTarget = null;
-    }
-
-    if (this.skyDomeAssets) {
-      this.threeScene.remove(this.skyDomeAssets.mesh);
-      disposeSkyDomeAssets(this.skyDomeAssets);
-      this.skyDomeAssets = null;
-    }
+    this.envSync.dispose(this.threeScene);
 
     this.transformControls?.detach();
     if (this.transformHelper) {

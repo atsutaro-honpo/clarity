@@ -10,6 +10,10 @@ import type { BehaviorPackId } from './behaviors/types';
 import { CHARACTER_PRESETS, type CharacterProportions } from './CharacterModel';
 import type { GameEngine, EntityUpdatePatch } from './Engine';
 import type { CreateEntityOptions, Entity } from './Entity';
+import {
+  VISUAL_PRESET_CATALOG,
+  VISUAL_PRESET_CATEGORIES,
+} from '../renderer/VisualPresetRegistry';
 import { explainPythonError } from './pythonCoach';
 import { serializeEntity, type SkyPreset, type WorldEnvironment } from './Scene';
 import {
@@ -509,9 +513,55 @@ export async function executeAIBridgeTool(
           includePacks,
           coreBehaviorCount: CORE_BEHAVIOR_CATALOG.length,
           characterPresetCount: CHARACTER_PRESETS.length,
+          visualPresetCount: VISUAL_PRESET_CATALOG.length,
           worldPresetCount: worldPresets?.length ?? 6,
           assetCount: assets?.length ?? 0,
           specMarkdown,
+        },
+      };
+    }
+
+    case 'list_visual_presets': {
+      const catFilter =
+        typeof args.category === 'string' && args.category.trim()
+          ? args.category.trim().toLowerCase()
+          : null;
+      const validCats = new Set<string>(VISUAL_PRESET_CATEGORIES.map((c) => c.key));
+      if (catFilter && !validCats.has(catFilter)) {
+        return {
+          ok: false,
+          error: `category は ${Array.from(validCats).join(' / ')} のいずれかで指定してください。`,
+        };
+      }
+      const query =
+        typeof args.query === 'string' && args.query.trim()
+          ? args.query.trim().toLowerCase()
+          : null;
+      const filtered = VISUAL_PRESET_CATALOG.filter((p) => {
+        if (catFilter && p.category !== catFilter) return false;
+        if (query) {
+          const hay = `${p.id} ${p.label} ${p.description} ${p.category}`.toLowerCase();
+          if (!hay.includes(query)) return false;
+        }
+        return true;
+      }).map((p) => ({
+        id: p.id,
+        label: p.label,
+        emoji: p.emoji,
+        category: p.category,
+        description: p.description,
+        defaultColor: p.defaultColor,
+        defaultAccent: p.defaultAccent,
+        defaultSize: p.defaultSize,
+        instancingEligible: Boolean(p.instancingEligible),
+      }));
+      return {
+        ok: true,
+        data: {
+          presets: filtered,
+          filteredCount: filtered.length,
+          totalCount: VISUAL_PRESET_CATALOG.length,
+          categories: VISUAL_PRESET_CATEGORIES.map((c) => c.key),
         },
       };
     }

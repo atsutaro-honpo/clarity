@@ -40,7 +40,7 @@ jobs:
       - name: Build engine library
         run: npm run build
 
-      - name: MCP bridge smoke test (26 tools)
+      - name: MCP bridge smoke test (27 tools)
         run: npm run test:mcp
 
       - name: Headless scene verify (verify-sample)

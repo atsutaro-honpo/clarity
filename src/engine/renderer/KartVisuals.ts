@@ -1610,7 +1610,7 @@ export function getVisualPresetSignature(entity: Entity): string {
 export function buildVisualPresetRig(
   entity: Entity,
   options: { castShadow?: boolean; receiveShadow?: boolean } = {}
-): VisualPresetRig {
+): VisualPresetRig | null {
   const preset = entity.renderable.visualPreset!;
   const castShadow = options.castShadow ?? true;
   const receiveShadow = options.receiveShadow ?? true;
@@ -1646,6 +1646,8 @@ export function buildVisualPresetRig(
     case 'blue_shell':
     case 'lakitu_cloud':
       return buildItemPropRig(preset, entity, castShadow);
+    default:
+      return null;
   }
 }
 

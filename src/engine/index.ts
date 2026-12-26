@@ -378,12 +378,26 @@ export {
   type SplineRoadRig,
 } from './renderer/SplineRoadMesh';
 export {
+  VISUAL_PRESET_CATALOG,
+  VISUAL_PRESET_CATEGORIES,
+  VISUAL_PRESET_IDS,
+  isVisualPresetId,
+  getVisualPresetMeta,
+  registerVisualPreset,
   buildVisualPresetRig,
   animateVisualPresetRig,
   disposeVisualPresetRig,
   getVisualPresetSignature,
+  type VisualPresetCategory,
+  type VisualPresetMeta,
+  type VisualPresetHandler,
   type VisualPresetRig,
-} from './renderer/KartVisuals';
+} from './renderer/VisualPresetRegistry';
+export {
+  VisualPresetInstancer,
+  getVisualPresetInstanceKey,
+  type VisualPresetInstancerStats,
+} from './renderer/VisualPresetInstancer';
 export {
   buildTerrainMesh,
   disposeTerrainRig,

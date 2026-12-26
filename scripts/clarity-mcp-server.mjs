@@ -83,6 +83,23 @@ const MCP_TOOLS = [
     },
   },
   {
+    name: 'list_visual_presets',
+    description:
+      '高品質プロシージャル3Dモデル（renderable.visualPreset）の全プリセット一覧を取得する。乗り物・自然・建築・アイテム・バトロワ・遺跡カテゴリで絞り込み可能。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        category: {
+          type: 'string',
+          enum: ['vehicle', 'nature', 'building', 'item', 'gimmick', 'royale', 'adventure'],
+          description: 'カテゴリで絞り込む',
+        },
+        query: { type: 'string', description: 'ID / 名前 / 説明のキーワード絞り込み' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'get_scene_summary',
     description:
       '現在の Clarity Studio シーンの軽量サマリー（Entity 一覧・Behavior・変数・UIWidget・環境）を取得する。',
@@ -185,6 +202,8 @@ const MCP_TOOLS = [
                   emissive: { type: 'string' },
                   emissiveIntensity: { type: 'number' },
                   opacity: { type: 'number' },
+                  visualPreset: { type: 'string', description: 'list_visual_presets のプリセットID（例: racing_kart, palm_tree, treasure_chest, crystal_cluster）' },
+                  visualAccent: { type: 'string', description: 'visualPreset のサブカラー（例: #facc15）' },
                   character: { type: 'object' },
                   splineRoad: { type: 'object' },
                 },

@@ -84,7 +84,17 @@ export type VisualPresetId =
   | 'green_shell'
   | 'red_shell'
   | 'blue_shell'
-  | 'lakitu_cloud';
+  | 'lakitu_cloud'
+  | 'battle_bus'
+  | 'loot_llama'
+  | 'treasure_chest'
+  | 'supply_drop'
+  | 'slurp_barrel'
+  | 'clock_tower'
+  | 'wooden_crate'
+  | 'stylized_pine'
+  | 'crystal_cluster'
+  | 'relic_pedestal';
 
 export interface Transform {
   x: number;

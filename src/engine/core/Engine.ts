@@ -846,6 +846,7 @@ export class GameEngine {
         this.restartGame();
       } else {
         this.isPaused = false;
+        this.input.reset();
         this.setHud({ phase: 'playing', message: '' });
         this.notifySnapshot();
       }
@@ -1041,6 +1042,7 @@ export class GameEngine {
   setPaused(paused: boolean): void {
     if (this.isPaused === paused) return;
     this.isPaused = paused;
+    this.input.reset();
     this.notifySnapshot();
   }
 

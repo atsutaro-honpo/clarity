@@ -56,9 +56,11 @@ const HoldKeyButton: React.FC<HoldKeyButtonProps> = ({
     };
     window.addEventListener('blur', release);
     document.addEventListener('visibilitychange', handleVisibility);
+    document.addEventListener('pointerlockchange', release);
     return () => {
       window.removeEventListener('blur', release);
       document.removeEventListener('visibilitychange', handleVisibility);
+      document.removeEventListener('pointerlockchange', release);
       release();
     };
   }, [release]);
@@ -473,9 +475,11 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = React.mem
       };
       window.addEventListener('blur', releaseStick);
       document.addEventListener('visibilitychange', handleVisibility);
+      document.addEventListener('pointerlockchange', releaseStick);
       return () => {
         window.removeEventListener('blur', releaseStick);
         document.removeEventListener('visibilitychange', handleVisibility);
+        document.removeEventListener('pointerlockchange', releaseStick);
       };
     }, [releaseStick]);
 

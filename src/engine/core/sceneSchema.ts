@@ -20,6 +20,10 @@ import {
   type TerrainBiome,
 } from './Terrain';
 import type { UIWidgetType } from './UIWidget';
+import {
+  VISUAL_PRESET_CATALOG,
+  isVisualPresetId,
+} from '../renderer/VisualPresetRegistry';
 
 export interface SceneSchemaIssue {
   path: string;
@@ -269,6 +273,17 @@ export function validateSceneJSON(
           message: `未知の renderable.type です: "${String(raw.renderable.type)}"`,
         });
       } else {
+        if (
+          raw.renderable.visualPreset !== undefined &&
+          raw.renderable.visualPreset !== '' &&
+          !isVisualPresetId(raw.renderable.visualPreset)
+        ) {
+          errors.push({
+            path: `${base}.renderable.visualPreset`,
+            code: 'unknown_visual_preset',
+            message: `未知の renderable.visualPreset です: "${String(raw.renderable.visualPreset)}"`,
+          });
+        }
         if (raw.renderable.character !== undefined) {
           if (!isPlainObject(raw.renderable.character)) {
             errors.push({
@@ -971,6 +986,7 @@ export interface SceneEntitySummary {
     heightScale: number;
     seed: number;
   };
+  visualPreset?: string;
   scriptInfo?: {
     enabled: boolean;
     lines: number;
@@ -1039,6 +1055,9 @@ export function getSceneSummary(sceneOrJson: Scene | SceneJSON): SceneSummary {
       if (e.renderable.character.proportions) {
         item.characterProportions = e.renderable.character.proportions;
       }
+    }
+    if (e.renderable.visualPreset) {
+      item.visualPreset = e.renderable.visualPreset;
     }
     if (e.renderable.splineRoad?.controlPoints) {
       item.splinePointsCount = e.renderable.splineRoad.controlPoints.length;
@@ -1192,7 +1211,8 @@ ${characterRows}
 - MCP \`set_environment\` の任意 \`visuals\` フィールド: \`bloomEnabled\`, \`realisticWater\`, \`realisticEnvironment\`, \`cloudScale\` (0〜3), \`sunGlowScale\` (0〜3), \`waveScale\` (0〜3), \`fresnelScale\` (0〜3)
 - **SurfaceTextures 自動質感**: \`box3d\` / \`cylinder3d\` / \`sphere3d\` / \`cone3d\` に \`tag: "terrain" | "ground" | "nature" | "building" | "road"\` を付けると、名前（\`snow\`, \`sand\`, \`rock\`, \`wood\`, \`road\` 等）または色から \`grass\` / \`sand\` / \`rock\` / \`wood\` / \`asphalt\` / \`snow\` のプロシージャル材質が自動適用されます。
 - **WaterShader 水面・滝シェーダー**: \`tag: "water"\` の \`box3d\` / \`cylinder3d\` は反射・波紋付きのリアル水面に自動変換されます（縦長または名前に \`waterfall\` を含むと滝モード）。
-- **主な \`renderable\` PBR・形状フィールド**: \`roundness\` (0〜0.5), \`roughness\`, \`metalness\`, \`emissive\`, \`emissiveIntensity\`, \`opacity\`, \`blockPreset\`, \`splineRoad\` (\`controlPoints\` 2点以上), \`terrain\` (\`terrain3d\` 用), \`modelUrl\` (glTF/GLB)
+- **主な \`renderable\` PBR・形状フィールド**: \`roundness\` (0〜0.5), \`roughness\`, \`metalness\`, \`emissive\`, \`emissiveIntensity\`, \`opacity\`, \`blockPreset\`, \`visualPreset\` (${VISUAL_PRESET_CATALOG.length}種・MCP \`list_visual_presets\` 参照), \`visualAccent\`, \`splineRoad\` (\`controlPoints\` 2点以上 / \`guardrailStyle: "none" | "wood"\`), \`terrain\` (\`terrain3d\` 用), \`modelUrl\` (glTF/GLB)
+- **高品質 3D ビジュアルプリセット (\`renderable.visualPreset\`)**: 任意の \`box3d\` 等に \`visualPreset\`（例: \`"racing_kart"\`, \`"palm_tree"\`, \`"coastal_villa"\`, \`"sailboat"\`, \`"rainbow_itembox"\`, \`"battle_bus"\`, \`"loot_llama"\`, \`"treasure_chest"\`, \`"slurp_barrel"\`, \`"stylized_pine"\`, \`"crystal_cluster"\`, \`"relic_pedestal"\`）と \`visualAccent\` を付けるだけで、複数パーツ構成の PBR プロシージャル 3D モデルが描画・アニメ化されます。
 - **広大ハイトマップ地形 (\`terrain3d\`)**: オープンワールドや起伏のある山・丘・渓谷・砂丘・島を **1 個の軽量 Entity**（\`isStatic: true\`, \`tag: "ground"\`）で表現できます。\`renderable.terrain\`: \`{ seed: 42, width: 240, depth: 240, heightScale: 18, frequency: 0.012, octaves: 4, segments: 96, biome: "${TERRAIN_BIOMES.join('|')}", flatCenterRadius: 18, seaLevel: -2 }\`。中央 \`flatCenterRadius\` 範囲は \`y = entity.transform.y\` に自動平坦化されるため、プレイヤーや拠点を安全に配置でき、斜面歩行・レイキャスト・Rapier 物理にも完全対応します。
 - **ワールドプリセット**（MCP \`load_world_preset\`、\`timeOfDay\`: \`morning | day | sunset | night\`）:
 ${worldPresetLines}

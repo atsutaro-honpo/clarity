@@ -4,6 +4,7 @@ import {
   ClarityAIBridgeClient,
   GameEngine,
   SimpleAABBPhysics,
+  VISUAL_PRESET_CATALOG,
   executeAIBridgeTool,
   isLocalhostWebSocketUrl,
   preloadPythonRuntime,
@@ -1229,6 +1230,68 @@ def on_update(self, ctx, dt, collisions, state):
       widget: { id: 'ui_coins', x: Number.NaN },
     });
     expect(badWidgetCoord.ok).toBe(false);
+
+    engine.dispose();
+  });
+
+  it('list_visual_presets supports category/query filters and spawn_entities preserves visualPreset', async () => {
+    const engine = new GameEngine({
+      container: {} as HTMLElement,
+      renderer: createMockRenderer(),
+      physics: new SimpleAABBPhysics(),
+      game: new SandboxGame(),
+    });
+    engine.setGame(new SandboxGame());
+
+    const allRes = await executeAIBridgeTool(engine, 'list_visual_presets', {});
+    expect(allRes.ok).toBe(true);
+    const allData = allRes.data as { totalCount: number; presets: Array<{ id: string }> };
+    expect(allData.totalCount).toBe(VISUAL_PRESET_CATALOG.length);
+
+    const royaleRes = await executeAIBridgeTool(engine, 'list_visual_presets', {
+      category: 'royale',
+    });
+    expect(royaleRes.ok).toBe(true);
+    const royaleIds = (royaleRes.data as { presets: Array<{ id: string }> }).presets.map(
+      (p) => p.id
+    );
+    expect(royaleIds).toContain('battle_bus');
+    expect(royaleIds).toContain('loot_llama');
+    expect(royaleIds).toContain('treasure_chest');
+
+    const queryRes = await executeAIBridgeTool(engine, 'list_visual_presets', {
+      query: 'crystal',
+    });
+    expect(queryRes.ok).toBe(true);
+    expect(
+      (queryRes.data as { presets: Array<{ id: string }> }).presets.map((p) => p.id)
+    ).toContain('crystal_cluster');
+
+    const badCat = await executeAIBridgeTool(engine, 'list_visual_presets', {
+      category: 'nonexistent_cat',
+    });
+    expect(badCat.ok).toBe(false);
+
+    const spawnRes = await executeAIBridgeTool(engine, 'spawn_entities', {
+      entities: [
+        {
+          id: 'vp_chest',
+          name: 'Golden Chest',
+          tag: 'prop',
+          transform: { x: 2, y: 0.5, z: -3, width: 1.4, height: 1.0, depth: 1.0 },
+          renderable: {
+            type: 'box3d',
+            color: '#f59e0b',
+            visualPreset: 'treasure_chest',
+            visualAccent: '#fef08a',
+          },
+        },
+      ],
+    });
+    expect(spawnRes.ok).toBe(true);
+    const spawned = engine.scene.get('vp_chest');
+    expect(spawned?.renderable.visualPreset).toBe('treasure_chest');
+    expect(spawned?.renderable.visualAccent).toBe('#fef08a');
 
     engine.dispose();
   });

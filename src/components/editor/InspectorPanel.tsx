@@ -21,11 +21,6 @@ import {
   type RenderableType,
   SCRIPT_TEMPLATES,
   type ScriptBehavior,
-  type SplineControlPoint,
-  type SplineRoadConfig,
-  TERRAIN_BIOMES,
-  type TerrainBiome,
-  type TerrainConfig,
   type VariableValue,
   VOXEL_BLOCK_META,
   VOXEL_HOTBAR_PRESETS,
@@ -47,6 +42,9 @@ import {
   sectionStyle,
   sectionTitleStyle,
 } from './editorStyles';
+import { SplineRoadInspectorSection } from './SplineRoadInspectorSection';
+import { TerrainInspectorSection } from './TerrainInspectorSection';
+import { VisualPresetInspectorSection } from './VisualPresetInspectorSection';
 
 export type TerrainScatterPresetKey =
   | 'mix_forest'
@@ -106,12 +104,6 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = React.memo(
   }) => {
     const [behaviorToAdd, setBehaviorToAdd] = useState<BehaviorKey>('playerControl');
     const [peekPythonKeys, setPeekPythonKeys] = useState<Record<string, boolean>>({});
-    const [scatterPreset, setScatterPreset] = useState<TerrainScatterPresetKey>('mix_forest');
-    const [scatterCount, setScatterCount] = useState<number>(30);
-    const [scatterSpacing, setScatterSpacing] = useState<number>(12);
-    const [scatterMaxSlope, setScatterMaxSlope] = useState<number>(30);
-    const [scatterSeedOffset, setScatterSeedOffset] = useState<number>(1);
-    const [scatterStatus, setScatterStatus] = useState<string | null>(null);
     const textureInputRef = useRef<HTMLInputElement | null>(null);
     const modelInputRef = useRef<HTMLInputElement | null>(null);
     const uiModeRank: Record<UIExperienceMode, number> = {
@@ -506,6 +498,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = React.memo(
           )}
         </div>
 
+        <VisualPresetInspectorSection
+          entity={entity}
+          onUpdateEntity={onUpdateEntity}
+        />
+
         {entity.renderable.type === 'character3d' && (
           <button
             type="button"
@@ -516,507 +513,20 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = React.memo(
           </button>
         )}
 
-        {entity.renderable.type === 'terrain3d' && (() => {
-          const tCfg: TerrainConfig = {
-            ...createDefaultTerrainConfig(),
-            ...entity.renderable.terrain,
-          };
-          const updateTerrain = (patch: Partial<TerrainConfig>): void => {
-            onUpdateEntity(entity.id, {
-              renderable: {
-                terrain: {
-                  ...tCfg,
-                  ...patch,
-                },
-              },
-            });
-          };
-          return (
-            <div
-              style={{
-                border: '1px solid #166534',
-                background: '#052e16',
-                borderRadius: 8,
-                padding: 8,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 6,
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: 12, fontWeight: 700, color: '#86efac' }}>
-                  🏔️ 広大ハイトマップ地形 (terrain3d)
-                </span>
-                <button
-                  type="button"
-                  style={buttonStyle(false)}
-                  onClick={() => updateTerrain({ seed: Math.floor(Math.random() * 99999) + 1 })}
-                >
-                  🎲 ランダム生成
-                </button>
-              </div>
+        {entity.renderable.type === 'terrain3d' && (
+          <TerrainInspectorSection
+            entity={entity}
+            onUpdateEntity={onUpdateEntity}
+            onScatterOnTerrain={onScatterOnTerrain}
+          />
+        )}
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-                <label style={labelStyle}>
-                  バイオーム
-                  <select
-                    style={inputStyle}
-                    value={tCfg.biome ?? 'grassland'}
-                    onChange={(e) => updateTerrain({ biome: e.target.value as TerrainBiome })}
-                  >
-                    {TERRAIN_BIOMES.map((b) => (
-                      <option key={b} value={b}>
-                        {b}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label style={labelStyle}>
-                  シード値 (seed)
-                  <input
-                    type="number"
-                    step={1}
-                    style={inputStyle}
-                    value={tCfg.seed}
-                    onChange={(e) => updateTerrain({ seed: parseNum(e.target.value, tCfg.seed) })}
-                  />
-                </label>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
-                <label style={labelStyle}>
-                  幅 X (m)
-                  <input
-                    type="number"
-                    min={16}
-                    max={2000}
-                    step={10}
-                    style={inputStyle}
-                    value={tCfg.width}
-                    onChange={(e) => updateTerrain({ width: Math.max(16, parseNum(e.target.value, tCfg.width)) })}
-                  />
-                </label>
-                <label style={labelStyle}>
-                  奥行 Z (m)
-                  <input
-                    type="number"
-                    min={16}
-                    max={2000}
-                    step={10}
-                    style={inputStyle}
-                    value={tCfg.depth}
-                    onChange={(e) => updateTerrain({ depth: Math.max(16, parseNum(e.target.value, tCfg.depth)) })}
-                  />
-                </label>
-                <label style={labelStyle}>
-                  高低差 (m)
-                  <input
-                    type="number"
-                    min={0}
-                    max={200}
-                    step={1}
-                    style={inputStyle}
-                    value={tCfg.heightScale}
-                    onChange={(e) =>
-                      updateTerrain({ heightScale: Math.max(0, parseNum(e.target.value, tCfg.heightScale)) })
-                    }
-                  />
-                </label>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
-                <label style={labelStyle}>
-                  中央平坦半径
-                  <input
-                    type="number"
-                    min={0}
-                    max={200}
-                    step={2}
-                    style={inputStyle}
-                    value={tCfg.flatCenterRadius ?? 18}
-                    onChange={(e) =>
-                      updateTerrain({
-                        flatCenterRadius: Math.max(0, parseNum(e.target.value, tCfg.flatCenterRadius ?? 18)),
-                      })
-                    }
-                  />
-                </label>
-                <label style={labelStyle}>
-                  細かさ (seg)
-                  <input
-                    type="number"
-                    min={16}
-                    max={192}
-                    step={8}
-                    style={inputStyle}
-                    value={tCfg.segments ?? 96}
-                    onChange={(e) =>
-                      updateTerrain({
-                        segments: Math.max(16, Math.min(192, Math.round(parseNum(e.target.value, tCfg.segments ?? 96)))),
-                      })
-                    }
-                  />
-                </label>
-                <label style={labelStyle}>
-                  周波数
-                  <input
-                    type="number"
-                    min={0.002}
-                    max={0.15}
-                    step={0.002}
-                    style={inputStyle}
-                    value={tCfg.frequency ?? 0.012}
-                    onChange={(e) =>
-                      updateTerrain({
-                        frequency: Math.max(0.001, parseNum(e.target.value, tCfg.frequency ?? 0.012)),
-                      })
-                    }
-                  />
-                </label>
-              </div>
-
-              {onScatterOnTerrain && (
-                <div
-                  style={{
-                    marginTop: 4,
-                    paddingTop: 8,
-                    borderTop: '1px solid #14532d',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 6,
-                  }}
-                >
-                  <span style={{ fontSize: 11.5, fontWeight: 700, color: '#bbf7d0' }}>
-                    🌲 この地形にオブジェクトを自動配置
-                  </span>
-                  <label style={labelStyle}>
-                    配置する種類
-                    <select
-                      style={inputStyle}
-                      value={scatterPreset}
-                      onChange={(e) => setScatterPreset(e.target.value as TerrainScatterPresetKey)}
-                    >
-                      <option value="mix_forest">🌲🪨 自然ミックス（木・岩・茂み）</option>
-                      <option value="tree_oak">🌳 オークの木</option>
-                      <option value="tree_pine">🌲 針葉樹（松）</option>
-                      <option value="tree_palm">🌴 ヤシの木</option>
-                      <option value="boulder">🪨 岩・巨石</option>
-                      <option value="bush">🌿 茂み・低木</option>
-                      <option value="gimmick_coin">🪙 コイン</option>
-                      <option value="treasure_chest">🧰 宝箱</option>
-                    </select>
-                  </label>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
-                    <label style={labelStyle}>
-                      個数
-                      <input
-                        type="number"
-                        min={1}
-                        max={120}
-                        step={5}
-                        style={inputStyle}
-                        value={scatterCount}
-                        onChange={(e) =>
-                          setScatterCount(Math.max(1, Math.min(120, Math.round(parseNum(e.target.value, 30)))))
-                        }
-                      />
-                    </label>
-                    <label style={labelStyle}>
-                      間隔 (m)
-                      <input
-                        type="number"
-                        min={2}
-                        max={40}
-                        step={1}
-                        style={inputStyle}
-                        value={scatterSpacing}
-                        onChange={(e) =>
-                          setScatterSpacing(Math.max(2, Math.min(40, parseNum(e.target.value, 12))))
-                        }
-                      />
-                    </label>
-                    <label style={labelStyle}>
-                      最大傾斜 (°)
-                      <input
-                        type="number"
-                        min={5}
-                        max={60}
-                        step={2}
-                        style={inputStyle}
-                        value={scatterMaxSlope}
-                        onChange={(e) =>
-                          setScatterMaxSlope(Math.max(5, Math.min(60, parseNum(e.target.value, 30))))
-                        }
-                      />
-                    </label>
-                  </div>
-                  <button
-                    type="button"
-                    style={{
-                      ...buttonStyle(true),
-                      width: '100%',
-                      padding: '6px 10px',
-                      fontSize: 12,
-                      background: '#15803d',
-                      borderColor: '#22c55e',
-                      color: '#f0fdf4',
-                    }}
-                    data-help-title="地形に自動配置"
-                    data-help="中央平坦エリアや急斜面・既存オブジェクトを避けながら、地形の地表にぴったり合わせて一括配置します（Ctrl+Z でまとめて取り消し可能）。"
-                    onClick={() => {
-                      const nextSeed = (tCfg.seed * 97 + scatterSeedOffset * 131) & 0x7fffffff;
-                      setScatterSeedOffset((v) => v + 1);
-                      const res = onScatterOnTerrain({
-                        terrainId: entity.id,
-                        preset: scatterPreset,
-                        count: scatterCount,
-                        minSpacing: scatterSpacing,
-                        maxSlopeDeg: scatterMaxSlope,
-                        seed: nextSeed,
-                      });
-                      setScatterStatus(
-                        res.placedPoints > 0
-                          ? `${res.placedPoints} か所（${res.spawnedCount} パーツ）を配置しました — Ctrl+Z で取り消し可`
-                          : '配置できる平坦な空きスペースが見つかりませんでした（間隔や傾斜を緩めてください）',
-                      );
-                    }}
-                  >
-                    ✨ 地形に自動配置する
-                  </button>
-                  {scatterStatus && (
-                    <div style={{ fontSize: 11, color: '#86efac', lineHeight: 1.4 }}>
-                      {scatterStatus}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          );
-        })()}
-
-        {entity.renderable.type === 'splineRoad3d' && (() => {
-          const roadCfg: SplineRoadConfig =
-            entity.renderable.splineRoad ??
-            createDefaultSplineRoadConfig(
-              entity.transform.x,
-              entity.transform.y,
-              entity.transform.z
-            );
-          const updateRoad = (patch: Partial<SplineRoadConfig>): void => {
-            onUpdateEntity(entity.id, {
-              renderable: {
-                splineRoad: {
-                  ...roadCfg,
-                  ...patch,
-                },
-              },
-            });
-          };
-          const updatePoint = (index: number, patch: Partial<SplineControlPoint>): void => {
-            const nextPts = roadCfg.controlPoints.map((pt, i) =>
-              i === index
-                ? {
-                    ...pt,
-                    ...patch,
-                    ...(patch.meta !== undefined
-                      ? { meta: patch.meta }
-                      : pt.meta
-                        ? { meta: { ...pt.meta } }
-                        : {}),
-                  }
-                : pt
-            );
-            updateRoad({ controlPoints: nextPts });
-          };
-          const addPoint = (): void => {
-            const pts = roadCfg.controlPoints;
-            let nextPt: SplineControlPoint;
-            if (pts.length >= 2) {
-              const last = pts[pts.length - 1];
-              const first = pts[0];
-              nextPt = {
-                x: Number(((last.x + first.x) * 0.5).toFixed(1)),
-                y: Number(((last.y + first.y) * 0.5).toFixed(1)),
-                z: Number(((last.z + first.z) * 0.5).toFixed(1)),
-                bankDeg: 0,
-              };
-            } else {
-              nextPt = { x: 0, y: 0, z: 12, bankDeg: 0 };
-            }
-            updateRoad({ controlPoints: [...pts, nextPt] });
-          };
-          const removePoint = (index: number): void => {
-            if (roadCfg.controlPoints.length <= 3) return;
-            updateRoad({
-              controlPoints: roadCfg.controlPoints.filter((_, i) => i !== index),
-            });
-          };
-
-          return (
-            <div
-              style={{
-                background: '#0f172a',
-                border: '1px solid #334155',
-                borderRadius: 6,
-                padding: 8,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 6,
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: 12, fontWeight: 700, color: '#38bdf8' }}>
-                  🛣️ Spline Road Editor
-                </span>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11.5, color: '#cbd5e1' }}>
-                  <input
-                    type="checkbox"
-                    checked={roadCfg.closed ?? true}
-                    onChange={(e) => updateRoad({ closed: e.target.checked })}
-                  />
-                  Closed Loop
-                </label>
-              </div>
-              <div style={rowStyle}>
-                {(
-                  [
-                    ['roadWidth', 'Width', 16, 2, 0.5],
-                    ['curbWidth', 'Curb', 1.1, 0, 0.1],
-                    ['shoulderWidth', 'Shoulder', 2.2, 0, 0.2],
-                    ['thickness', 'Thick', 0.85, 0.2, 0.1],
-                    ['segments', 'Segs', 160, 24, 10],
-                  ] as const
-                ).map(([key, label, fallback, min, step]) => (
-                  <label key={key} style={{ ...labelStyle, minWidth: 50, fontSize: 11 }}>
-                    {label}
-                    <input
-                      type="number"
-                      min={min}
-                      step={step}
-                      style={{ ...inputStyle, padding: '3px 5px', fontSize: 12 }}
-                      value={roadCfg[key] ?? fallback}
-                      onChange={(e) =>
-                        updateRoad({ [key]: Math.max(min, parseNum(e.target.value, fallback)) })
-                      }
-                    />
-                  </label>
-                ))}
-              </div>
-              <div style={rowStyle}>
-                {(
-                  [
-                    ['asphaltColor', 'Asphalt', '#334155'],
-                    ['curbColorA', 'Curb A', '#ef4444'],
-                    ['curbColorB', 'Curb B', '#f8fafc'],
-                    ['shoulderColor', 'Shoulder', '#4ade80'],
-                  ] as const
-                ).map(([key, label, fallback]) => (
-                  <label key={key} style={{ ...labelStyle, minWidth: 46, fontSize: 11 }}>
-                    {label}
-                    <input
-                      type="color"
-                      style={{ ...inputStyle, padding: 1, height: 24 }}
-                      value={roadCfg[key] ?? fallback}
-                      onChange={(e) => updateRoad({ [key]: e.target.value })}
-                    />
-                  </label>
-                ))}
-              </div>
-              <div
-                style={{
-                  maxHeight: 220,
-                  overflowY: 'auto',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 4,
-                  paddingRight: 2,
-                }}
-              >
-                {roadCfg.controlPoints.map((pt, idx) => (
-                  <div
-                    key={idx}
-                    style={{
-                      background: '#1e293b',
-                      borderRadius: 5,
-                      padding: '4px 6px',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 3,
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, color: '#cbd5e1' }}>
-                      <span>#{idx + 1}</span>
-                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                        <label style={{ display: 'flex', alignItems: 'center', gap: 3, fontSize: 10.5 }}>
-                          <input
-                            type="checkbox"
-                            checked={Boolean(pt.meta?.antiGravity)}
-                            onChange={(e) =>
-                              updatePoint(idx, {
-                                meta: { ...(pt.meta ?? {}), antiGravity: e.target.checked },
-                              })
-                            }
-                          />
-                          AntiGrav
-                        </label>
-                        <button
-                          type="button"
-                          disabled={roadCfg.controlPoints.length <= 3}
-                          style={{
-                            ...buttonStyle(false, roadCfg.controlPoints.length <= 3),
-                            flex: 'none',
-                            minWidth: 0,
-                            padding: '1px 5px',
-                            fontSize: 10.5,
-                            color: '#fca5a5',
-                          }}
-                          onClick={() => removePoint(idx)}
-                        >
-                          ×
-                        </button>
-                      </div>
-                    </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 3 }}>
-                      {(['x', 'y', 'z'] as const).map((axis) => (
-                        <label key={axis} style={{ fontSize: 10, color: '#94a3b8' }}>
-                          {axis.toUpperCase()}
-                          <input
-                            type="number"
-                            step={1}
-                            style={{ ...inputStyle, padding: '2px 4px', fontSize: 11.5 }}
-                            value={Number(pt[axis].toFixed(1))}
-                            onChange={(e) =>
-                              updatePoint(idx, { [axis]: parseNum(e.target.value, pt[axis]) })
-                            }
-                          />
-                        </label>
-                      ))}
-                      <label style={{ fontSize: 10, color: '#94a3b8' }}>
-                        Bank°
-                        <input
-                          type="number"
-                          step={2}
-                          style={{ ...inputStyle, padding: '2px 4px', fontSize: 11.5 }}
-                          value={Number((pt.bankDeg ?? 0).toFixed(0))}
-                          onChange={(e) =>
-                            updatePoint(idx, { bankDeg: parseNum(e.target.value, pt.bankDeg ?? 0) })
-                          }
-                        />
-                      </label>
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <button
-                type="button"
-                style={{ ...buttonStyle(), padding: '5px 8px', fontSize: 12 }}
-                onClick={addPoint}
-              >
-                + Add Control Point
-              </button>
-            </div>
-          );
-        })()}
+        {entity.renderable.type === 'splineRoad3d' && (
+          <SplineRoadInspectorSection
+            entity={entity}
+            onUpdateEntity={onUpdateEntity}
+          />
+        )}
 
         {entity.renderable.type === 'pointLight' ? (
           <div style={rowStyle}>

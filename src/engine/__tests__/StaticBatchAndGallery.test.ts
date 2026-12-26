@@ -17,6 +17,7 @@ import { ParticleSystem } from '../fx/ParticleSystem';
 import { raycastScene } from '../physics/Raycast';
 import { StaticBatcher } from '../renderer/StaticBatcher';
 import { getStaticBatchBucket, type StaticBatchBucketSpec } from '../renderer/StaticBatchUtils';
+import { VisualPresetInstancer } from '../renderer/VisualPresetInstancer';
 
 describe('StaticBatchUtils', () => {
   it('batches eligible static primitives and excludes dynamic, voxel, emissive, transparent, textured, and rounded meshes', () => {
@@ -68,20 +69,24 @@ describe('StaticBatchUtils', () => {
     expect(getStaticBatchBucket(roundedBox)).toBeNull();
   });
 
-  it('collapses >= 80 static Blocka Royale entities into <= 16 InstancedMesh buckets', () => {
+  it('collapses static Blocka Royale primitives into <= 16 StaticBatch buckets plus GPU-instanced visual presets', () => {
     const scene = new Scene();
     scene.fromJSON(createMiniBattleRoyaleScene());
 
     const buckets = new Set<string>();
     let batchedCount = 0;
+    let instancedVisualCount = 0;
     for (const ent of scene.getAll()) {
       const spec = getStaticBatchBucket(ent);
       if (spec) {
         batchedCount++;
         buckets.add(spec.key);
+      } else if (VisualPresetInstancer.isEligible(ent)) {
+        instancedVisualCount++;
       }
     }
-    expect(batchedCount).toBeGreaterThanOrEqual(80);
+    expect(batchedCount).toBeGreaterThanOrEqual(60);
+    expect(instancedVisualCount).toBeGreaterThanOrEqual(12);
     expect(buckets.size).toBeLessThanOrEqual(16);
   });
 
