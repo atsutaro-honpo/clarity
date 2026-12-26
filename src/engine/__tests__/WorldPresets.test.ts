@@ -6,9 +6,9 @@ import {
   createWorldPresetScene,
 } from '../../games/WorldPresets';
 
-describe('WorldPresets (6 biomes × 4 times of day)', () => {
+describe('WorldPresets (9 biomes × 4 times of day)', () => {
   it('generates valid, round-trippable scenes for every biome and time-of-day combination', () => {
-    expect(WORLD_BIOME_PRESETS).toHaveLength(6);
+    expect(WORLD_BIOME_PRESETS).toHaveLength(9);
     expect(TIME_OF_DAY_PRESETS).toHaveLength(4);
 
     for (const biome of WORLD_BIOME_PRESETS) {
@@ -29,7 +29,9 @@ describe('WorldPresets (6 biomes × 4 times of day)', () => {
           biome.key === 'mountains_lake' ||
           biome.key === 'ocean_islands' ||
           biome.key === 'river_valley' ||
-          biome.key === 'desert_oasis'
+          biome.key === 'desert_oasis' ||
+          biome.key === 'open_world_alpine' ||
+          biome.key === 'open_world_archipelago'
         ) {
           expect(scene.findByTag('water').length).toBeGreaterThan(0);
         }
@@ -37,6 +39,14 @@ describe('WorldPresets (6 biomes × 4 times of day)', () => {
           expect(scene.findByTag('building').length).toBeGreaterThan(10);
           expect(scene.findByTag('light').length).toBeGreaterThanOrEqual(8);
           expect(scene.findByTag('road').length).toBeGreaterThan(0);
+        }
+        if (biome.key.startsWith('open_world_')) {
+          const terrain3d = scene
+            .findByTag('terrain')
+            .find((e) => e.renderable.type === 'terrain3d');
+          expect(terrain3d).toBeDefined();
+          expect(terrain3d?.renderable.terrain?.width).toBeGreaterThanOrEqual(360);
+          expect(scene.findByTag('nature').length).toBeGreaterThan(40);
         }
       }
     }

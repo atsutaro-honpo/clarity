@@ -360,6 +360,16 @@ class _ContextProxy:
             normal=State(**meta["normal"]),
             distance=float(meta["distance"]),
         )
+    def get_terrain_height(self, x, z, terrain_id=None):
+        val = _js_ctx_get_terrain_height(
+            self._raw,
+            float(x),
+            float(z),
+            "" if terrain_id is None else str(terrain_id),
+        )
+        if _is_js_nil(val):
+            return None
+        return float(val)
     def log(self, message, level="info", source="Script", entity_id=None):
         fn = getattr(self._raw, "log", None)
         if fn is not None:

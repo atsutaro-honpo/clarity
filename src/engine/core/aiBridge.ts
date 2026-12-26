@@ -25,6 +25,10 @@ import {
   validateSceneJSON,
 } from './sceneSchema';
 import { preloadPythonRuntime, validatePythonSafety } from './ScriptRuntime';
+import {
+  generateTerrainScatterPoints,
+  sampleSceneTerrainHeight,
+} from './Terrain';
 import type { CreateUIWidgetOptions } from './UIWidget';
 
 export type AIBridgeConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'error';
@@ -109,6 +113,7 @@ const MUTATING_TOOLS = new Set([
   'clear_scene',
   'load_sample',
   'load_world_preset',
+  'scatter_on_terrain',
   'manage_levels',
   'apply_batch',
   'undo_last_action',
@@ -125,6 +130,7 @@ const VALID_PACK_IDS = new Set<BehaviorPackId>(ALL_BEHAVIOR_PACKS);
 const BATCH_OP_TO_TOOL: Record<string, string> = {
   clear: 'clear_scene',
   spawn: 'spawn_entities',
+  scatter_on_terrain: 'scatter_on_terrain',
   update: 'update_entity',
   delete: 'delete_entity',
   set_script: 'set_entity_script',
@@ -1055,6 +1061,198 @@ export async function executeAIBridgeTool(
         ok: true,
         data: {
           ...loaded,
+          ...(includeSummary ? { summary: getSceneSummary(engine.scene) } : {}),
+        },
+      };
+    }
+
+    case 'sample_terrain_height': {
+      const terrainId =
+        typeof args.terrainId === 'string' && args.terrainId.trim()
+          ? args.terrainId.trim()
+          : undefined;
+      const allEntities = engine.scene.getAll();
+
+      if (Array.isArray(args.points)) {
+        const samples = args.points.slice(0, 200).map((pt) => {
+          const obj = pt as { x?: unknown; z?: unknown } | null;
+          const x = typeof obj?.x === 'number' && Number.isFinite(obj.x) ? obj.x : 0;
+          const z = typeof obj?.z === 'number' && Number.isFinite(obj.z) ? obj.z : 0;
+          const hit = sampleSceneTerrainHeight(allEntities, x, z, terrainId);
+          return hit
+            ? { x, z, y: hit.y, normal: hit.normal, terrainId: hit.entity.id }
+            : { x, z, y: null, normal: null, terrainId: null };
+        });
+        return { ok: true, data: { samples } };
+      }
+
+      const x = typeof args.x === 'number' && Number.isFinite(args.x) ? args.x : NaN;
+      const z = typeof args.z === 'number' && Number.isFinite(args.z) ? args.z : NaN;
+      if (!Number.isFinite(x) || !Number.isFinite(z)) {
+        return {
+          ok: false,
+          error: 'x と z（または points 配列）を有限数値で指定してください。',
+        };
+      }
+      const hit = sampleSceneTerrainHeight(allEntities, x, z, terrainId);
+      if (!hit) {
+        return {
+          ok: true,
+          data: { x, z, y: null, normal: null, terrainId: null },
+        };
+      }
+      return {
+        ok: true,
+        data: {
+          x,
+          z,
+          y: hit.y,
+          normal: hit.normal,
+          terrainId: hit.entity.id,
+        },
+      };
+    }
+
+    case 'scatter_on_terrain': {
+      const terrainId =
+        typeof args.terrainId === 'string' && args.terrainId.trim()
+          ? args.terrainId.trim()
+          : undefined;
+      const allEntities = engine.scene.getAll();
+      const terrain = terrainId
+        ? allEntities.find((e) => e.id === terrainId && e.renderable.type === 'terrain3d')
+        : allEntities.find((e) => e.renderable.type === 'terrain3d');
+
+      if (!terrain) {
+        return {
+          ok: false,
+          error: terrainId
+            ? `terrain3d Entity が見つかりません: "${terrainId}"`
+            : 'シーン内に terrain3d Entity が見つかりません。先に terrain3d を配置してください。',
+        };
+      }
+
+      const assetId =
+        typeof args.assetId === 'string' && args.assetId.trim() ? args.assetId.trim() : '';
+      const rawTemplate =
+        args.entityTemplate && typeof args.entityTemplate === 'object'
+          ? (args.entityTemplate as Record<string, unknown>)
+          : null;
+
+      if (!assetId && !rawTemplate) {
+        return {
+          ok: false,
+          error: 'assetId（例: "tree_oak", "tree_pine", "boulder"）または entityTemplate を指定してください。',
+        };
+      }
+      if (assetId && !options.resolveAsset) {
+        return {
+          ok: false,
+          error: 'アセットリゾルバーが未設定です。entityTemplate を使用してください。',
+        };
+      }
+
+      const count =
+        typeof args.count === 'number' && Number.isFinite(args.count)
+          ? Math.max(1, Math.min(200, Math.round(args.count)))
+          : 25;
+      const yOffset =
+        typeof args.yOffset === 'number' && Number.isFinite(args.yOffset) ? args.yOffset : -0.15;
+      const scaleRangeRaw = Array.isArray(args.scaleRange) ? args.scaleRange : undefined;
+      const scaleRange: [number, number] | undefined =
+        scaleRangeRaw &&
+        scaleRangeRaw.length >= 2 &&
+        typeof scaleRangeRaw[0] === 'number' &&
+        typeof scaleRangeRaw[1] === 'number'
+          ? [scaleRangeRaw[0], scaleRangeRaw[1]]
+          : undefined;
+
+      const points = generateTerrainScatterPoints(terrain, {
+        count,
+        seed: typeof args.seed === 'number' && Number.isFinite(args.seed) ? args.seed : undefined,
+        minRadiusFromCenter:
+          typeof args.minRadiusFromCenter === 'number' && Number.isFinite(args.minRadiusFromCenter)
+            ? args.minRadiusFromCenter
+            : undefined,
+        maxRadius:
+          typeof args.maxRadius === 'number' && Number.isFinite(args.maxRadius)
+            ? args.maxRadius
+            : undefined,
+        minSpacing:
+          typeof args.minSpacing === 'number' && Number.isFinite(args.minSpacing)
+            ? args.minSpacing
+            : undefined,
+        maxSlopeDeg:
+          typeof args.maxSlopeDeg === 'number' && Number.isFinite(args.maxSlopeDeg)
+            ? args.maxSlopeDeg
+            : undefined,
+        minLocalHeight:
+          typeof args.minLocalHeight === 'number' && Number.isFinite(args.minLocalHeight)
+            ? args.minLocalHeight
+            : undefined,
+        maxLocalHeight:
+          typeof args.maxLocalHeight === 'number' && Number.isFinite(args.maxLocalHeight)
+            ? args.maxLocalHeight
+            : undefined,
+        scaleRange,
+      });
+
+      const toSpawn: CreateEntityOptions[] = [];
+      for (let i = 0; i < points.length; i++) {
+        const pt = points[i];
+        if (assetId && options.resolveAsset) {
+          const built = options.resolveAsset(assetId, pt.x, pt.y + yOffset, pt.z);
+          if (!built || built.length === 0) {
+            return {
+              ok: false,
+              error: `未知の assetId です: "${assetId}"`,
+            };
+          }
+          for (const item of built) {
+            toSpawn.push(item);
+          }
+        } else if (rawTemplate) {
+          const tpl = structuredClone(rawTemplate) as CreateEntityOptions;
+          const baseTransform = tpl.transform ?? {};
+          const h = typeof baseTransform.height === 'number' ? baseTransform.height : 1;
+          const w = typeof baseTransform.width === 'number' ? baseTransform.width : 1;
+          const d = typeof baseTransform.depth === 'number' ? baseTransform.depth : 1;
+          const sc = pt.scale;
+          const resolved = resolveCharacterPresetOnEntity({
+            ...tpl,
+            id: undefined,
+            name: `${tpl.name ?? 'Scattered'}_${i + 1}`,
+            transform: {
+              ...baseTransform,
+              x: pt.x,
+              y: pt.y + (h * sc) * 0.5 + yOffset,
+              z: pt.z,
+              width: w * sc,
+              height: h * sc,
+              depth: d * sc,
+              rotationY: pt.rotationY,
+            },
+            isStatic: tpl.isStatic ?? true,
+          } as Record<string, unknown>);
+          if (!resolved.entity) {
+            return {
+              ok: false,
+              error: `entityTemplate: ${resolved.error ?? '不正な characterPreset です'}`,
+            };
+          }
+          toSpawn.push(resolved.entity as CreateEntityOptions);
+        }
+      }
+
+      const spawned = toSpawn.length > 0 ? engine.spawnEntitiesBatch(toSpawn) : [];
+      return {
+        ok: true,
+        data: {
+          terrainId: terrain.id,
+          requestedCount: count,
+          placedPoints: points.length,
+          spawnedCount: spawned.length,
+          spawnedIds: spawned.slice(0, 50).map((e) => e.id),
           ...(includeSummary ? { summary: getSceneSummary(engine.scene) } : {}),
         },
       };

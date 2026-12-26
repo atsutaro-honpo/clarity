@@ -53,6 +53,27 @@ export {
   type CreateEntityOptions,
 } from './core/Entity';
 export {
+  TERRAIN_BIOMES,
+  createDefaultTerrainConfig,
+  normalizeTerrainConfig,
+  isTerrainBiome,
+  isTerrainEntity,
+  getTerrainSignature,
+  sampleTerrainLocalHeight,
+  sampleTerrainHeight,
+  sampleTerrainNormal,
+  getTerrainBounds,
+  sampleSceneTerrainHeight,
+  generateTerrainScatterPoints,
+  type TerrainBiome,
+  type TerrainConfig,
+  type NormalizedTerrainConfig,
+  type TerrainBounds,
+  type SceneTerrainSample,
+  type TerrainScatterOptions,
+  type TerrainScatterPoint,
+} from './core/Terrain';
+export {
   Scene,
   DEFAULT_ENVIRONMENT,
   serializeEntity,
@@ -290,12 +311,14 @@ export {
   computeCapsuleAABBMTV,
   computeEntityMTV,
   SpatialHashGrid,
+  StaticBroadphaseCache,
   stepPhysics,
   type AABB,
   type SphereCollider,
   type CapsuleCollider,
   type MTV,
   type CollisionEvent,
+  type StaticBroadphaseStats,
   type StepPhysicsOptions,
 } from './physics/Collision';
 export type { IPhysicsEngine } from './physics/IPhysicsEngine';
@@ -343,6 +366,12 @@ export {
   getSplineRoadSignature,
   type SplineRoadRig,
 } from './renderer/SplineRoadMesh';
+export {
+  buildTerrainMesh,
+  disposeTerrainRig,
+  type TerrainRig,
+  type BuildTerrainMeshOptions,
+} from './renderer/TerrainMesh';
 export {
   WATER_DEBUG_LAYERS,
   isWaterEntity,

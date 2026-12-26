@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createEntity } from '../core/Entity';
+import { Scene } from '../core/Scene';
 import {
   SpatialHashGrid,
   computeCapsuleAABBMTV,
@@ -10,6 +11,7 @@ import {
   getEntityCapsule,
   stepPhysics,
 } from '../physics/Collision';
+import { SimpleAABBPhysics } from '../physics/SimpleAABBPhysics';
 
 describe('Collision & SimpleAABBPhysics', () => {
   it('resolves AABB overlap and marks dynamic entity as grounded when landing on static floor', () => {
@@ -266,5 +268,91 @@ describe('Collision & SimpleAABBPhysics', () => {
     expect(hitCols).toHaveLength(1);
     expect(Math.abs(hitCols[0].normalX)).toBeCloseTo(Math.SQRT1_2, 2);
     expect(Math.abs(hitCols[0].normalZ)).toBeCloseTo(Math.SQRT1_2, 2);
+  });
+
+  it('caches static SpatialHashGrid across frames, isolates volatile patrol platforms, and invalidates on static edits', () => {
+    const scene = new Scene();
+    const physics = new SimpleAABBPhysics(-24);
+
+    // 100 static world pillars spread across wide map
+    for (let i = 0; i < 100; i++) {
+      scene.add(
+        createEntity({
+          id: `pillar_${i}`,
+          name: `Pillar ${i}`,
+          transform: { x: (i % 10) * 12, y: 0, z: Math.floor(i / 10) * 12, width: 2, height: 1, depth: 2 },
+          isStatic: true,
+        })
+      );
+    }
+
+    // 1 moving patrol static platform (volatile static)
+    const movingBridge = scene.add(
+      createEntity({
+        id: 'bridge',
+        name: 'MovingBridge',
+        transform: { x: 0, y: 0, z: 0, width: 4, height: 1, depth: 4 },
+        isStatic: true,
+        components: { patrol: { axis: 'x', range: 10, speed: 4, dir: 1 } },
+      })
+    );
+
+    const player = scene.add(
+      createEntity({
+        id: 'hero',
+        name: 'Hero',
+        transform: { x: 0, y: 1.5, z: 0, width: 1, height: 1, depth: 1 },
+        gravityScale: 1,
+        isStatic: false,
+      })
+    );
+
+    // First frame builds cache; next 19 frames move the patrol bridge every frame yet hit the immobile static cache!
+    for (let f = 0; f < 20; f++) {
+      movingBridge.transform.x = f * 0.1;
+      physics.step(scene, 1 / 60);
+    }
+
+    let stats = physics.getStaticCacheStats();
+    expect(stats.rebuildCount).toBe(1);
+    expect(stats.hitCount).toBe(19);
+    expect(stats.cachedStaticCount).toBe(100);
+    expect(stats.volatileStaticCount).toBe(1);
+    expect(player.grounded).toBe(true);
+
+    // Mutating an immobile static entity invalidates cache once, then caches again
+    const pillar0 = scene.get('pillar_0')!;
+    pillar0.transform.y = 5;
+    physics.step(scene, 1 / 60);
+    physics.step(scene, 1 / 60);
+    stats = physics.getStaticCacheStats();
+    expect(stats.rebuildCount).toBe(2);
+    expect(stats.hitCount).toBe(20);
+
+    // Removing a static entity invalidates cache once
+    scene.remove('pillar_99');
+    physics.step(scene, 1 / 60);
+    stats = physics.getStaticCacheStats();
+    expect(stats.rebuildCount).toBe(3);
+    expect(stats.cachedStaticCount).toBe(99);
+  });
+
+  it('SpatialHashGrid handles negative and extreme overflow coordinates accurately', () => {
+    const grid = new SpatialHashGrid(4);
+    const negA = createEntity({ transform: { x: -120, y: -20, z: -340 } });
+    const negB = createEntity({ transform: { x: -119.5, y: -20, z: -340 } });
+    const farA = createEntity({ transform: { x: 400000, y: 0, z: 400000 } });
+    const farB = createEntity({ transform: { x: 400000.4, y: 0, z: 400000 } });
+
+    grid.insert(0, getEntityAABB(negA));
+    grid.insert(1, getEntityAABB(negB));
+    grid.insert(2, getEntityAABB(farA));
+    grid.insert(3, getEntityAABB(farB));
+
+    const pairs = grid.queryPairs();
+    expect(pairs).toEqual([
+      [0, 1],
+      [2, 3],
+    ]);
   });
 });

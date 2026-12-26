@@ -1,6 +1,11 @@
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type { ColliderShape, Entity } from '../core/Entity';
 import type { Scene } from '../core/Scene';
+import {
+  getTerrainSignature,
+  normalizeTerrainConfig,
+  sampleTerrainLocalHeight,
+} from '../core/Terrain';
 import { type CollisionEvent, computeEntityMTV } from './Collision';
 import type { IPhysicsEngine } from './IPhysicsEngine';
 
@@ -29,6 +34,7 @@ interface BodyRecord {
   lastFriction: number;
   lastRestitution: number;
   lastLockRotations: boolean;
+  terrainSignature: string;
 }
 
 export interface RapierPhysicsOptions {
@@ -149,15 +155,44 @@ export class RapierPhysics implements IPhysicsEngine {
     }
 
     const body = this.world.createRigidBody(bodyDesc);
-    const baseCollider =
-      entity.colliderShape === 'sphere'
-        ? rapier.ColliderDesc.ball(Math.max(hx, hy, hz))
-        : entity.colliderShape === 'capsule'
-          ? rapier.ColliderDesc.capsule(
-              Math.max(0.01, hy - Math.max(0.05, Math.max(hx, hz))),
-              Math.max(0.05, Math.max(hx, hz))
-            )
-          : rapier.ColliderDesc.cuboid(hx, hy, hz);
+    const terrainSig =
+      entity.renderable.type === 'terrain3d'
+        ? getTerrainSignature(entity.renderable.terrain)
+        : '';
+
+    let baseCollider: RAPIER.ColliderDesc;
+    if (entity.renderable.type === 'terrain3d') {
+      const cfg = normalizeTerrainConfig(entity.renderable.terrain);
+      // Rapier heightfield: (nrows + 1) x (ncols + 1) column-major Float32Array
+      // col j -> X in [-width/2, +width/2], row i -> Z in [-depth/2, +depth/2]
+      const segs = Math.min(cfg.segments, 96);
+      const nrows = segs;
+      const ncols = segs;
+      const heights = new Float32Array((nrows + 1) * (ncols + 1));
+      const halfW = cfg.width * 0.5;
+      const halfD = cfg.depth * 0.5;
+      for (let col = 0; col <= ncols; col++) {
+        const localX = -halfW + (col / ncols) * cfg.width;
+        for (let row = 0; row <= nrows; row++) {
+          const localZ = -halfD + (row / nrows) * cfg.depth;
+          heights[col * (nrows + 1) + row] = sampleTerrainLocalHeight(cfg, localX, localZ);
+        }
+      }
+      baseCollider = rapier.ColliderDesc.heightfield(nrows, ncols, heights, {
+        x: cfg.width,
+        y: 1.0,
+        z: cfg.depth,
+      });
+    } else if (entity.colliderShape === 'sphere') {
+      baseCollider = rapier.ColliderDesc.ball(Math.max(hx, hy, hz));
+    } else if (entity.colliderShape === 'capsule') {
+      baseCollider = rapier.ColliderDesc.capsule(
+        Math.max(0.01, hy - Math.max(0.05, Math.max(hx, hz))),
+        Math.max(0.05, Math.max(hx, hz))
+      );
+    } else {
+      baseCollider = rapier.ColliderDesc.cuboid(hx, hy, hz);
+    }
 
     const colliderDesc = baseCollider
       .setSensor(entity.isTrigger)
@@ -191,6 +226,7 @@ export class RapierPhysics implements IPhysicsEngine {
       lastFriction: effectiveFriction,
       lastRestitution: effectiveRestitution,
       lastLockRotations: effectiveLockRotations,
+      terrainSignature: terrainSig,
     };
     this.records.set(entity.id, record);
     return record;
@@ -228,12 +264,17 @@ export class RapierPhysics implements IPhysicsEngine {
       const effectiveLockRotations = entity.lockRotations ?? this.lockRotations;
       const effectiveFriction = Math.max(0, entity.friction ?? 0.0);
       const effectiveRestitution = Math.max(0, Math.min(1, entity.restitution ?? 0.0));
+      const nextTerrainSig =
+        entity.renderable.type === 'terrain3d'
+          ? getTerrainSignature(entity.renderable.terrain)
+          : '';
       const needsRebuild =
         !existing ||
         existing.isStatic !== entity.isStatic ||
         existing.isTrigger !== entity.isTrigger ||
         existing.colliderShape !== entity.colliderShape ||
         existing.lastLockRotations !== effectiveLockRotations ||
+        existing.terrainSignature !== nextTerrainSig ||
         Math.abs(existing.hx - hx) > 0.001 ||
         Math.abs(existing.hy - hy) > 0.001 ||
         Math.abs(existing.hz - hz) > 0.001;

@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   FEATURED_THUMBNAIL_PATHS,
@@ -7,14 +8,15 @@ import { createMiniBattleRoyaleScene } from '../../games/scenes/BattleRoyaleScen
 import { TUTORIAL_SCENES } from '../../games/TutorialScenes';
 import { SoundManager } from '../audio/SoundManager';
 import { BehaviorSystem } from '../core/Behaviors';
-import { createEntity } from '../core/Entity';
+import { createEntity, type Entity } from '../core/Entity';
 import type { GameContext, HudState } from '../core/GameContext';
 import { InputManager } from '../core/InputManager';
 import { Scene } from '../core/Scene';
 import { preloadPythonRuntime } from '../core/ScriptRuntime';
 import { ParticleSystem } from '../fx/ParticleSystem';
 import { raycastScene } from '../physics/Raycast';
-import { getStaticBatchBucket } from '../renderer/StaticBatchUtils';
+import { StaticBatcher } from '../renderer/StaticBatcher';
+import { getStaticBatchBucket, type StaticBatchBucketSpec } from '../renderer/StaticBatchUtils';
 
 describe('StaticBatchUtils', () => {
   it('batches eligible static primitives and excludes dynamic, voxel, emissive, transparent, textured, and rounded meshes', () => {
@@ -81,6 +83,92 @@ describe('StaticBatchUtils', () => {
     }
     expect(batchedCount).toBeGreaterThanOrEqual(80);
     expect(buckets.size).toBeLessThanOrEqual(16);
+  });
+
+  it('partitions static primitives into spatial chunks with frustumCulled=true, local-only rebuilds, distance culling, and range raycast filtering', () => {
+    const threeScene = new THREE.Scene();
+    const batcher = new StaticBatcher(32);
+    const sharedGeo = new THREE.BoxGeometry(1, 1, 1);
+
+    const nearA = createEntity({
+      id: 'near_a',
+      transform: { x: 4, y: 1, z: 4, width: 2, height: 2, depth: 2 },
+      renderable: { type: 'box3d', color: '#4ade80' },
+      isStatic: true,
+    });
+    const nearB = createEntity({
+      id: 'near_b',
+      transform: { x: 10, y: 1, z: 6, width: 2, height: 2, depth: 2 },
+      renderable: { type: 'box3d', color: '#4ade80' },
+      isStatic: true,
+    });
+    const farA = createEntity({
+      id: 'far_a',
+      transform: { x: 140, y: 1, z: 12, width: 2, height: 2, depth: 2 },
+      renderable: { type: 'box3d', color: '#60a5fa' },
+      isStatic: true,
+    });
+
+    const spec = getStaticBatchBucket(nearA)!;
+    const grouped = new Map<string, { spec: StaticBatchBucketSpec; list: Entity[] }>([
+      [spec.key, { spec, list: [nearA, nearB, farA] }],
+    ]);
+
+    batcher.clearBounds();
+    batcher.syncStaticPrimitiveBatches(threeScene, grouped, () => sharedGeo);
+
+    const stats1 = batcher.getStats();
+    expect(stats1.staticChunkCount).toBe(2); // chunk (0,0) and chunk (4,0)
+    expect(stats1.totalInstances).toBe(3);
+    expect(stats1.rebuildCount).toBe(2);
+
+    // Every chunk mesh must enable frustum culling and have a valid bounding sphere
+    const chunkMeshes = threeScene.children.filter(
+      (obj): obj is THREE.InstancedMesh => obj instanceof THREE.InstancedMesh
+    );
+    expect(chunkMeshes).toHaveLength(2);
+    for (const mesh of chunkMeshes) {
+      expect(mesh.frustumCulled).toBe(true);
+      expect(mesh.boundingSphere).not.toBeNull();
+      expect(mesh.boundingSphere!.radius).toBeGreaterThan(0);
+    }
+
+    // Re-sync without changes triggers 0 rebuilds
+    batcher.clearBounds();
+    batcher.syncStaticPrimitiveBatches(threeScene, grouped, () => sharedGeo);
+    expect(batcher.getStats().rebuildCount).toBe(2);
+
+    // Mutate only nearA in chunk (0,0) -> only 1 chunk rebuilds, far chunk stays untouched
+    nearA.transform.y = 3;
+    batcher.clearBounds();
+    batcher.syncStaticPrimitiveBatches(threeScene, grouped, () => sharedGeo);
+    expect(batcher.getStats().rebuildCount).toBe(3);
+
+    // Fog-distance culling hides the far chunk at x=140 when maxDrawDistance=80 from origin
+    batcher.updateCulling({ x: 0, y: 2, z: 0 }, 80);
+    expect(batcher.getStats().visibleChunkCount).toBe(1);
+
+    // Uncapped culling shows both chunks again
+    batcher.updateCulling({ x: 0, y: 2, z: 0 }, undefined);
+    expect(batcher.getStats().visibleChunkCount).toBe(2);
+
+    // Range-filtered raycast target collection only returns the nearby chunk within 25m
+    const nearTargets: THREE.Object3D[] = [];
+    batcher.appendRaycastTargets(nearTargets, { x: 5, y: 1, z: 5 }, 25);
+    expect(nearTargets).toHaveLength(1);
+    expect(batcher.resolveEntityId(nearTargets[0], 0)).toBe('near_a');
+    expect(batcher.resolveEntityId(nearTargets[0], 1)).toBe('near_b');
+
+    // Removing farA deletes the empty chunk cleanly from the Three.js scene
+    grouped.set(spec.key, { spec, list: [nearA, nearB] });
+    batcher.clearBounds();
+    batcher.syncStaticPrimitiveBatches(threeScene, grouped, () => sharedGeo);
+    expect(batcher.getStats().staticChunkCount).toBe(1);
+    expect(threeScene.children).toHaveLength(1);
+
+    batcher.dispose(threeScene);
+    sharedGeo.dispose();
+    expect(threeScene.children).toHaveLength(0);
   });
 });
 

@@ -1,5 +1,11 @@
 import type { Entity } from '../core/Entity';
 import type { Scene } from '../core/Scene';
+import {
+  getTerrainBounds,
+  normalizeTerrainConfig,
+  sampleTerrainHeight,
+  sampleTerrainNormal,
+} from '../core/Terrain';
 import { getEntityAABB, getEntitySphere } from './Collision';
 
 export interface Vec3 {
@@ -208,6 +214,94 @@ function intersectRayOBB(
   };
 }
 
+function intersectRayTerrain(
+  ox: number,
+  oy: number,
+  oz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  entity: Entity,
+  maxDistance: number
+): { distance: number; normal: Vec3 } | null {
+  const bounds = getTerrainBounds(entity);
+  let tmin = 0;
+  let tmax = maxDistance;
+
+  const clipAxis = (o: number, d: number, minV: number, maxV: number): boolean => {
+    if (Math.abs(d) < 1e-8) {
+      return o >= minV && o <= maxV;
+    }
+    const inv = 1 / d;
+    let t1 = (minV - o) * inv;
+    let t2 = (maxV - o) * inv;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    if (t1 > tmin) tmin = t1;
+    if (t2 < tmax) tmax = t2;
+    return tmin <= tmax;
+  };
+
+  if (!clipAxis(ox, dx, bounds.minX, bounds.maxX)) return null;
+  if (!clipAxis(oy, dy, bounds.minY, bounds.maxY)) return null;
+  if (!clipAxis(oz, dz, bounds.minZ, bounds.maxZ)) return null;
+
+  const cfg = normalizeTerrainConfig(entity.renderable.terrain);
+  const step = Math.max(0.5, Math.min(2.0, Math.min(cfg.width, cfg.depth) / Math.max(32, cfg.segments)));
+
+  let prevT = tmin;
+  let prevDiff: number | null = null;
+
+  for (let t = tmin; t <= tmax + step * 0.5; t += step) {
+    const clampedT = t > tmax ? tmax : t;
+    const px = ox + dx * clampedT;
+    const py = oy + dy * clampedT;
+    const pz = oz + dz * clampedT;
+    const h = sampleTerrainHeight(entity, px, pz);
+
+    if (h !== null) {
+      const diff = py - h;
+      if (diff <= 0) {
+        let hitT = clampedT;
+        if (prevDiff !== null && prevDiff > 0) {
+          let lo = prevT;
+          let hi = clampedT;
+          for (let iter = 0; iter < 10; iter++) {
+            const mid = (lo + hi) * 0.5;
+            const mx = ox + dx * mid;
+            const my = oy + dy * mid;
+            const mz = oz + dz * mid;
+            const mh = sampleTerrainHeight(entity, mx, mz);
+            if (mh !== null && my <= mh) {
+              hi = mid;
+            } else {
+              lo = mid;
+            }
+          }
+          hitT = hi;
+        }
+        if (hitT < 0 || hitT > maxDistance) return null;
+        const hx = ox + dx * hitT;
+        const hz = oz + dz * hitT;
+        return {
+          distance: hitT,
+          normal: sampleTerrainNormal(entity, hx, hz),
+        };
+      }
+      prevDiff = diff;
+    } else {
+      prevDiff = null;
+    }
+    prevT = clampedT;
+    if (clampedT >= tmax) break;
+  }
+
+  return null;
+}
+
 export function raycastScene(
   scene: Scene,
   origin: Vec3,
@@ -235,7 +329,9 @@ export function raycastScene(
     if (tagSet && !tagSet.has(entity.tag)) continue;
 
     let hit: { distance: number; normal: Vec3 } | null = null;
-    if (entity.colliderShape === 'sphere') {
+    if (entity.renderable.type === 'terrain3d') {
+      hit = intersectRayTerrain(origin.x, origin.y, origin.z, dx, dy, dz, entity, bestDist);
+    } else if (entity.colliderShape === 'sphere') {
       const s = getEntitySphere(entity);
       hit = intersectRaySphere(
         origin.x,

@@ -363,7 +363,7 @@ const MCP_TOOLS = [
   {
     name: 'load_world_preset',
     description:
-      '内蔵 6 バイオーム（plains / mountains_lake / ocean_islands / river_valley / desert_oasis / cityscape）× 4 時間帯（morning / day / sunset / night）のワールド地形プリセットを読み込む。',
+      '内蔵 9 バイオーム（通常 6 種 + 広大 terrain3d オープンワールド 3 種: open_world_highlands / open_world_alpine / open_world_archipelago）× 4 時間帯（morning / day / sunset / night）のワールド地形プリセットを読み込む。',
     inputSchema: {
       type: 'object',
       required: ['biome'],
@@ -377,6 +377,9 @@ const MCP_TOOLS = [
             'river_valley',
             'desert_oasis',
             'cityscape',
+            'open_world_highlands',
+            'open_world_alpine',
+            'open_world_archipelago',
           ],
           description: 'ワールドバイオームキー',
         },
@@ -389,6 +392,61 @@ const MCP_TOOLS = [
           type: 'boolean',
           description: '応答に全 scene summary を含めるか（デフォルト false、全体確認は get_scene_summary を推奨）',
         },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'sample_terrain_height',
+    description:
+      'シーン内の terrain3d ハイトマップ地形から指定座標 (x, z) または points 配列の正確な地表高さ y と法線を取得する（読み取り専用）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        x: { type: 'number', description: '単一点のワールド X 座標' },
+        z: { type: 'number', description: '単一点のワールド Z 座標' },
+        points: {
+          type: 'array',
+          description: '複数点を一括取得する場合の [{ x, z }] 配列（最大200点）',
+          items: {
+            type: 'object',
+            required: ['x', 'z'],
+            properties: {
+              x: { type: 'number' },
+              z: { type: 'number' },
+            },
+          },
+        },
+        terrainId: { type: 'string', description: '対象 terrain3d Entity ID（省略時はシーン内最上位地形）' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'scatter_on_terrain',
+    description:
+      'terrain3d ハイトマップ地形の斜面に沿って木・岩・コイン・任意テンプレートを決定的に自動配置する（傾斜・標高・中央平坦エリア除外・最小間隔対応、1 Undo 記録付き）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        terrainId: { type: 'string', description: '対象 terrain3d Entity ID（省略時は最初の terrain3d）' },
+        assetId: { type: 'string', description: '配置する AssetCatalog ID（例: tree_oak, tree_pine, tree_palm, boulder, bush, gimmick_coin）' },
+        entityTemplate: { type: 'object', description: 'assetId の代わりに使う任意 Entity テンプレート' },
+        count: { type: 'number', description: '配置個数（1〜200、デフォルト 25）' },
+        seed: { type: 'number', description: '配置シード値' },
+        minRadiusFromCenter: { type: 'number', description: '中央からの除外半径（既定: flatCenterRadius + 4）' },
+        maxRadius: { type: 'number', description: '配置最大半径' },
+        minSpacing: { type: 'number', description: '個体間の最小間隔（m）' },
+        maxSlopeDeg: { type: 'number', description: '許容最大傾斜角度（既定 32°）' },
+        minLocalHeight: { type: 'number', description: '配置する最小ローカル標高' },
+        maxLocalHeight: { type: 'number', description: '配置する最大ローカル標高' },
+        yOffset: { type: 'number', description: '地表からの Y 埋め込みオフセット（既定 -0.15）' },
+        scaleRange: {
+          type: 'array',
+          items: { type: 'number' },
+          description: 'entityTemplate 使用時のスケール範囲 [min, max]',
+        },
+        includeSummary: { type: 'boolean', description: '応答に scene summary を含めるか' },
       },
       additionalProperties: false,
     },

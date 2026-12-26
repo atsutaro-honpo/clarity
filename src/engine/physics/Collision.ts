@@ -1,4 +1,10 @@
 import type { Entity } from '../core/Entity';
+import {
+  getTerrainBounds,
+  normalizeTerrainConfig,
+  sampleTerrainHeight,
+  sampleTerrainNormal,
+} from '../core/Terrain';
 
 export interface AABB {
   minX: number;
@@ -46,6 +52,7 @@ export interface StepPhysicsOptions {
   gravity?: number;
   cellSize?: number;
   maxSubsteps?: number;
+  staticCache?: StaticBroadphaseCache;
 }
 
 export function getEntitySphere(entity: Entity): SphereCollider {
@@ -98,6 +105,9 @@ export function getEntityCapsule(entity: Entity): CapsuleCollider {
 }
 
 export function getEntityAABB(entity: Entity): AABB {
+  if (entity.renderable.type === 'terrain3d') {
+    return getTerrainBounds(entity);
+  }
   const t = entity.transform;
   if (entity.colliderShape === 'sphere') {
     const s = getEntitySphere(entity);
@@ -424,7 +434,74 @@ function computeEntityVsRotatedBoxMTV(other: Entity, slope: Entity): MTV | null 
   };
 }
 
+const TERRAIN_WALKABLE_NY = 0.55;
+
+function computeEntityTerrainMTV(dynamicEntity: Entity, terrainEntity: Entity): MTV | null {
+  const dynBox = getEntityAABB(dynamicEntity);
+  const cx = dynamicEntity.transform.x;
+  const cz = dynamicEntity.transform.z;
+
+  const hCenter = sampleTerrainHeight(terrainEntity, cx, cz);
+  const ox = Math.min(0.45, (dynBox.maxX - dynBox.minX) * 0.35);
+  const oz = Math.min(0.45, (dynBox.maxZ - dynBox.minZ) * 0.35);
+
+  let groundY = hCenter !== null ? hCenter : -Infinity;
+  if (ox > 0.01 && oz > 0.01) {
+    const s1 = sampleTerrainHeight(terrainEntity, cx - ox, cz - oz);
+    const s2 = sampleTerrainHeight(terrainEntity, cx + ox, cz - oz);
+    const s3 = sampleTerrainHeight(terrainEntity, cx - ox, cz + oz);
+    const s4 = sampleTerrainHeight(terrainEntity, cx + ox, cz + oz);
+    if (s1 !== null && s1 > groundY) groundY = s1;
+    if (s2 !== null && s2 > groundY) groundY = s2;
+    if (s3 !== null && s3 > groundY) groundY = s3;
+    if (s4 !== null && s4 > groundY) groundY = s4;
+  }
+
+  if (!Number.isFinite(groundY)) return null;
+
+  const penetration = groundY - dynBox.minY;
+  if (penetration <= 0) return null;
+
+  const cfg = normalizeTerrainConfig(terrainEntity.renderable.terrain);
+  const maxCatchDepth = Math.max(10, cfg.heightScale * 1.5 + 10);
+  if (penetration > maxCatchDepth && dynBox.maxY < groundY - maxCatchDepth) {
+    return null;
+  }
+
+  const normal = sampleTerrainNormal(terrainEntity, cx, cz);
+  if (normal.y >= TERRAIN_WALKABLE_NY) {
+    // 歩行可能な斜面は真上 (+Y) に押し出して接地安定＆スムーズな登坂を実現する
+    return {
+      nx: 0,
+      ny: 1,
+      nz: 0,
+      penetration,
+    };
+  }
+
+  // 急崖は真の表面法線方向へ押し出して崖登りを防ぎつつ自然に滑落させる
+  const projectedPen = Math.max(0.001, penetration * Math.max(0.2, normal.y));
+  return {
+    nx: normal.x,
+    ny: normal.y,
+    nz: normal.z,
+    penetration: projectedPen,
+  };
+}
+
 export function computeEntityMTV(a: Entity, b: Entity): MTV | null {
+  const aIsTerrain = a.renderable.type === 'terrain3d';
+  const bIsTerrain = b.renderable.type === 'terrain3d';
+  if (aIsTerrain || bIsTerrain) {
+    if (aIsTerrain && bIsTerrain) return null;
+    if (bIsTerrain) {
+      return computeEntityTerrainMTV(a, b);
+    }
+    const mtv = computeEntityTerrainMTV(b, a);
+    if (!mtv) return null;
+    return { nx: -mtv.nx, ny: -mtv.ny, nz: -mtv.nz, penetration: mtv.penetration };
+  }
+
   if (!a.isStatic && isRotatedStaticSlope(b)) {
     return computeEntityVsRotatedBoxMTV(a, b);
   }
@@ -475,20 +552,45 @@ export function computeEntityMTV(a: Entity, b: Entity): MTV | null {
   return computeMTV(getEntityAABB(a), getEntityAABB(b));
 }
 
+const CELL_COORD_BIAS = 65536;
+const CELL_COORD_SPAN = 131072; // 131072^3 = 2.25e15 < Number.MAX_SAFE_INTEGER (9.007e15)
+
+function packCellKey(cx: number, cy: number, cz: number): number | null {
+  if (
+    cx >= -CELL_COORD_BIAS &&
+    cx < CELL_COORD_BIAS &&
+    cy >= -CELL_COORD_BIAS &&
+    cy < CELL_COORD_BIAS &&
+    cz >= -CELL_COORD_BIAS &&
+    cz < CELL_COORD_BIAS
+  ) {
+    return ((cx + CELL_COORD_BIAS) * CELL_COORD_SPAN + (cy + CELL_COORD_BIAS)) * CELL_COORD_SPAN + (cz + CELL_COORD_BIAS);
+  }
+  return null;
+}
+
 /**
  * Spatial Hash Grid による広域フェーズ（Broad-phase）空間分割。
- * 総当たり O(N^2) を回避し、近傍セルの候補ペアだけを返す。
+ * 総当たり O(N^2) を回避し、数値パッキングキーで文字列生成を抑えながら近傍セル候補を返す。
  */
 export class SpatialHashGrid {
   private readonly cellSize: number;
-  private readonly cells = new Map<string, number[]>();
+  private readonly cells = new Map<number, number[]>();
+  private readonly overflowCells = new Map<string, number[]>();
 
   constructor(cellSize = 4) {
     this.cellSize = Math.max(0.5, cellSize);
   }
 
+  getCellSize(): number {
+    return this.cellSize;
+  }
+
   clear(): void {
     this.cells.clear();
+    if (this.overflowCells.size > 0) {
+      this.overflowCells.clear();
+    }
   }
 
   insert(index: number, aabb: AABB): void {
@@ -502,13 +604,23 @@ export class SpatialHashGrid {
     for (let cx = minCx; cx <= maxCx; cx++) {
       for (let cy = minCy; cy <= maxCy; cy++) {
         for (let cz = minCz; cz <= maxCz; cz++) {
-          const key = `${cx},${cy},${cz}`;
-          let bucket = this.cells.get(key);
-          if (!bucket) {
-            bucket = [];
-            this.cells.set(key, bucket);
+          const packed = packCellKey(cx, cy, cz);
+          if (packed !== null) {
+            let bucket = this.cells.get(packed);
+            if (!bucket) {
+              bucket = [];
+              this.cells.set(packed, bucket);
+            }
+            bucket.push(index);
+          } else {
+            const key = `${cx},${cy},${cz}`;
+            let bucket = this.overflowCells.get(key);
+            if (!bucket) {
+              bucket = [];
+              this.overflowCells.set(key, bucket);
+            }
+            bucket.push(index);
           }
-          bucket.push(index);
         }
       }
     }
@@ -516,24 +628,32 @@ export class SpatialHashGrid {
 
   queryPairs(): Array<[number, number]> {
     const pairs: Array<[number, number]> = [];
-    const seen = new Set<string>();
+    const seen = new Set<number>();
+    const PAIR_STRIDE = 16777216;
 
-    for (const bucket of this.cells.values()) {
+    const collectBucket = (bucket: number[]) => {
       const len = bucket.length;
-      if (len < 2) continue;
+      if (len < 2) return;
       for (let i = 0; i < len; i++) {
         const a = bucket[i];
         for (let j = i + 1; j < len; j++) {
           const b = bucket[j];
           const lo = a < b ? a : b;
           const hi = a < b ? b : a;
-          const pairKey = `${lo}:${hi}`;
+          const pairKey = lo * PAIR_STRIDE + hi;
           if (!seen.has(pairKey)) {
             seen.add(pairKey);
             pairs.push([lo, hi]);
           }
         }
       }
+    };
+
+    for (const bucket of this.cells.values()) {
+      collectBucket(bucket);
+    }
+    for (const bucket of this.overflowCells.values()) {
+      collectBucket(bucket);
     }
 
     return pairs;
@@ -553,7 +673,11 @@ export class SpatialHashGrid {
     for (let cx = minCx; cx <= maxCx; cx++) {
       for (let cy = minCy; cy <= maxCy; cy++) {
         for (let cz = minCz; cz <= maxCz; cz++) {
-          const bucket = this.cells.get(`${cx},${cy},${cz}`);
+          const packed = packCellKey(cx, cy, cz);
+          const bucket =
+            packed !== null
+              ? this.cells.get(packed)
+              : this.overflowCells.get(`${cx},${cy},${cz}`);
           if (!bucket) continue;
           for (let i = 0; i < bucket.length; i++) {
             out.add(bucket[i]);
@@ -561,6 +685,211 @@ export class SpatialHashGrid {
         }
       }
     }
+  }
+}
+
+export interface StaticBroadphaseStats {
+  rebuildCount: number;
+  hitCount: number;
+  cachedStaticCount: number;
+  largeStaticCount: number;
+  volatileStaticCount: number;
+}
+
+const LARGE_STATIC_CELL_THRESHOLD = 64;
+
+function isVolatileStaticEntity(entity: Entity): boolean {
+  const c = entity.components;
+  return Boolean(c.patrol || c.pathFollower || c.spinner);
+}
+
+function shapeCodeOf(entity: Entity): number {
+  if (entity.colliderShape === 'sphere') return 1;
+  if (entity.colliderShape === 'capsule') return 2;
+  return 0;
+}
+
+function hashStaticEntity(sig: number, idx: number, entity: Entity): number {
+  const t = entity.transform;
+  let terrainHash = 0;
+  if (entity.renderable.type === 'terrain3d') {
+    const tc = normalizeTerrainConfig(entity.renderable.terrain);
+    const biomeCode = tc.biome.charCodeAt(0) * 31 + tc.biome.length;
+    terrainHash =
+      ((tc.seed * 1931 +
+        tc.width * 73 +
+        tc.depth * 137 +
+        tc.heightScale * 251 +
+        tc.frequency * 99991 +
+        tc.octaves * 97 +
+        tc.flatCenterRadius * 59 +
+        tc.seaLevel * 43 +
+        biomeCode * 17) |
+        0);
+  }
+  const h =
+    ((idx * 131 +
+      t.x * 73856 +
+      t.y * 19349 +
+      t.z * 83492 +
+      t.rotationX * 1543 +
+      t.rotationY * 3191 +
+      t.rotationZ * 6271 +
+      t.width * 1237 +
+      t.height * 4561 +
+      t.depth * 7919 +
+      t.scaleX * 997 +
+      t.scaleY * 2053 +
+      t.scaleZ * 4099 +
+      shapeCodeOf(entity) * 53 +
+      (entity.isTrigger ? 17 : 0) +
+      terrainHash) |
+      0);
+  return (Math.imul(sig, 31) + h) | 0;
+}
+
+/**
+ * 静的 Entity 用の SpatialHashGrid キャッシュ。
+ * 広大なマップで数千〜数万の静的オブジェクトが変化しないフレームではグリッド再構築と AABB 再計算を完全に省略し、
+ * patrol / pathFollower / spinner 等の動く静的足場だけを軽量に毎フレーム分離更新する。
+ */
+export class StaticBroadphaseCache {
+  private cellSize: number;
+  private grid: SpatialHashGrid;
+  private readonly largeStaticIndices: number[] = [];
+  private readonly volatileStaticIndices: number[] = [];
+  private readonly immobileRefs: Entity[] = [];
+  private readonly immobileIndices: number[] = [];
+  private readonly cachedBoxes = new Map<number, AABB>();
+  private lastSignature = 0;
+  private initialized = false;
+  private rebuildCount = 0;
+  private hitCount = 0;
+
+  constructor(cellSize = 4) {
+    this.cellSize = Math.max(0.5, cellSize);
+    this.grid = new SpatialHashGrid(this.cellSize);
+  }
+
+  clear(): void {
+    this.grid.clear();
+    this.largeStaticIndices.length = 0;
+    this.volatileStaticIndices.length = 0;
+    this.immobileRefs.length = 0;
+    this.immobileIndices.length = 0;
+    this.cachedBoxes.clear();
+    this.lastSignature = 0;
+    this.initialized = false;
+  }
+
+  getStats(): StaticBroadphaseStats {
+    return {
+      rebuildCount: this.rebuildCount,
+      hitCount: this.hitCount,
+      cachedStaticCount: this.immobileRefs.length,
+      largeStaticCount: this.largeStaticIndices.length,
+      volatileStaticCount: this.volatileStaticIndices.length,
+    };
+  }
+
+  sync(
+    entities: Entity[],
+    cellSize: number,
+    aabbsOut: AABB[]
+  ): {
+    staticGrid: SpatialHashGrid;
+    largeStaticIndices: readonly number[];
+    volatileStaticIndices: readonly number[];
+  } {
+    const normalizedCell = Math.max(0.5, cellSize);
+    this.volatileStaticIndices.length = 0;
+
+    let mismatch = !this.initialized || normalizedCell !== this.cellSize;
+    let immobileCount = 0;
+    let sig = 17;
+
+    for (let i = 0; i < entities.length; i++) {
+      const entity = entities[i];
+      if (!entity.isStatic || entity.renderable.type === 'empty') continue;
+
+      if (isVolatileStaticEntity(entity)) {
+        this.volatileStaticIndices.push(i);
+        aabbsOut[i] = getEntityAABB(entity);
+        entity.physicsDirty = false;
+        continue;
+      }
+
+      if (entity.physicsDirty) {
+        entity.physicsDirty = false;
+        mismatch = true;
+      }
+      if (
+        !mismatch &&
+        (immobileCount >= this.immobileRefs.length ||
+          this.immobileRefs[immobileCount] !== entity ||
+          this.immobileIndices[immobileCount] !== i)
+      ) {
+        mismatch = true;
+      }
+      sig = hashStaticEntity(sig, i, entity);
+      immobileCount++;
+    }
+
+    if (!mismatch && immobileCount === this.immobileRefs.length && sig === this.lastSignature) {
+      this.hitCount++;
+      for (let k = 0; k < this.immobileIndices.length; k++) {
+        const idx = this.immobileIndices[k];
+        const box = this.cachedBoxes.get(idx);
+        if (box) {
+          aabbsOut[idx] = box;
+        }
+      }
+      return {
+        staticGrid: this.grid,
+        largeStaticIndices: this.largeStaticIndices,
+        volatileStaticIndices: this.volatileStaticIndices,
+      };
+    }
+
+    if (normalizedCell !== this.cellSize) {
+      this.cellSize = normalizedCell;
+      this.grid = new SpatialHashGrid(normalizedCell);
+    } else {
+      this.grid.clear();
+    }
+
+    this.largeStaticIndices.length = 0;
+    this.immobileRefs.length = 0;
+    this.immobileIndices.length = 0;
+    this.cachedBoxes.clear();
+
+    for (let i = 0; i < entities.length; i++) {
+      const entity = entities[i];
+      if (!entity.isStatic || entity.renderable.type === 'empty') continue;
+      if (isVolatileStaticEntity(entity)) continue;
+
+      const box = getEntityAABB(entity);
+      aabbsOut[i] = box;
+      this.cachedBoxes.set(i, box);
+      this.immobileRefs.push(entity);
+      this.immobileIndices.push(i);
+
+      if (getAABBCellCount(box, this.cellSize) > LARGE_STATIC_CELL_THRESHOLD) {
+        this.largeStaticIndices.push(i);
+      } else {
+        this.grid.insert(i, box);
+      }
+    }
+
+    this.lastSignature = sig;
+    this.initialized = true;
+    this.rebuildCount++;
+
+    return {
+      staticGrid: this.grid,
+      largeStaticIndices: this.largeStaticIndices,
+      volatileStaticIndices: this.volatileStaticIndices,
+    };
   }
 }
 
@@ -619,10 +948,7 @@ export function stepPhysics(
   }
 
   const dynamicIndices: number[] = [];
-  const largeStaticIndices: number[] = [];
   const aabbs = new Array<AABB>(entities.length);
-  const staticGrid = new SpatialHashGrid(cellSize);
-  const LARGE_STATIC_CELL_THRESHOLD = 64;
 
   for (let i = 0; i < entities.length; i++) {
     const entity = entities[i];
@@ -638,18 +964,33 @@ export function stepPhysics(
     return [];
   }
 
-  // 静的 Entity の AABB とグリッドをサブステップ間で 1 回だけ構築
-  for (let i = 0; i < entities.length; i++) {
-    const entity = entities[i];
-    if (entity.renderable.type === 'empty') continue;
-    if (!entity.isStatic) continue;
-    const box = getEntityAABB(entity);
-    aabbs[i] = box;
-    if (getAABBCellCount(box, cellSize) > LARGE_STATIC_CELL_THRESHOLD) {
-      largeStaticIndices.push(i);
-    } else {
-      staticGrid.insert(i, box);
+  let staticGrid: SpatialHashGrid;
+  let largeStaticIndices: readonly number[];
+  let volatileStaticIndices: readonly number[] = [];
+
+  if (options.staticCache) {
+    const synced = options.staticCache.sync(entities, cellSize, aabbs);
+    staticGrid = synced.staticGrid;
+    largeStaticIndices = synced.largeStaticIndices;
+    volatileStaticIndices = synced.volatileStaticIndices;
+  } else {
+    const freshGrid = new SpatialHashGrid(cellSize);
+    const freshLarge: number[] = [];
+    // 静的 Entity の AABB とグリッドをサブステップ間で 1 回だけ構築
+    for (let i = 0; i < entities.length; i++) {
+      const entity = entities[i];
+      if (entity.renderable.type === 'empty') continue;
+      if (!entity.isStatic) continue;
+      const box = getEntityAABB(entity);
+      aabbs[i] = box;
+      if (getAABBCellCount(box, cellSize) > LARGE_STATIC_CELL_THRESHOLD) {
+        freshLarge.push(i);
+      } else {
+        freshGrid.insert(i, box);
+      }
     }
+    staticGrid = freshGrid;
+    largeStaticIndices = freshLarge;
   }
 
   const substeps = computeSubsteps(entities, clampedDt, maxSubsteps);
@@ -705,6 +1046,13 @@ export function stepPhysics(
         const largeIdx = largeStaticIndices[l];
         if (testAABB(dynBox, aabbs[largeIdx])) {
           pushPair(dynIdx, largeIdx);
+        }
+      }
+
+      for (let v = 0; v < volatileStaticIndices.length; v++) {
+        const volIdx = volatileStaticIndices[v];
+        if (testAABB(dynBox, aabbs[volIdx])) {
+          pushPair(dynIdx, volIdx);
         }
       }
 

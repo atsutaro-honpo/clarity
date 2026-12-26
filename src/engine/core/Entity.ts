@@ -1,6 +1,7 @@
 import type { VoxelBlockPreset } from '../renderer/VoxelTextures';
 import type { CharacterAppearance } from './CharacterModel';
 import type { SplineControlPoint } from './Path';
+import type { TerrainConfig } from './Terrain';
 
 export interface SplineRoadConfig {
   controlPoints: SplineControlPoint[];
@@ -57,6 +58,7 @@ export type RenderableType =
   | 'capsule3d'
   | 'torus3d'
   | 'splineRoad3d'
+  | 'terrain3d'
   | 'model3d'
   | 'pointLight'
   | 'character3d'
@@ -105,6 +107,8 @@ export interface Renderable {
   character?: CharacterAppearance;
   /** 連続スプライン道路設定（splineRoad3d 用） */
   splineRoad?: SplineRoadConfig;
+  /** 起伏のある広大ハイトマップ地形設定（terrain3d 用） */
+  terrain?: TerrainConfig;
   pixelated?: boolean;
   spriteSheet?: SpriteSheetConfig;
   animationClip?: string;
@@ -221,6 +225,9 @@ export function createEntity(options: CreateEntityOptions = {}): Entity {
     ...(options.renderable?.splineRoad
       ? { splineRoad: structuredClone(options.renderable.splineRoad) }
       : {}),
+    ...(options.renderable?.terrain
+      ? { terrain: { ...options.renderable.terrain } }
+      : {}),
   };
 
   const colliderShape: ColliderShape =
@@ -269,6 +276,9 @@ export function cloneEntity(entity: Entity): Entity {
         : {}),
       ...(entity.renderable.splineRoad
         ? { splineRoad: structuredClone(entity.renderable.splineRoad) }
+        : {}),
+      ...(entity.renderable.terrain
+        ? { terrain: { ...entity.renderable.terrain } }
         : {}),
     },
     components: structuredClone(entity.components),

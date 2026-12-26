@@ -120,6 +120,7 @@ function getEntityBadge(entity: Entity): string {
   if (entity.renderable.type === 'capsule3d') return '💊';
   if (entity.renderable.type === 'torus3d') return '⭕';
   if (entity.renderable.type === 'splineRoad3d') return '🛣️';
+  if (entity.renderable.type === 'terrain3d') return '🏔️';
   if (entity.renderable.type === 'empty') return '📁';
   return '';
 }

@@ -24,6 +24,7 @@ import {
   type VoxelBlockPreset,
 } from '../renderer/VoxelTextures';
 import type { VoxelBuilderBehavior } from './Behaviors';
+import { sampleSceneTerrainHeight } from './Terrain';
 import {
   type ColliderShape,
   type CreateEntityOptions,
@@ -296,6 +297,8 @@ export class GameEngine {
         }
         return hit;
       },
+      getTerrainHeight: (x, z, terrainEntityId) =>
+        sampleSceneTerrainHeight(this.scene.getAll(), x, z, terrainEntityId)?.y ?? null,
       log: (message, level = 'info', source = 'Script', entityId) =>
         this.appendConsoleLog(message, level, source, entityId),
     };

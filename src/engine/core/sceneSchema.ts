@@ -13,6 +13,12 @@ import {
 import type { RenderableType } from './Entity';
 import type { Scene, SceneJSON, SkyPreset, VariableValue } from './Scene';
 import { validatePythonSafety } from './ScriptRuntime';
+import {
+  TERRAIN_BIOMES,
+  isTerrainBiome,
+  normalizeTerrainConfig,
+  type TerrainBiome,
+} from './Terrain';
 import type { UIWidgetType } from './UIWidget';
 
 export interface SceneSchemaIssue {
@@ -49,6 +55,7 @@ const VALID_RENDERABLE_TYPES = new Set<RenderableType>([
   'capsule3d',
   'torus3d',
   'splineRoad3d',
+  'terrain3d',
   'model3d',
   'pointLight',
   'character3d',
@@ -358,6 +365,52 @@ export function validateSceneJSON(
                   message: `制御点 [${pi}] には有限の x / y / z が必要です。`,
                 });
               }
+            }
+          }
+        }
+        if (raw.renderable.type === 'terrain3d' && raw.renderable.terrain !== undefined) {
+          const tr = raw.renderable.terrain;
+          if (!isPlainObject(tr)) {
+            errors.push({
+              path: `${base}.renderable.terrain`,
+              code: 'invalid_terrain',
+              message: 'renderable.terrain はオブジェクトである必要があります。',
+            });
+          } else {
+            if (tr.seed !== undefined && !isFiniteNumber(tr.seed)) {
+              errors.push({
+                path: `${base}.renderable.terrain.seed`,
+                code: 'invalid_terrain',
+                message: 'terrain.seed は有限数値である必要があります。',
+              });
+            }
+            if (tr.width !== undefined && (!isFiniteNumber(tr.width) || tr.width <= 0)) {
+              errors.push({
+                path: `${base}.renderable.terrain.width`,
+                code: 'invalid_terrain',
+                message: 'terrain.width は 0 より大きい有限数値である必要があります。',
+              });
+            }
+            if (tr.depth !== undefined && (!isFiniteNumber(tr.depth) || tr.depth <= 0)) {
+              errors.push({
+                path: `${base}.renderable.terrain.depth`,
+                code: 'invalid_terrain',
+                message: 'terrain.depth は 0 より大きい有限数値である必要があります。',
+              });
+            }
+            if (tr.heightScale !== undefined && (!isFiniteNumber(tr.heightScale) || tr.heightScale < 0)) {
+              errors.push({
+                path: `${base}.renderable.terrain.heightScale`,
+                code: 'invalid_terrain',
+                message: 'terrain.heightScale は 0 以上の有限数値である必要があります。',
+              });
+            }
+            if (tr.biome !== undefined && !isTerrainBiome(tr.biome)) {
+              errors.push({
+                path: `${base}.renderable.terrain.biome`,
+                code: 'invalid_terrain',
+                message: `未知の terrain.biome です: "${String(tr.biome)}" (${TERRAIN_BIOMES.join(' / ')})`,
+              });
             }
           }
         }
@@ -708,7 +761,9 @@ export function diagnoseScene(
     if (e.isTrigger) triggerCount++;
     if (comps.script) scriptCount++;
     if (tagLower === 'player' || comps.playerControl) playerCount++;
-    if (e.renderable.type === 'splineRoad3d') hasSplineRoad = true;
+    if (e.renderable.type === 'splineRoad3d' || e.renderable.type === 'terrain3d') {
+      hasSplineRoad = true;
+    }
 
     // 1. 座標外れ値チェック
     if (
@@ -889,6 +944,13 @@ export interface SceneEntitySummary {
   characterPreset?: string;
   characterProportions?: CharacterProportions;
   splinePointsCount?: number;
+  terrainSummary?: {
+    biome: TerrainBiome;
+    width: number;
+    depth: number;
+    heightScale: number;
+    seed: number;
+  };
   scriptInfo?: {
     enabled: boolean;
     lines: number;
@@ -961,6 +1023,16 @@ export function getSceneSummary(sceneOrJson: Scene | SceneJSON): SceneSummary {
     if (e.renderable.splineRoad?.controlPoints) {
       item.splinePointsCount = e.renderable.splineRoad.controlPoints.length;
     }
+    if (e.renderable.type === 'terrain3d') {
+      const tn = normalizeTerrainConfig(e.renderable.terrain);
+      item.terrainSummary = {
+        biome: tn.biome,
+        width: tn.width,
+        depth: tn.depth,
+        heightScale: tn.heightScale,
+        seed: tn.seed,
+      };
+    }
     if (script && typeof script.code === 'string') {
       item.scriptInfo = {
         enabled: script.enabled !== false,
@@ -1007,6 +1079,9 @@ const DEFAULT_WORLD_PRESET_ENTRIES: readonly AISpecWorldPresetEntry[] = [
   { key: 'river_valley', label: '川と渓谷', description: '渓谷の川・滝・両岸草原・2本の橋' },
   { key: 'desert_oasis', label: '砂漠とオアシス', description: '200×200 砂丘・ピラミッド・オアシス・ヤシ' },
   { key: 'cityscape', label: '街並み', description: '十字道路・噴水公園・発光窓ビル・街灯' },
+  { key: 'open_world_highlands', label: '広大ハイランド', description: '360×360 terrain3d 丘陵・中央拠点・地形スナップ森と岩・丘ビーコン' },
+  { key: 'open_world_alpine', label: '雪冠アルプス', description: '420×420 terrain3d 雪冠アルプス山脈・麓の針葉樹林・山小屋と高山湖' },
+  { key: 'open_world_archipelago', label: '大洋の島マップ', description: '400×400 terrain3d 隆起島・リアル海原・砂浜ヤシ・山頂灯台' },
 ];
 
 /**
@@ -1097,7 +1172,8 @@ ${characterRows}
 - MCP \`set_environment\` の任意 \`visuals\` フィールド: \`bloomEnabled\`, \`realisticWater\`, \`realisticEnvironment\`, \`cloudScale\` (0〜3), \`sunGlowScale\` (0〜3), \`waveScale\` (0〜3), \`fresnelScale\` (0〜3)
 - **SurfaceTextures 自動質感**: \`box3d\` / \`cylinder3d\` / \`sphere3d\` / \`cone3d\` に \`tag: "terrain" | "ground" | "nature" | "building" | "road"\` を付けると、名前（\`snow\`, \`sand\`, \`rock\`, \`wood\`, \`road\` 等）または色から \`grass\` / \`sand\` / \`rock\` / \`wood\` / \`asphalt\` / \`snow\` のプロシージャル材質が自動適用されます。
 - **WaterShader 水面・滝シェーダー**: \`tag: "water"\` の \`box3d\` / \`cylinder3d\` は反射・波紋付きのリアル水面に自動変換されます（縦長または名前に \`waterfall\` を含むと滝モード）。
-- **主な \`renderable\` PBR・形状フィールド**: \`roundness\` (0〜0.5), \`roughness\`, \`metalness\`, \`emissive\`, \`emissiveIntensity\`, \`opacity\`, \`blockPreset\`, \`splineRoad\` (\`controlPoints\` 2点以上), \`modelUrl\` (glTF/GLB)
+- **主な \`renderable\` PBR・形状フィールド**: \`roundness\` (0〜0.5), \`roughness\`, \`metalness\`, \`emissive\`, \`emissiveIntensity\`, \`opacity\`, \`blockPreset\`, \`splineRoad\` (\`controlPoints\` 2点以上), \`terrain\` (\`terrain3d\` 用), \`modelUrl\` (glTF/GLB)
+- **広大ハイトマップ地形 (\`terrain3d\`)**: オープンワールドや起伏のある山・丘・渓谷・砂丘・島を **1 個の軽量 Entity**（\`isStatic: true\`, \`tag: "ground"\`）で表現できます。\`renderable.terrain\`: \`{ seed: 42, width: 240, depth: 240, heightScale: 18, frequency: 0.012, octaves: 4, segments: 96, biome: "${TERRAIN_BIOMES.join('|')}", flatCenterRadius: 18, seaLevel: -2 }\`。中央 \`flatCenterRadius\` 範囲は \`y = entity.transform.y\` に自動平坦化されるため、プレイヤーや拠点を安全に配置でき、斜面歩行・レイキャスト・Rapier 物理にも完全対応します。
 - **ワールドプリセット**（MCP \`load_world_preset\`、\`timeOfDay\`: \`morning | day | sunset | night\`）:
 ${worldPresetLines}
 
@@ -1152,7 +1228,7 @@ ${worldPresetLines}
 }
 \`\`\`
 - **MCP \`apply_batch\` 記法（最大 50 操作・1 Undo・失敗時自動ロールバック）**:
-  - 対応 \`op\`: \`clear\` / \`set_environment\` / \`set_variables\` / \`spawn\` / \`update\` / \`delete\` / \`set_script\` / \`set_ui\` / \`delete_ui\`
+  - 対応 \`op\`: \`clear\` / \`set_environment\` / \`set_variables\` / \`spawn\` / \`scatter_on_terrain\` / \`update\` / \`delete\` / \`set_script\` / \`set_ui\` / \`delete_ui\`
   - 例: \`{ "ops": [{ "op": "clear", "all": true }, { "op": "set_variables", "variables": { "coins": 0 } }, { "op": "spawn", "entities": [{ "id": "hero", "name": "Hero", "tag": "player", "characterPreset": "heroic_knight", "transform": { "x": 0, "y": 1.2, "z": 0, "width": 1, "height": 1.8, "depth": 1 } }] }, { "op": "set_script", "id": "hero", "code": "def on_start(self, ctx, state):\\n    ctx.set_variable(\\"coins\\", 0)\\n" }, { "op": "set_ui", "widget": { "id": "ui_coins", "type": "label", "label": "Coins", "bindVariable": "coins", "x": 16, "y": 16 } }] }\`
 - **長時間プレイ検証のコツ**: \`play_and_inspect\` は 1 回あたり最大 180 フレーム（3 秒）。続きを検証したいときは \`stopAfter: false\` で連続実行し、\`capture_viewport\` 確認後に \`stop_play\` で Edit モードへ戻します。
 
@@ -1171,6 +1247,7 @@ ${coreSection}${genreWrapper}${characterSection}${environmentSection}${assetSect
   - \`ctx.get_hud()\` → **\`dict\`**（\`ctx.get_hud().get("phase")\` のようにキー参照。\`ctx.get_hud().phase\` はエラー！） / \`ctx.set_hud({"score": 100, "phase": "clear"})\`
   - \`ctx.get_camera_aim_ray()\` → **\`dict | None\`**（\`ray["origin"]\`, \`ray["direction"]\`）
   - \`ctx.raycast(origin, direction, options)\` → **\`State | None\`**（属性アクセス: \`hit.entity\`, \`hit.point.x\`, \`hit.normal.y\`, \`hit.distance\`）
+  - \`ctx.get_terrain_height(x, z, terrain_id=None)\` → **\`float | None\`**（\`terrain3d\` 上の正確な地表 Y 座標を取得）
   - \`collisions\`（\`on_update\` 引数）→ CollisionEvent 配列（\`ev.entityA\`, \`ev.entityB\`, \`ev.isTrigger\`）
   - \`ctx.set_camera_pose(pose_dict)\` / \`ctx.particles.emit(options_dict)\` / \`print(...)\` / \`log(...)\`
   - \`ctx.sound.play_tone(...)\` / \`play_coin()\` / \`play_jump()\` / \`play_hit()\` / \`play_clear()\` / \`play_game_over()\`

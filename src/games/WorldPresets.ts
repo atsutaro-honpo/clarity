@@ -5,7 +5,10 @@ import {
   type SceneJSON,
   type WorldEnvironment,
   createDefaultBehavior,
+  createDefaultTerrainConfig,
   createEntity,
+  generateTerrainScatterPoints,
+  sampleTerrainHeight,
   serializeEntity,
 } from '../engine';
 
@@ -17,7 +20,10 @@ export type WorldBiomeKey =
   | 'ocean_islands'
   | 'river_valley'
   | 'desert_oasis'
-  | 'cityscape';
+  | 'cityscape'
+  | 'open_world_highlands'
+  | 'open_world_alpine'
+  | 'open_world_archipelago';
 
 export interface TimeOfDayPreset {
   key: TimeOfDayKey;
@@ -148,6 +154,27 @@ export const WORLD_BIOME_PRESETS: readonly WorldBiomePreset[] = [
     emoji: '🏙️',
     badge: '道路 + ビル + 街灯',
     description: '十字道路と横断歩道・中央公園の噴水・発光する窓付きビル群・夜の街灯。',
+  },
+  {
+    key: 'open_world_highlands',
+    label: '広大ハイランド',
+    emoji: '⛰️',
+    badge: '360m 起伏オープンワールド',
+    description: '360×360m の連続ハイトマップ丘陵・中央拠点・地形に自動配置された森と岩・丘の灯台。',
+  },
+  {
+    key: 'open_world_alpine',
+    label: '雪冠アルプス',
+    emoji: '🏔️',
+    badge: '420m 山岳オープンワールド',
+    description: '420×420m の雪冠アルプス山脈・麓の針葉樹林・山小屋ベースキャンプ・高山湖。',
+  },
+  {
+    key: 'open_world_archipelago',
+    label: '大洋の島マップ',
+    emoji: '🏝️',
+    badge: '400m 海と島オープンワールド',
+    description: '400×400m の隆起島ハイトマップ・周囲のリアル海面・浜辺のヤシ・山頂の灯台。',
   },
 ];
 
@@ -692,6 +719,371 @@ function buildCityscape(entities: Entity[]): void {
   addExplorationPlayer(entities, 0, 1.0, 14);
 }
 
+function addBoulder(entities: Entity[], name: string, x: number, baseY: number, z: number, scale = 1, color = '#64748b'): void {
+  const h = 1.45 * scale;
+  entities.push(
+    createEntity({
+      name,
+      tag: 'nature',
+      transform: {
+        x,
+        y: baseY + h * 0.42,
+        z,
+        width: 2.2 * scale,
+        height: h,
+        depth: 1.85 * scale,
+      },
+      renderable: { type: 'sphere3d', color, roughness: 0.94 },
+      isStatic: true,
+      colliderShape: 'sphere',
+    })
+  );
+}
+
+function addOutpostCabin(entities: Entity[], prefix: string, x: number, baseY: number, z: number, roofColor = '#991b1b'): void {
+  entities.push(
+    createEntity({
+      name: `${prefix}_Floor`,
+      tag: 'building',
+      transform: { x, y: baseY + 0.2, z, width: 7.4, height: 0.4, depth: 6.8 },
+      renderable: { type: 'box3d', color: '#78716c', roughness: 0.92 },
+      isStatic: true,
+    }),
+    createEntity({
+      name: `${prefix}_Body`,
+      tag: 'building',
+      transform: { x, y: baseY + 2.1, z, width: 5.4, height: 3.6, depth: 4.8 },
+      renderable: { type: 'box3d', color: '#b45309', roughness: 0.88 },
+      isStatic: true,
+    }),
+    createEntity({
+      name: `${prefix}_Roof`,
+      tag: 'building',
+      transform: { x, y: baseY + 5.1, z, width: 7.6, height: 2.5, depth: 6.8 },
+      renderable: { type: 'cone3d', color: roofColor, roughness: 0.84 },
+      isStatic: true,
+    }),
+    createEntity({
+      name: `${prefix}_Lantern`,
+      tag: 'light',
+      transform: { x: x + 2.85, y: baseY + 2.6, z: z + 2.5, width: 0.55, height: 0.55, depth: 0.55 },
+      renderable: { type: 'pointLight', color: '#fde68a', lightIntensity: 14, lightDistance: 24 },
+      isStatic: true,
+      isTrigger: true,
+    })
+  );
+}
+
+function addHillBeacon(entities: Entity[], name: string, x: number, baseY: number, z: number): void {
+  entities.push(
+    createEntity({
+      name: `${name}_Tower`,
+      tag: 'building',
+      transform: { x, y: baseY + 3.2, z, width: 1.8, height: 6.4, depth: 1.8 },
+      renderable: { type: 'cylinder3d', color: '#e2e8f0', roughness: 0.72 },
+      isStatic: true,
+    }),
+    createEntity({
+      name: `${name}_Crystal`,
+      tag: 'light',
+      transform: { x, y: baseY + 6.9, z, width: 1.3, height: 1.3, depth: 1.3 },
+      renderable: {
+        type: 'sphere3d',
+        color: '#38bdf8',
+        emissive: '#38bdf8',
+        emissiveIntensity: 1.2,
+        roughness: 0.2,
+      },
+      isStatic: true,
+    })
+  );
+}
+
+function buildOpenWorldHighlands(entities: Entity[]): void {
+  const terrain = createEntity({
+    name: 'Highlands Terrain (360m)',
+    tag: 'terrain',
+    transform: { x: 0, y: 0, z: 0, width: 360, height: 1, depth: 360 },
+    renderable: {
+      type: 'terrain3d',
+      color: '#5b8a42',
+      terrain: createDefaultTerrainConfig({
+        seed: 108,
+        width: 360,
+        depth: 360,
+        heightScale: 24,
+        frequency: 0.01,
+        octaves: 4,
+        segments: 112,
+        biome: 'grassland',
+        flatCenterRadius: 20,
+        seaLevel: -5,
+      }),
+      castShadow: false,
+      receiveShadow: true,
+    },
+    isStatic: true,
+  });
+  entities.push(terrain);
+
+  // 中央ベース広場 & 山小屋
+  entities.push(
+    createEntity({
+      name: 'Base Plaza',
+      tag: 'road',
+      transform: { x: 0, y: 0.06, z: 0, width: 18, height: 0.12, depth: 18 },
+      renderable: { type: 'cylinder3d', color: '#d6d3d1', roughness: 0.92 },
+      isStatic: true,
+    })
+  );
+  addOutpostCabin(entities, 'HighlandOutpost', -10, 0, -10, '#991b1b');
+
+  // 遠くの丘に目印ビーコンを 3 基配置（地形高さにスナップ）
+  const beaconCoords: Array<[number, number]> = [
+    [72, -64],
+    [-84, 58],
+    [60, 88],
+  ];
+  const avoidPoints: Array<{ x: number; z: number; radius: number }> = [
+    { x: 0, z: 0, radius: 22 },
+  ];
+  beaconCoords.forEach(([bx, bz], idx) => {
+    const by = sampleTerrainHeight(terrain, bx, bz) ?? 0;
+    addHillBeacon(entities, `HighlandBeacon_${idx + 1}`, bx, by - 0.3, bz);
+    avoidPoints.push({ x: bx, z: bz, radius: 9 });
+  });
+
+  // 斜面＆標高フィルタ付きの地形スナップ自動配置（森 65 本 + 岩 25 個）
+  const treePts = generateTerrainScatterPoints(terrain, {
+    count: 65,
+    seed: 1081,
+    minRadiusFromCenter: 22,
+    maxRadius: 162,
+    minSpacing: 11,
+    maxSlopeDeg: 28,
+    minLocalHeight: -4,
+    maxLocalHeight: 16,
+    scaleRange: [0.85, 1.45],
+    avoidPoints,
+  });
+  treePts.forEach((pt, idx) => {
+    addTree(entities, `HighlandTree_${idx + 1}`, pt.x, pt.y - 0.25, pt.z, pt.scale, idx % 3 === 0);
+    avoidPoints.push({ x: pt.x, z: pt.z, radius: 5 });
+  });
+
+  const rockPts = generateTerrainScatterPoints(terrain, {
+    count: 25,
+    seed: 1082,
+    minRadiusFromCenter: 20,
+    maxRadius: 165,
+    minSpacing: 13,
+    maxSlopeDeg: 38,
+    scaleRange: [0.8, 1.8],
+    avoidPoints,
+  });
+  rockPts.forEach((pt, idx) => {
+    addBoulder(entities, `HighlandBoulder_${idx + 1}`, pt.x, pt.y - 0.2, pt.z, pt.scale, '#78716c');
+  });
+
+  addExplorationPlayer(entities, 2, 1.2, 6);
+}
+
+function buildOpenWorldAlpine(entities: Entity[]): void {
+  const terrain = createEntity({
+    name: 'Alpine Peaks Terrain (420m)',
+    tag: 'terrain',
+    transform: { x: 0, y: 0, z: 0, width: 420, height: 1, depth: 420 },
+    renderable: {
+      type: 'terrain3d',
+      color: '#5b8a42',
+      terrain: createDefaultTerrainConfig({
+        seed: 256,
+        width: 420,
+        depth: 420,
+        heightScale: 36,
+        frequency: 0.0095,
+        octaves: 5,
+        segments: 120,
+        biome: 'alpine',
+        flatCenterRadius: 20,
+        seaLevel: -6,
+      }),
+      castShadow: false,
+      receiveShadow: true,
+    },
+    isStatic: true,
+  });
+  entities.push(terrain);
+
+  // 高山ベースキャンプ＆小さな氷河池
+  addOutpostCabin(entities, 'AlpineLodge', -9, 0, -9, '#1e3a8a');
+  entities.push(
+    createEntity({
+      name: 'Alpine Glacial Pond',
+      tag: 'water',
+      transform: { x: 11, y: 0.08, z: -7, width: 12, height: 0.16, depth: 10 },
+      renderable: {
+        type: 'cylinder3d',
+        color: '#38bdf8',
+        roughness: 0.1,
+        metalness: 0.35,
+        opacity: 0.82,
+      },
+      isStatic: true,
+      isTrigger: true,
+    })
+  );
+
+  const avoidPoints: Array<{ x: number; z: number; radius: number }> = [
+    { x: 0, z: 0, radius: 22 },
+  ];
+
+  // 雪線より下に針葉樹林を自動配置
+  const pinePts = generateTerrainScatterPoints(terrain, {
+    count: 72,
+    seed: 2561,
+    minRadiusFromCenter: 22,
+    maxRadius: 185,
+    minSpacing: 11,
+    maxSlopeDeg: 30,
+    minLocalHeight: -8,
+    maxLocalHeight: 16,
+    scaleRange: [0.9, 1.55],
+    avoidPoints,
+  });
+  pinePts.forEach((pt, idx) => {
+    addTree(entities, `AlpinePine_${idx + 1}`, pt.x, pt.y - 0.3, pt.z, pt.scale, true);
+    avoidPoints.push({ x: pt.x, z: pt.z, radius: 5 });
+  });
+
+  // 高標高の岩場にも巨岩を自動配置
+  const rockPts = generateTerrainScatterPoints(terrain, {
+    count: 30,
+    seed: 2562,
+    minRadiusFromCenter: 22,
+    maxRadius: 190,
+    minSpacing: 14,
+    maxSlopeDeg: 40,
+    scaleRange: [0.9, 2.0],
+    avoidPoints,
+  });
+  rockPts.forEach((pt, idx) => {
+    addBoulder(entities, `AlpineRock_${idx + 1}`, pt.x, pt.y - 0.25, pt.z, pt.scale, '#64748b');
+  });
+
+  addExplorationPlayer(entities, 2, 1.2, 8);
+}
+
+function buildOpenWorldArchipelago(entities: Entity[]): void {
+  const terrain = createEntity({
+    name: 'Archipelago Island Terrain (400m)',
+    tag: 'terrain',
+    transform: { x: 0, y: 0, z: 0, width: 400, height: 1, depth: 400 },
+    renderable: {
+      type: 'terrain3d',
+      color: '#5b8a42',
+      terrain: createDefaultTerrainConfig({
+        seed: 707,
+        width: 400,
+        depth: 400,
+        heightScale: 28,
+        frequency: 0.011,
+        octaves: 4,
+        segments: 112,
+        biome: 'island',
+        flatCenterRadius: 16,
+        seaLevel: -1.8,
+      }),
+      castShadow: false,
+      receiveShadow: true,
+    },
+    isStatic: true,
+  });
+  entities.push(terrain);
+
+  // 島の周囲を囲む広大なリアル海面
+  entities.push(
+    createEntity({
+      name: 'Open World Ocean',
+      tag: 'water',
+      transform: { x: 0, y: -2.0, z: 0, width: 460, height: 0.4, depth: 460 },
+      renderable: {
+        type: 'box3d',
+        color: '#0284c7',
+        roughness: 0.12,
+        metalness: 0.35,
+        opacity: 0.86,
+      },
+      isStatic: true,
+      isTrigger: true,
+    })
+  );
+
+  // 中央コテージ & 高台の灯台
+  addOutpostCabin(entities, 'IslandCamp', -8, 0, -7, '#0f766e');
+  const lhY = sampleTerrainHeight(terrain, 44, -38) ?? 4;
+  addHillBeacon(entities, 'IslandLighthouse', 44, lhY - 0.3, -38);
+
+  const avoidPoints: Array<{ x: number; z: number; radius: number }> = [
+    { x: 0, z: 0, radius: 18 },
+    { x: 44, z: -38, radius: 10 },
+  ];
+
+  // 海抜 -1.2m〜4m の砂浜・沿岸帯にヤシの木を配置
+  const palmPts = generateTerrainScatterPoints(terrain, {
+    count: 34,
+    seed: 7071,
+    minRadiusFromCenter: 18,
+    maxRadius: 175,
+    minSpacing: 11,
+    maxSlopeDeg: 28,
+    minLocalHeight: -1.2,
+    maxLocalHeight: 4.5,
+    scaleRange: [0.85, 1.35],
+    avoidPoints,
+  });
+  palmPts.forEach((pt, idx) => {
+    addPalmTree(entities, `IslandPalm_${idx + 1}`, pt.x, pt.y - 0.25, pt.z, pt.scale);
+    avoidPoints.push({ x: pt.x, z: pt.z, radius: 6 });
+  });
+
+  // 内陸の丘陵帯に広葉樹と岩を配置
+  const hillTreePts = generateTerrainScatterPoints(terrain, {
+    count: 40,
+    seed: 7072,
+    minRadiusFromCenter: 18,
+    maxRadius: 150,
+    minSpacing: 10,
+    maxSlopeDeg: 30,
+    minLocalHeight: 4.0,
+    maxLocalHeight: 24,
+    scaleRange: [0.9, 1.4],
+    avoidPoints,
+  });
+  hillTreePts.forEach((pt, idx) => {
+    addTree(entities, `IslandTree_${idx + 1}`, pt.x, pt.y - 0.25, pt.z, pt.scale, false);
+    avoidPoints.push({ x: pt.x, z: pt.z, radius: 5 });
+  });
+
+  const rockPts = generateTerrainScatterPoints(terrain, {
+    count: 20,
+    seed: 7073,
+    minRadiusFromCenter: 18,
+    maxRadius: 170,
+    minSpacing: 12,
+    maxSlopeDeg: 38,
+    minLocalHeight: -1.5,
+    maxLocalHeight: 26,
+    scaleRange: [0.8, 1.7],
+    avoidPoints,
+  });
+  rockPts.forEach((pt, idx) => {
+    addBoulder(entities, `IslandRock_${idx + 1}`, pt.x, pt.y - 0.2, pt.z, pt.scale, '#78716c');
+  });
+
+  addExplorationPlayer(entities, 2, 1.2, 6);
+}
+
 export function createWorldPresetScene(
   biome: WorldBiomeKey,
   timeOfDay: TimeOfDayKey = 'day'
@@ -716,6 +1108,15 @@ export function createWorldPresetScene(
       break;
     case 'cityscape':
       buildCityscape(entities);
+      break;
+    case 'open_world_highlands':
+      buildOpenWorldHighlands(entities);
+      break;
+    case 'open_world_alpine':
+      buildOpenWorldAlpine(entities);
+      break;
+    case 'open_world_archipelago':
+      buildOpenWorldArchipelago(entities);
       break;
   }
 

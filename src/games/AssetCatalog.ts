@@ -5,6 +5,7 @@ import {
   type CreateEntityOptions,
   createDefaultBehavior,
   createDefaultSplineRoadConfig,
+  createDefaultTerrainConfig,
   generateEntityId,
 } from '../engine';
 
@@ -209,6 +210,37 @@ export const ASSET_CATALOG: readonly AssetCatalogItem[] = [
         },
         isStatic: true,
         isTrigger: true,
+      },
+    ],
+  },
+  {
+    id: 'open_world_terrain',
+    name: '広大ハイトマップ地形 (240m)',
+    emoji: '🏔️',
+    category: 'nature',
+    description: '1 Entity で 240×240m の丘・谷・山脈を生成。中央平坦スポーン＆斜面物理対応。',
+    accentColor: '#15803d',
+    buildEntities: (x, y, z) => [
+      {
+        name: 'OpenWorld Terrain',
+        tag: 'ground',
+        transform: { x, y, z, width: 240, height: 1, depth: 240 },
+        renderable: {
+          type: 'terrain3d',
+          color: '#5b8a42',
+          terrain: createDefaultTerrainConfig({
+            seed: 42,
+            width: 240,
+            depth: 240,
+            heightScale: 18,
+            biome: 'grassland',
+            flatCenterRadius: 18,
+            segments: 96,
+          }),
+          castShadow: false,
+          receiveShadow: true,
+        },
+        isStatic: true,
       },
     ],
   },

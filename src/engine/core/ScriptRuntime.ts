@@ -422,6 +422,13 @@ export async function preloadPythonRuntime(): Promise<void> {
           };
         }
       );
+      py.globals.set(
+        '_js_ctx_get_terrain_height',
+        (rawCtx: GameContext, x: number, z: number, terrainId: string): number | undefined => {
+          const val = rawCtx.getTerrainHeight?.(x, z, terrainId || undefined);
+          return typeof val === 'number' && Number.isFinite(val) ? val : undefined;
+        }
+      );
       py.globals.set('_js_create_entity_json', (optsJson: string): Entity =>
         optsJson
           ? createEntity(JSON.parse(optsJson) as Parameters<typeof createEntity>[0])

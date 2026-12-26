@@ -130,6 +130,9 @@ export function serializeEntity(entity: Entity): SerializedEntityV2 {
       ...(entity.renderable.splineRoad
         ? { splineRoad: structuredClone(entity.renderable.splineRoad) }
         : {}),
+      ...(entity.renderable.terrain
+        ? { terrain: { ...entity.renderable.terrain } }
+        : {}),
     },
     vx: entity.vx,
     vy: entity.vy,

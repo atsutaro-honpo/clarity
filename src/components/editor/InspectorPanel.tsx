@@ -23,11 +23,15 @@ import {
   type ScriptBehavior,
   type SplineControlPoint,
   type SplineRoadConfig,
+  TERRAIN_BIOMES,
+  type TerrainBiome,
+  type TerrainConfig,
   type VariableValue,
   VOXEL_HOTBAR_PRESETS,
   type VoxelBlockPreset,
   createDefaultBehavior,
   createDefaultSplineRoadConfig,
+  createDefaultTerrainConfig,
   generateEntityId,
 } from '../../engine';
 import { CodeEditor } from '../CodeEditor';
@@ -293,7 +297,14 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = React.memo(
                                 entity.transform.z
                               ),
                           }
-                        : { type: nextType },
+                        : nextType === 'terrain3d'
+                          ? {
+                              type: nextType,
+                              terrain:
+                                entity.renderable.terrain ?? createDefaultTerrainConfig(),
+                            }
+                          : { type: nextType },
+                  ...(nextType === 'terrain3d' ? { isStatic: true } : {}),
                   colliderShape:
                     nextType === 'sphere3d'
                       ? 'sphere'
@@ -314,6 +325,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = React.memo(
               {(!isBeginner || entity.renderable.type === 'splineRoad3d') && (
                 <option value="splineRoad3d">splineRoad3d (連続道路)</option>
               )}
+              <option value="terrain3d">terrain3d (広大ハイトマップ地形)</option>
               {(!isBeginner || entity.renderable.type === 'empty') && (
                 <option value="empty">empty (空グループ)</option>
               )}
@@ -436,6 +448,168 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = React.memo(
             🎨 Character Studio で見た目・装備を編集
           </button>
         )}
+
+        {entity.renderable.type === 'terrain3d' && (() => {
+          const tCfg: TerrainConfig = {
+            ...createDefaultTerrainConfig(),
+            ...entity.renderable.terrain,
+          };
+          const updateTerrain = (patch: Partial<TerrainConfig>): void => {
+            onUpdateEntity(entity.id, {
+              renderable: {
+                terrain: {
+                  ...tCfg,
+                  ...patch,
+                },
+              },
+            });
+          };
+          return (
+            <div
+              style={{
+                border: '1px solid #166534',
+                background: '#052e16',
+                borderRadius: 8,
+                padding: 8,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: '#86efac' }}>
+                  🏔️ 広大ハイトマップ地形 (terrain3d)
+                </span>
+                <button
+                  type="button"
+                  style={buttonStyle(false)}
+                  onClick={() => updateTerrain({ seed: Math.floor(Math.random() * 99999) + 1 })}
+                >
+                  🎲 ランダム生成
+                </button>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                <label style={labelStyle}>
+                  バイオーム
+                  <select
+                    style={inputStyle}
+                    value={tCfg.biome ?? 'grassland'}
+                    onChange={(e) => updateTerrain({ biome: e.target.value as TerrainBiome })}
+                  >
+                    {TERRAIN_BIOMES.map((b) => (
+                      <option key={b} value={b}>
+                        {b}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label style={labelStyle}>
+                  シード値 (seed)
+                  <input
+                    type="number"
+                    step={1}
+                    style={inputStyle}
+                    value={tCfg.seed}
+                    onChange={(e) => updateTerrain({ seed: parseNum(e.target.value, tCfg.seed) })}
+                  />
+                </label>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
+                <label style={labelStyle}>
+                  幅 X (m)
+                  <input
+                    type="number"
+                    min={16}
+                    max={2000}
+                    step={10}
+                    style={inputStyle}
+                    value={tCfg.width}
+                    onChange={(e) => updateTerrain({ width: Math.max(16, parseNum(e.target.value, tCfg.width)) })}
+                  />
+                </label>
+                <label style={labelStyle}>
+                  奥行 Z (m)
+                  <input
+                    type="number"
+                    min={16}
+                    max={2000}
+                    step={10}
+                    style={inputStyle}
+                    value={tCfg.depth}
+                    onChange={(e) => updateTerrain({ depth: Math.max(16, parseNum(e.target.value, tCfg.depth)) })}
+                  />
+                </label>
+                <label style={labelStyle}>
+                  高低差 (m)
+                  <input
+                    type="number"
+                    min={0}
+                    max={200}
+                    step={1}
+                    style={inputStyle}
+                    value={tCfg.heightScale}
+                    onChange={(e) =>
+                      updateTerrain({ heightScale: Math.max(0, parseNum(e.target.value, tCfg.heightScale)) })
+                    }
+                  />
+                </label>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
+                <label style={labelStyle}>
+                  中央平坦半径
+                  <input
+                    type="number"
+                    min={0}
+                    max={200}
+                    step={2}
+                    style={inputStyle}
+                    value={tCfg.flatCenterRadius ?? 18}
+                    onChange={(e) =>
+                      updateTerrain({
+                        flatCenterRadius: Math.max(0, parseNum(e.target.value, tCfg.flatCenterRadius ?? 18)),
+                      })
+                    }
+                  />
+                </label>
+                <label style={labelStyle}>
+                  細かさ (seg)
+                  <input
+                    type="number"
+                    min={16}
+                    max={192}
+                    step={8}
+                    style={inputStyle}
+                    value={tCfg.segments ?? 96}
+                    onChange={(e) =>
+                      updateTerrain({
+                        segments: Math.max(16, Math.min(192, Math.round(parseNum(e.target.value, tCfg.segments ?? 96)))),
+                      })
+                    }
+                  />
+                </label>
+                <label style={labelStyle}>
+                  周波数
+                  <input
+                    type="number"
+                    min={0.002}
+                    max={0.15}
+                    step={0.002}
+                    style={inputStyle}
+                    value={tCfg.frequency ?? 0.012}
+                    onChange={(e) =>
+                      updateTerrain({
+                        frequency: Math.max(0.001, parseNum(e.target.value, tCfg.frequency ?? 0.012)),
+                      })
+                    }
+                  />
+                </label>
+              </div>
+            </div>
+          );
+        })()}
 
         {entity.renderable.type === 'splineRoad3d' && (() => {
           const roadCfg: SplineRoadConfig =

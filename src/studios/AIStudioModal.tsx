@@ -60,7 +60,9 @@ const MCP_CAPABILITY_BADGES: ReadonlyArray<{ name: string; label: string; kind: 
   { name: 'delete_ui_widget', label: 'UI削除', kind: 'write' },
   { name: 'clear_scene', label: 'シーン消去', kind: 'write' },
   { name: 'load_sample', label: 'サンプル読込', kind: 'write' },
-  { name: 'load_world_preset', label: '6地形読込', kind: 'write' },
+  { name: 'load_world_preset', label: '9地形読込', kind: 'write' },
+  { name: 'sample_terrain_height', label: '地形標高取得', kind: 'read' },
+  { name: 'scatter_on_terrain', label: '地形自動配置', kind: 'write' },
   { name: 'set_environment', label: '環境/シェーダー', kind: 'write' },
   { name: 'manage_levels', label: 'ステージ管理', kind: 'write' },
   { name: 'apply_batch', label: '一括Undo適用', kind: 'write' },
@@ -563,7 +565,7 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
                   color: '#6ee7b7',
                 }}
               >
-                24 MCP Tools · 15 キャラ · 6 地形
+                26 MCP Tools · 15 キャラ · 9 地形
               </span>
             </div>
             <div style={{ fontSize: 11.5, color: '#cbd5e1', marginTop: 2 }}>

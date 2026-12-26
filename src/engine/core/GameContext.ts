@@ -44,6 +44,7 @@ export interface GameContext {
   loadLevel(nameOrId: string): boolean;
   recordHistory(): void;
   raycast?(origin: Vec3, direction: Vec3, options?: RaycastOptions): RaycastHit | null;
+  getTerrainHeight?(x: number, z: number, terrainEntityId?: string): number | null;
   log?(message: string, level?: ConsoleLogLevel, source?: string, entityId?: string): void;
 }
 

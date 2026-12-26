@@ -59,6 +59,12 @@ import {
   getSplineRoadSignature,
   type SplineRoadRig,
 } from './SplineRoadMesh';
+import { getTerrainSignature } from '../core/Terrain';
+import {
+  buildTerrainMesh,
+  disposeTerrainRig,
+  type TerrainRig,
+} from './TerrainMesh';
 import {
   type VoxelBlockPreset,
   type VoxelMaterialPack,
@@ -105,6 +111,9 @@ interface EntityMeshRecord {
   // splineRoad3d 連続道路用
   splineRoadSignature?: string;
   splineRoadRig?: SplineRoadRig;
+  // terrain3d 広大ハイトマップ地形用
+  terrainSignature?: string;
+  terrainRig?: TerrainRig;
   // water シェーダー用
   waterRig?: WaterRig;
   isWaterMesh?: boolean;
@@ -690,7 +699,7 @@ export class ThreeRenderer implements IRenderer {
         targets.push(rec.object);
       }
     }
-    this.batcher.appendRaycastTargets(targets);
+    this.batcher.appendRaycastTargets(targets, this.perspCamera.position, maxDist);
 
     const intersects = this.raycaster.intersectObjects(targets, true);
     this.raycaster.far = Infinity;
@@ -1803,6 +1812,11 @@ export class ThreeRenderer implements IRenderer {
       rec.splineRoadRig = undefined;
     }
 
+    if (rec.terrainRig) {
+      disposeTerrainRig(rec.terrainRig);
+      rec.terrainRig = undefined;
+    }
+
     if (rec.waterRig) {
       disposeWaterRig(rec.waterRig);
       rec.waterRig = undefined;
@@ -2099,6 +2113,10 @@ export class ThreeRenderer implements IRenderer {
         entity.renderable.type === 'splineRoad3d'
           ? getSplineRoadSignature(entity.renderable.splineRoad)
           : undefined;
+      const nextTerrainSig =
+        entity.renderable.type === 'terrain3d'
+          ? `${getTerrainSignature(entity.renderable.terrain)}|${entity.renderable.color}|${entity.renderable.roughness ?? ''}|${entity.renderable.metalness ?? ''}`
+          : undefined;
       const wantRealisticWater = this.realisticWater && isWaterEntity(entity);
       const wantSurfaceKind =
         this.realisticEnvironment && !wantRealisticWater && !entity.renderable.blockPreset
@@ -2113,15 +2131,18 @@ export class ThreeRenderer implements IRenderer {
         rec.roundness !== entity.renderable.roundness ||
         rec.characterSignature !== nextCharSig ||
         rec.splineRoadSignature !== nextRoadSig ||
+        rec.terrainSignature !== nextTerrainSig ||
         Boolean(rec.isWaterMesh) !== wantRealisticWater ||
         (entity.renderable.type !== 'model3d' &&
           entity.renderable.type !== 'splineRoad3d' &&
+          entity.renderable.type !== 'terrain3d' &&
           entity.renderable.type !== 'character3d' &&
           entity.renderable.type !== 'pointLight' &&
           entity.renderable.type !== 'empty' &&
           (rec.surfaceKind ?? null) !== wantSurfaceKind) ||
         (entity.renderable.type !== 'model3d' &&
           entity.renderable.type !== 'splineRoad3d' &&
+          entity.renderable.type !== 'terrain3d' &&
           (Math.abs(rec.width - entity.transform.width) > 0.001 ||
             Math.abs(rec.height - entity.transform.height) > 0.001 ||
             Math.abs(rec.depth - entity.transform.depth) > 0.001));
@@ -2176,11 +2197,16 @@ export class ThreeRenderer implements IRenderer {
               entity.transform.rotationZ
             );
           }
-          obj.scale.set(
-            entity.transform.scaleX,
-            entity.transform.scaleY,
-            entity.transform.scaleZ
-          );
+          if (entity.renderable.type === 'terrain3d') {
+            obj.rotation.set(0, 0, 0);
+            obj.scale.set(1, 1, 1);
+          } else {
+            obj.scale.set(
+              entity.transform.scaleX,
+              entity.transform.scaleY,
+              entity.transform.scaleZ
+            );
+          }
         }
 
         obj.visible = entity.renderable.visible ?? true;
@@ -2292,6 +2318,11 @@ export class ThreeRenderer implements IRenderer {
       rec.splineRoadRig = undefined;
     }
 
+    if (rec.terrainRig) {
+      disposeTerrainRig(rec.terrainRig);
+      rec.terrainRig = undefined;
+    }
+
     if (rec.waterRig) {
       disposeWaterRig(rec.waterRig);
       rec.waterRig = undefined;
@@ -2335,6 +2366,11 @@ export class ThreeRenderer implements IRenderer {
     if (rec.splineRoadRig) {
       disposeSplineRoadRig(rec.splineRoadRig);
       rec.splineRoadRig = undefined;
+    }
+
+    if (rec.terrainRig) {
+      disposeTerrainRig(rec.terrainRig);
+      rec.terrainRig = undefined;
     }
 
     if (rec.waterRig) {
@@ -2387,6 +2423,11 @@ export class ThreeRenderer implements IRenderer {
       staticBatched,
       (type, w, h, d, r) => this.getSharedGeometry(type, w, h, d, r)
     );
+    const maxChunkDist =
+      this.cameraMode !== '2d' && this.currentFogEnabled && this.currentFogFar > 0
+        ? this.currentFogFar + 24
+        : undefined;
+    this.batcher.updateCulling(this.activeCamera.position, maxChunkDist);
     this.debugVisuals.syncColliderDebug(scene);
     this.splineHandles.sync(
       scene,
@@ -2545,6 +2586,28 @@ export class ThreeRenderer implements IRenderer {
         renderType: type,
         splineRoadSignature: getSplineRoadSignature(entity.renderable.splineRoad),
         splineRoadRig: roadRig,
+        width,
+        height,
+        depth,
+        spriteTime: 0,
+        lastSpriteFrame: -1,
+      };
+    }
+
+    if (type === 'terrain3d') {
+      const terrainRig = buildTerrainMesh(entity.renderable.terrain, {
+        entityId: entity.id,
+        color,
+        roughness: entity.renderable.roughness,
+        metalness: entity.renderable.metalness,
+        castShadow: entity.renderable.castShadow ?? false,
+        receiveShadow,
+      });
+      return {
+        object: terrainRig.group,
+        renderType: type,
+        terrainSignature: `${getTerrainSignature(entity.renderable.terrain)}|${color}|${entity.renderable.roughness ?? ''}|${entity.renderable.metalness ?? ''}`,
+        terrainRig,
         width,
         height,
         depth,
@@ -2761,6 +2824,11 @@ export class ThreeRenderer implements IRenderer {
     if (rec.splineRoadRig) {
       disposeSplineRoadRig(rec.splineRoadRig);
       rec.splineRoadRig = undefined;
+    }
+
+    if (rec.terrainRig) {
+      disposeTerrainRig(rec.terrainRig);
+      rec.terrainRig = undefined;
     }
 
     if (rec.waterRig) {
