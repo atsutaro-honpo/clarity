@@ -1,4 +1,4 @@
-import type { BgmPreset } from '../audio/SoundManager';
+import { BGM_PRESET_IDS, type BgmPreset } from '../audio/SoundManager';
 import type { CameraPose } from '../renderer/IRenderer';
 import { diffScenes, type SceneDiffReport } from './aiEducation';
 import {
@@ -151,7 +151,7 @@ const VALID_TIME_OF_DAY = new Set<'morning' | 'day' | 'sunset' | 'night'>([
   'sunset',
   'night',
 ]);
-const VALID_BGM_PRESETS = new Set<BgmPreset>(['none', 'adventure', 'dungeon', 'chill']);
+const VALID_BGM_PRESETS = new Set<BgmPreset>(BGM_PRESET_IDS);
 const ALLOWED_ENV_KEYS = new Set([
   'backgroundColor',
   'skyPreset',
@@ -685,7 +685,7 @@ export async function executeAIBridgeTool(
     }
 
     case 'spawn_entities': {
-      let toSpawn: CreateEntityOptions[] = [];
+      let toSpawn: CreateEntityOptions[];
       if (typeof args.assetId === 'string' && args.assetId.trim()) {
         if (!options.resolveAsset) {
           return { ok: false, error: 'AssetCatalog リゾルバが未設定です。' };

@@ -350,7 +350,7 @@ const BLANK_RULES: readonly BlankCandidateRule[] = [
     priority: 80,
     categoryJa: '位置移動 (self.transform)',
     hintJa: 'self.transform.x / y / z に dt を掛けた変化量を足して移動します。',
-    pattern: /\bself\.transform\.(x|y|z|rotationY)\s*([+\-]?=)/,
+    pattern: /\bself\.transform\.(x|y|z|rotationY)\s*([+-]?=)/,
   },
   {
     priority: 75,

@@ -6,32 +6,45 @@ import {
   createEntity,
 } from '../engine';
 
-const PADDLE_SCRIPT = `def on_update(self, ctx, dt, collisions, state):
+const PADDLE_SCRIPT = `# === ブロック崩し: パドル操作 ===
+# 役割: A/D または ←/→ キーでパドルを左右に動かし、ステージ外へ出ないよう制限する
+# 改造ヒント: 移動スピードを変えたいときは 10.5 の数値を大きく／小さくしよう
+def on_update(self, ctx, dt, collisions, state):
     direction = 0.0
     if ctx.input.is_any_down(["KeyA", "ArrowLeft"]):
         direction -= 1.0
     if ctx.input.is_any_down(["KeyD", "ArrowRight"]):
         direction += 1.0
+    # -5.0〜5.0 の範囲に制限して移動（dt を掛けるとフレームレートに依存しない）
     self.transform.x = max(-5.0, min(5.0, self.transform.x + direction * 10.5 * dt))
-    self.physicsDirty = True
+    self.physicsDirty = True  # transform を直接変えたら物理エンジンにも同期を依頼
 `;
 
-const BALL_SCRIPT = `import math
+const BALL_SCRIPT = `# === ブロック崩し: ボール反射・破壊・クリア／ゲームオーバー判定 ===
+# 役割: 衝突相手に応じて跳ね返り方向を計算し、ブロック破壊でスコア加算＆演出を行う
+# 改造ヒント:
+#   - 最低速度を上げる → speed < 7.5 と 8.4 を大きくする
+#   - 1ブロックの点数 → state.score += 100 の 100 を変更
+import math
 
 def on_start(self, ctx, state):
+    # ゲーム開始時にスコアを 0 に初期化
     state.score = 0
 
 def on_update(self, ctx, dt, collisions, state):
+    # このフレームに起きたすべての衝突イベントを確認
     for ev in collisions:
         is_a = ev.entityA.id == self.id
         is_b = ev.entityB.id == self.id
         if not is_a and not is_b:
             continue
 
+        # 自分以外の衝突相手と、自分向きの法線ベクトル (nx, ny) を求める
         other = ev.entityB if is_a else ev.entityA
         nx = ev.normalX if is_a else -ev.normalX
         ny = ev.normalY if is_a else -ev.normalY
 
+        # 壁やブロックに当たったら速度の向きを反転
         if abs(nx) > 0.5:
             sign_x = 1.0 if nx >= 0.0 else -1.0
             self.vx = sign_x * max(4.5, abs(self.vx))
@@ -40,11 +53,13 @@ def on_update(self, ctx, dt, collisions, state):
             self.vy = sign_y * max(6.5, abs(self.vy))
 
         if other.tag == "paddle":
+            # パドルの中心からズレた位置に当たるほど横角度を付ける
             hit_offset = self.transform.x - other.transform.x
             self.vx = hit_offset * 4.2
             self.vy = abs(self.vy) or 6.8
             ctx.sound.play_jump()
         elif other.tag == "brick" and ctx.scene.has(other.id):
+            # ブロックを消してスコア・効果音・画面揺れ・破片パーティクルを出す
             ctx.scene.remove(other.id)
             state.score += 100
             ctx.sound.play_coin()
@@ -57,12 +72,14 @@ def on_update(self, ctx, dt, collisions, state):
                 "count": 14,
             })
 
+    # ボールが遅くなりすぎないよう最低速度をキープ
     speed = math.hypot(self.vx, self.vy)
     if 0.01 < speed < 7.5:
         scale = 8.4 / speed
         self.vx *= scale
         self.vy *= scale
 
+    # ブロックが 0 個になったら全クリ！
     if len(ctx.scene.find_by_tag("brick")) == 0:
         ctx.sound.play_clear()
         ctx.set_hud({
@@ -72,6 +89,7 @@ def on_update(self, ctx, dt, collisions, state):
         })
         return
 
+    # 画面下端より落ちたらゲームオーバー
     if self.transform.y < -6.2:
         ctx.sound.play_game_over()
         ctx.set_hud({

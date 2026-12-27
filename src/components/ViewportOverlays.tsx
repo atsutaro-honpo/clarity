@@ -26,6 +26,18 @@ export interface ViewportOverlaysProps {
   onRestoreAutosave: () => void;
   onDiscardAutosave: () => void;
   onClearStampTarget: () => void;
+  showPythonLoading?: boolean;
+  pythonLoadingError?: string | null;
+  fpsPauseOpen?: boolean;
+  fpsModeActive?: boolean;
+  mouseSensitivity?: number;
+  bgmVolume?: number;
+  sfxVolume?: number;
+  onResumeFps?: () => void;
+  onResumeFpsWithoutLock?: () => void;
+  onChangeMouseSensitivity?: (scale: number) => void;
+  onChangeBgmVolume?: (vol: number) => void;
+  onChangeSfxVolume?: (vol: number) => void;
 }
 
 export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
@@ -48,6 +60,18 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
   onRestoreAutosave,
   onDiscardAutosave,
   onClearStampTarget,
+  showPythonLoading = false,
+  pythonLoadingError = null,
+  fpsPauseOpen = false,
+  fpsModeActive = false,
+  mouseSensitivity = 1.0,
+  bgmVolume = 0.35,
+  sfxVolume = 1.0,
+  onResumeFps,
+  onResumeFpsWithoutLock,
+  onChangeMouseSensitivity,
+  onChangeBgmVolume,
+  onChangeSfxVolume,
 }) => (
   <>
     {/* チュートリアル手順ガイドカード（ステップチェック＆前後チュートリアル切替付き） */}
@@ -458,6 +482,245 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
         >
           終了 (Esc)
         </button>
+      </div>
+    )}
+
+    {/* Pyodide 読込中インジケーター（Play 中・非ブロッキング） */}
+    {showPythonLoading && mode === 'play' && (
+      <div
+        data-testid="pyodide-loading-pill"
+        role="status"
+        aria-live="polite"
+        style={{
+          position: 'absolute',
+          top: isMobile ? 'calc(max(8px, env(safe-area-inset-top)) + 52px)' : 64,
+          left: '50%',
+          transform: 'translateX(-50%)',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          padding: '7px 14px',
+          borderRadius: 999,
+          background: pythonLoadingError ? 'rgba(127, 29, 29, 0.92)' : 'rgba(15, 23, 42, 0.92)',
+          border: `1px solid ${pythonLoadingError ? '#ef4444' : '#38bdf8'}`,
+          color: pythonLoadingError ? '#fecaca' : '#e0f2fe',
+          fontSize: 12.5,
+          fontWeight: 700,
+          boxShadow: '0 6px 20px rgba(0,0,0,0.4)',
+          pointerEvents: 'none',
+          whiteSpace: 'nowrap',
+          zIndex: 14,
+        }}
+      >
+        <span>
+          {pythonLoadingError
+            ? `Python ランタイム読込エラー: ${pythonLoadingError}`
+            : '🐍 Python ランタイム準備中...（初回のみ数秒）'}
+        </span>
+      </div>
+    )}
+
+    {/* FPS 視点ロック未取得時の控えめ操作ヒント（PC・非ポーズ時） */}
+    {fpsModeActive && !fpsPauseOpen && !isMobile && mode === 'play' && hud.phase === 'playing' && (
+      <div
+        style={{
+          position: 'absolute',
+          bottom: 14,
+          left: '50%',
+          transform: 'translateX(-50%)',
+          padding: '4px 12px',
+          borderRadius: 999,
+          background: 'rgba(15, 23, 42, 0.72)',
+          border: '1px solid rgba(148, 163, 184, 0.35)',
+          color: '#cbd5e1',
+          fontSize: 11.5,
+          fontWeight: 600,
+          pointerEvents: 'none',
+          whiteSpace: 'nowrap',
+          zIndex: 7,
+        }}
+      >
+        画面クリック: 視点ロック · 右ドラッグ: 視点回転 · Esc: 一時停止/設定
+      </div>
+    )}
+
+    {/* FPS 自動ポーズメニュー（Esc で視点ロック解除時） */}
+    {fpsPauseOpen && mode === 'play' && hud.phase === 'playing' && (
+      <div
+        data-testid="fps-pause-overlay"
+        role="dialog"
+        aria-modal="true"
+        aria-label="一時停止メニュー"
+        style={{
+          position: 'absolute',
+          inset: 0,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          background: 'rgba(2, 6, 23, 0.58)',
+          backdropFilter: 'blur(5px)',
+          padding: 16,
+          zIndex: 16,
+        }}
+      >
+        <div
+          style={{
+            width: 'min(380px, 100%)',
+            background: 'rgba(15, 23, 42, 0.96)',
+            border: '1px solid rgba(56, 189, 248, 0.5)',
+            borderRadius: 14,
+            padding: '20px 22px',
+            color: '#f1f5f9',
+            boxShadow: '0 20px 50px rgba(0,0,0,0.55)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 14,
+          }}
+        >
+          <div>
+            <div style={{ fontSize: 17, fontWeight: 800, color: '#38bdf8' }}>
+              ⏸ 一時停止
+            </div>
+            <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 3 }}>
+              Esc で視点ロックを解除しました。設定を調整して再開できます。
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <button
+              type="button"
+              onClick={onResumeFps}
+              style={{
+                padding: '10px 14px',
+                borderRadius: 8,
+                border: '1px solid #38bdf8',
+                background: '#0284c7',
+                color: '#ffffff',
+                fontSize: 14,
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              ▶ クリックで再開（視点ロック）
+            </button>
+            <button
+              type="button"
+              onClick={onResumeFpsWithoutLock}
+              style={{
+                padding: '7px 12px',
+                borderRadius: 8,
+                border: '1px solid #334155',
+                background: '#1e293b',
+                color: '#cbd5e1',
+                fontSize: 12.5,
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              右ドラッグ視点で続行
+            </button>
+          </div>
+
+          <div
+            style={{
+              borderTop: '1px solid #1e293b',
+              paddingTop: 12,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+              fontSize: 12.5,
+            }}
+          >
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span style={{ display: 'flex', justifyContent: 'space-between', color: '#cbd5e1' }}>
+                <span>マウス感度</span>
+                <strong style={{ color: '#7dd3fc' }}>{mouseSensitivity.toFixed(2)}×</strong>
+              </span>
+              <input
+                type="range"
+                min={0.25}
+                max={2.5}
+                step={0.05}
+                value={mouseSensitivity}
+                onChange={(e) => onChangeMouseSensitivity?.(Number(e.target.value))}
+              />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span style={{ display: 'flex', justifyContent: 'space-between', color: '#cbd5e1' }}>
+                <span>BGM 音量</span>
+                <strong style={{ color: '#7dd3fc' }}>{Math.round(bgmVolume * 100)}%</strong>
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={bgmVolume}
+                onChange={(e) => onChangeBgmVolume?.(Number(e.target.value))}
+              />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span style={{ display: 'flex', justifyContent: 'space-between', color: '#cbd5e1' }}>
+                <span>効果音 (SE) 音量</span>
+                <strong style={{ color: '#7dd3fc' }}>{Math.round(sfxVolume * 100)}%</strong>
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={sfxVolume}
+                onChange={(e) => onChangeSfxVolume?.(Number(e.target.value))}
+              />
+            </label>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              gap: 8,
+              borderTop: '1px solid #1e293b',
+              paddingTop: 12,
+            }}
+          >
+            <button
+              type="button"
+              onClick={onRestartGame}
+              style={{
+                flex: 1,
+                padding: '7px 10px',
+                borderRadius: 7,
+                border: '1px solid #475569',
+                background: '#1e293b',
+                color: '#e2e8f0',
+                fontSize: 12.5,
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              ↻ リスタート
+            </button>
+            {!playOnlyMode && (
+              <button
+                type="button"
+                onClick={onStopPlay}
+                style={{
+                  flex: 1,
+                  padding: '7px 10px',
+                  borderRadius: 7,
+                  border: '1px solid #7f1d1d',
+                  background: '#450a0a',
+                  color: '#fecaca',
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                ■ 編集に戻る
+              </button>
+            )}
+          </div>
+        </div>
       </div>
     )}
   </>

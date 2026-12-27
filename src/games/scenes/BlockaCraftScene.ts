@@ -16,8 +16,15 @@ function getCharacterPresetAppearance(presetId: string): CharacterAppearance {
   return { ...(found ? found.appearance : CHARACTER_PRESETS[0].appearance) };
 }
 
-export const BLOCKACRAFT_ADVENTURE_SCRIPT = `import math
+export const BLOCKACRAFT_ADVENTURE_SCRIPT = `# === BlockaCraft 冒険スクリプト（剣攻撃・ノックバック・水中挙動・ゾーン表示） ===
+# 役割: プレイヤー周囲のバイオーム表示、水中での浮上・減速、[E]キー剣攻撃と敵の近接被弾を制御
+# 改造ヒント:
+#   - 剣の攻撃力を変える → apply_damage(hit_enemy, 30, ...) の 30 を調整
+#   - 吹き飛ばし力 → hit_enemy.vx = kx * 9.5 / hit_enemy.vy = 5.2 を変更
+#   - 泳ぐ速さ → self.vy = 4.6 の数値を変更
+import math
 
+# プレイヤーの現在座標 (x, z) から今いるエリア名を判定するヘルパー
 def _detect_zone(x, z):
     if -25 <= x <= -10 and -25 <= z <= -10:
         return "🏰 スケルトン要塞"
@@ -29,21 +36,36 @@ def _detect_zone(x, z):
         return "🏘️ ブロッカタウン"
     return "⛰️ 広大ボクセル谷"
 
+# ゲーム開始時に1回だけ呼ばれる初期化（ツールは slot=10 のツルハシから開始）
 def on_start(self, ctx, state):
     state["cooldown"] = 0.0
     state["hurt_cd"] = 0.0
+    state["sword_timer"] = 0.0
+    state["was_underwater"] = False
+    state["bubble_timer"] = 0.0
     state["all_cleared"] = False
     state["total_enemies"] = len(ctx.scene.find_by_tag("enemy"))
     state["last_coins"] = len(ctx.scene.find_by_tag("coin"))
     ctx.set_variable("skeletons_left", state["total_enemies"])
     ctx.set_variable("player_hp", 100)
+    ctx.set_variable("weapon_slot", 10)
+    ctx.set_variable("weapon_tier", 2)
+    ctx.set_variable("weapon_fired_at", 0)
+    ctx.set_variable("player_underwater", False)
     ctx.set_hud({"message": "⛏️ 町・洞窟・要塞を冒険！左:掘る 右:置く [E]:剣攻撃 [F]:飛行 [1-9,0,-,=]:12種ブロック"})
 
+# 毎フレーム呼ばれる更新処理（dt は前フレームからの経過秒数）
 def on_update(self, ctx, dt, collisions, state):
+    # 攻撃・被弾のクールダウンと、剣表示タイマーを減らす
     if state["cooldown"] > 0.0:
         state["cooldown"] = max(0.0, state["cooldown"] - dt)
     if state["hurt_cd"] > 0.0:
         state["hurt_cd"] = max(0.0, state["hurt_cd"] - dt)
+    if state.get("sword_timer", 0.0) > 0.0:
+        state["sword_timer"] = max(0.0, state["sword_timer"] - dt)
+        if state["sword_timer"] <= 0.0:
+            # 振り終わったらダイヤのツルハシ (slot=10) に戻す
+            ctx.set_variable("weapon_slot", 10)
 
     hud = ctx.get_hud()
     if hud.get("phase", "playing") != "playing":
@@ -52,6 +74,56 @@ def on_update(self, ctx, dt, collisions, state):
     px = self.transform.x
     py = self.transform.y
     pz = self.transform.z
+
+    # 水中判定・青い視界フィルター・水泳操作
+    in_water = False
+    for w in ctx.scene.find_by_tag("water"):
+        wt = w.transform
+        if (
+            abs(px - wt.x) <= wt.width * 0.5
+            and abs(pz - wt.z) <= wt.depth * 0.5
+            and py <= wt.y + wt.height * 0.5 + 0.25
+            and py >= wt.y - wt.height * 0.5 - 1.5
+        ):
+            in_water = True
+            break
+    was_water = bool(state.get("was_underwater", False))
+    if in_water != was_water:
+        state["was_underwater"] = in_water
+        ctx.set_variable("player_underwater", in_water)
+        ctx.sound.play_tone(240 if in_water else 360, 140 if in_water else 540, 0.12, "sine", 0.14)
+        ctx.particles.emit({
+            "x": px,
+            "y": py + 0.1,
+            "z": pz,
+            "count": 10,
+            "color": "#38bdf8",
+            "speed": 4.2,
+            "size": 0.24,
+            "life": 0.35,
+            "gravity": -6.0,
+        })
+    if in_water:
+        if self.vy < -2.2:
+            self.vy = -2.2
+        self.vx = self.vx * 0.90
+        self.vz = self.vz * 0.90
+        if ctx.input.is_down("Space"):
+            self.vy = 4.6
+            state["bubble_timer"] = state.get("bubble_timer", 0.0) + dt
+            if state["bubble_timer"] >= 0.22:
+                state["bubble_timer"] = 0.0
+                ctx.particles.emit({
+                    "x": px,
+                    "y": py - 0.1,
+                    "z": pz,
+                    "count": 3,
+                    "color": "#bae6fd",
+                    "speed": 1.6,
+                    "size": 0.16,
+                    "life": 0.45,
+                    "gravity": 3.5,
+                })
 
     enemies = ctx.scene.find_by_tag("enemy")
     remaining = len(enemies)
@@ -69,6 +141,10 @@ def on_update(self, ctx, dt, collisions, state):
     # [E] キーでダイヤの剣スラッシュ（FPS 照準レイキャスト＋近接アシストでスケルトンを撃破）
     if ctx.input.was_pressed("KeyE") and state["cooldown"] <= 0.0:
         state["cooldown"] = 0.28
+        state["sword_timer"] = 0.65
+        ctx.set_variable("weapon_slot", 11)  # 11 = ダイヤの剣モデルに切り替え
+        # weapon_fired_at を +1 するとレンダラーがスイングアニメーションを再生する
+        ctx.set_variable("weapon_fired_at", int(ctx.get_variable("weapon_fired_at") or 0) + 1)
         aim = ctx.get_camera_aim_ray()
         if aim is not None:
             origin = {"x": aim["origin"]["x"], "y": aim["origin"]["y"], "z": aim["origin"]["z"]}
@@ -112,7 +188,20 @@ def on_update(self, ctx, dt, collisions, state):
                         hit_pt = {"x": e.transform.x, "y": e.transform.y + 0.4, "z": e.transform.z}
 
         if hit_enemy is not None:
-            apply_damage(hit_enemy, 30, "player", ctx)
+            # 敵にダメージを与え、プレイヤーから外側へ吹き飛ばす（ノックバック）
+            apply_damage(hit_enemy, 30, "player", ctx, {"attackerPos": {"x": px, "y": py, "z": pz}})
+            kdx = hit_enemy.transform.x - px
+            kdz = hit_enemy.transform.z - pz
+            kdist = math.sqrt(kdx * kdx + kdz * kdz)
+            if kdist < 0.01:
+                kx, kz = direction["x"], direction["z"]
+                kn = max(0.01, math.sqrt(kx * kx + kz * kz))
+                kx, kz = kx / kn, kz / kn
+            else:
+                kx, kz = kdx / kdist, kdz / kdist
+            hit_enemy.vx = kx * 9.5
+            hit_enemy.vy = 5.2
+            hit_enemy.vz = kz * 9.5
             ctx.sound.play_hit()
             ctx.shake_camera(0.2, 0.12)
             if hit_pt is not None:
@@ -120,11 +209,11 @@ def on_update(self, ctx, dt, collisions, state):
                     "x": hit_pt["x"],
                     "y": hit_pt["y"],
                     "z": hit_pt["z"],
-                    "count": 16,
-                    "color": "#f8fafc",
-                    "speed": 5.5,
-                    "size": 0.3,
-                    "life": 0.4,
+                    "count": 12,
+                    "color": "#67e8f9",
+                    "speed": 6.0,
+                    "size": 0.28,
+                    "life": 0.36,
                     "gravity": -4.0,
                 })
         else:
@@ -139,7 +228,7 @@ def on_update(self, ctx, dt, collisions, state):
             dist = math.sqrt(dx * dx + dy * dy + dz * dz)
             if dist < 1.85:
                 dmg = 22 if e.id == "mc_skel_king" else 14
-                apply_damage(self, dmg, "enemy", ctx)
+                apply_damage(self, dmg, "enemy", ctx, {"attackerPos": {"x": e.transform.x, "y": e.transform.y, "z": e.transform.z}})
                 state["hurt_cd"] = 0.85
                 horiz = max(0.01, math.sqrt(dx * dx + dz * dz))
                 self.vx = (dx / horiz) * 6.5
@@ -1122,7 +1211,7 @@ export function createNativeBlockaCraftScene(): SceneJSON {
       ...DEFAULT_ENVIRONMENT,
       backgroundColor: '#7db8ff',
       skyPreset: 'day',
-      bgmPreset: 'adventure',
+      bgmPreset: 'craft',
       fogEnabled: true,
       fogColor: '#a8d5ff',
       fogNear: 64,
@@ -1133,6 +1222,10 @@ export function createNativeBlockaCraftScene(): SceneJSON {
     variables: {
       skeletons_left: skeletonConfigs.length,
       player_hp: 100,
+      weapon_slot: 10,
+      weapon_tier: 2,
+      weapon_fired_at: 0,
+      player_underwater: false,
     },
     uiWidgets: [
       createUIWidget({

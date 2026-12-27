@@ -37,6 +37,7 @@ export interface TopToolbarProps {
   onChangeTimeScale: (scale: number) => void;
   onToggleXRay: () => void;
   onOpenSampleGallery: () => void;
+  onOpenMyProjects: () => void;
   onOpenAIStudio?: () => void;
   aiConnected?: boolean;
   onToggleObjectBrowser: () => void;
@@ -129,6 +130,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   onChangeTimeScale,
   onToggleXRay,
   onOpenSampleGallery,
+  onOpenMyProjects,
   onOpenAIStudio,
   aiConnected = false,
   onToggleObjectBrowser,
@@ -370,6 +372,24 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               >
                 🎮
               </ToolbarButton>
+              <ToolbarButton
+                onClick={onOpenMyProjects}
+                ariaLabel="マイプロジェクト"
+                title="作品保存"
+                style={{
+                  minHeight: 38,
+                  minWidth: 38,
+                  padding: '0 8px',
+                  borderRadius: 9,
+                  border: '1px solid #38bdf8',
+                  background: 'rgba(12, 74, 110, 0.82)',
+                  color: '#e0f2fe',
+                  fontSize: 16,
+                  fontWeight: 700,
+                }}
+              >
+                💾
+              </ToolbarButton>
               {onOpenAIStudio && (
                 <ToolbarButton
                   onClick={onOpenAIStudio}
@@ -430,6 +450,18 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
       border: '#818cf8',
       background: 'rgba(49, 46, 129, 0.78)',
       color: '#e0e7ff',
+      fontWeight: 700,
+    },
+    {
+      key: 'my-projects',
+      label: '💾 作品',
+      helpTitle: 'マイプロジェクト保存・一覧',
+      helpText:
+        '改造したワールドをサムネイル付きで名前を付けて複数保存し、いつでも開いて遊んだり編集できます。',
+      onClick: onOpenMyProjects,
+      border: '#38bdf8',
+      background: 'rgba(12, 74, 110, 0.78)',
+      color: '#e0f2fe',
       fontWeight: 700,
     },
     ...(onOpenAIStudio

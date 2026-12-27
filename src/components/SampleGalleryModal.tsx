@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { preloadPythonRuntime } from '../engine';
 import type {
   TutorialCategory,
   TutorialDefinition,
@@ -95,6 +96,10 @@ export const SampleGalleryModal: React.FC<SampleGalleryModalProps> = ({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [filter, setFilter] = useState<CategoryFilter>('all');
   const [query, setQuery] = useState('');
+
+  useEffect(() => {
+    void preloadPythonRuntime().catch(() => {});
+  }, []);
 
   useEffect(() => {
     let mounted = true;

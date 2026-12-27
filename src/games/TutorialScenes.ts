@@ -657,7 +657,7 @@ function createShooterArenaScene(): SceneJSON {
       ...DEFAULT_ENVIRONMENT,
       backgroundColor: '#090d16',
       skyPreset: 'sunset',
-      bgmPreset: 'adventure',
+      bgmPreset: 'royale',
       fogEnabled: true,
       fogColor: '#1e1b4b',
       fogNear: 18,
@@ -1122,6 +1122,7 @@ function createNeonNightMazeScene(): SceneJSON {
     environment: {
       ...DEFAULT_ENVIRONMENT,
       backgroundColor: '#03050c',
+      bgmPreset: 'dungeon',
       fogEnabled: true,
       fogColor: '#03050c',
       fogNear: 10,
@@ -2109,6 +2110,7 @@ function createShootingRangeScene(): SceneJSON {
     environment: {
       ...DEFAULT_ENVIRONMENT,
       skyPreset: 'day',
+      bgmPreset: 'royale',
       fogEnabled: false,
     },
     variables: {
@@ -2362,7 +2364,7 @@ function createBrLesson6Scene(): SceneJSON {
   ];
   return {
     version: 2,
-    environment: { ...DEFAULT_ENVIRONMENT, skyPreset: 'sunset', fogEnabled: true, fogColor: '#1e1b4b', fogNear: 28, fogFar: 85 },
+    environment: { ...DEFAULT_ENVIRONMENT, skyPreset: 'sunset', bgmPreset: 'royale', fogEnabled: true, fogColor: '#1e1b4b', fogNear: 28, fogFar: 85 },
     variables: { player_hp: 100, player_shield: 100, storm_status: 'ZONE WAIT 3s', aim_target: '' },
     uiWidgets: [
       createUIWidget({ id: 'l6_storm', type: 'label', label: '', x: 2, y: 12, color: 'rgba(14,116,144,0.85)', textColor: '#e0f2fe', bindVariable: 'storm_status' }),

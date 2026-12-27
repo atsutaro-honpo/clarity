@@ -25,6 +25,7 @@ import type {
   HealthBehavior,
   HealthConfig,
   HealthTeam,
+  HurtDirection,
 } from './health';
 import type {
   SafeZoneBehavior,
@@ -50,6 +51,7 @@ export type {
   HealthBehavior,
   HealthConfig,
   HealthTeam,
+  HurtDirection,
   SafeZoneBehavior,
   SafeZoneConfig,
   SafeZonePhase,

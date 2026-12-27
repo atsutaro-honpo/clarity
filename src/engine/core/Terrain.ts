@@ -256,7 +256,7 @@ export function sampleTerrainLocalHeight(
   const sx = localX * n.frequency;
   const sz = localZ * n.frequency;
 
-  let h = 0;
+  let h: number;
 
   switch (n.biome) {
     case 'alpine': {

@@ -5,6 +5,29 @@ import type { BehaviorPlugin, BehaviorStepSharedState } from './types';
 
 export type HealthTeam = 'player' | 'enemy' | 'neutral' | (string & {});
 
+export type HurtDirection = 'front' | 'back' | 'left' | 'right' | 'all';
+
+export function computeHurtDirection(
+  targetPos: { x: number; z: number },
+  attackerPos: { x: number; z: number } | undefined,
+  cameraYaw: number
+): HurtDirection {
+  if (!attackerPos) return 'all';
+  const dx = attackerPos.x - targetPos.x;
+  const dz = attackerPos.z - targetPos.z;
+  if (Math.hypot(dx, dz) < 0.01) return 'all';
+  const fwdX = -Math.sin(cameraYaw);
+  const fwdZ = -Math.cos(cameraYaw);
+  const rightX = Math.cos(cameraYaw);
+  const rightZ = -Math.sin(cameraYaw);
+  const dotFwd = dx * fwdX + dz * fwdZ;
+  const dotRight = dx * rightX + dz * rightZ;
+  if (Math.abs(dotFwd) >= Math.abs(dotRight)) {
+    return dotFwd >= 0 ? 'front' : 'back';
+  }
+  return dotRight >= 0 ? 'right' : 'left';
+}
+
 export interface HealthBehavior extends EntityComponentData {
   maxHp: number;
   hp: number;
@@ -171,9 +194,9 @@ export function applyDamage(
   }
 
   let shieldDamage = 0;
-  let hpDamage = 0;
+  let hpDamage: number;
   let nextShield = currentShield;
-  let nextHp = currentHp;
+  let nextHp: number;
 
   if (options?.ignoreShield) {
     hpDamage = Math.min(currentHp, amount);
@@ -200,9 +223,18 @@ export function applyDamage(
     if ((health.maxShield ?? 0) > 0) {
       ctx.setVariable('player_shield', Math.ceil(nextShield));
     }
+    const dir = computeHurtDirection(targetEntity.transform, options?.attackerPos, ctx.getCameraYaw());
+    ctx.setVariable('player_hurt_at', Date.now());
+    ctx.setVariable('player_hurt_dir', dir);
   }
   if (attackerTeam === 'player' && targetEntity.tag !== 'player') {
     ctx.setVariable('hitmarker_at', Date.now());
+    ctx.setVariable('hit_damage', Math.max(1, Math.round(shieldDamage + hpDamage)));
+    ctx.setVariable('hit_damage_shield', shieldDamage > 0 && hpDamage === 0);
+    ctx.setVariable('hit_damage_defeated', nextHp <= 0);
+    if (nextHp <= 0) {
+      ctx.sound.playTone(1680, 2240, 0.055, 'triangle', 0.15);
+    }
   }
 
   const shieldAbsorbedAll = shieldDamage > 0 && hpDamage === 0;

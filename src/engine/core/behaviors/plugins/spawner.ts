@@ -13,7 +13,7 @@ export function createSpawnerPlugin(): BehaviorPlugin {
         const nextTimer = Math.max(0, (spawner.cooldownTimer ?? 0) - dt);
         if (nextTimer <= 0 && ctx.input.isDown(spawner.key)) {
           let vx = spawner.speedX;
-          let vy = spawner.speedY;
+          const vy = spawner.speedY;
           let vz = spawner.speedZ;
           let dirX = Math.sign(vx);
           let dirZ = Math.sign(vz);
@@ -43,7 +43,7 @@ export function createSpawnerPlugin(): BehaviorPlugin {
           const spawnY = ent.transform.y;
           const spawnZ = ent.transform.z + dirZ * (ent.transform.depth * 0.8 + 0.25);
 
-          let spawned: Entity | null = null;
+          let spawned: Entity | null;
           if (spawner.prefabName && ctx.scene.getPrefab(spawner.prefabName)) {
             spawned = ctx.scene.instantiatePrefab(spawner.prefabName, {
               x: spawnX,

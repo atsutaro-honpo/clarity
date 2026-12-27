@@ -23,7 +23,7 @@ import {
   spawnBuildPiece,
 } from '../packs/royale';
 import { registerVoxelPack } from '../packs/voxel';
-import { applyDamage, createHealthPlugin } from './behaviors/health';
+import { applyDamage, computeHurtDirection, createHealthPlugin } from './behaviors/health';
 import { createBlueprintPlugin } from './behaviors/plugins/blueprint';
 import { createChasePlugin } from './behaviors/plugins/chase';
 import { ChaseCameraRunner } from './behaviors/plugins/chaseCamera';
@@ -90,6 +90,7 @@ import {
   type HealthBehavior,
   type HealthConfig,
   type HealthTeam,
+  type HurtDirection,
   type JumpPadBehavior,
   type LookAtBehavior,
   type ParticleEmitterBehavior,
@@ -120,6 +121,7 @@ export {
   GENRE_BEHAVIOR_CATALOG,
   applyDamage,
   computeBuildSnap,
+  computeHurtDirection,
   createBotAIPlugin,
   createBuildGridPlugin,
   createDefaultBehavior,
@@ -170,6 +172,7 @@ export {
   type HealthBehavior,
   type HealthConfig,
   type HealthTeam,
+  type HurtDirection,
   type JumpPadBehavior,
   type LookAtBehavior,
   type ParticleEmitterBehavior,

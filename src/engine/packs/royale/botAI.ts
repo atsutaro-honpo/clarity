@@ -226,8 +226,8 @@ export function createBotAIPlugin(rng: () => number = Math.random): BehaviorPlug
           }
         }
 
-        let nextState: BotAIState = 'ROAM';
-        let reason = '巡回中';
+        let nextState: BotAIState;
+        let reason: string;
 
         if (rt.defendTimer > 0) {
           nextState = 'DEFEND';

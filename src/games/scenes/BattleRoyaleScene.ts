@@ -9,13 +9,19 @@ import {
 } from '../../engine';
 import { createBrFpsPlayer } from './BrShared';
 
-export const BR_ROYALE_MATCH_CONTROLLER_SCRIPT = `def on_start(self, ctx, state):
-    state.total_bots = len(ctx.scene.find_by_tag("enemy"))
+export const BR_ROYALE_MATCH_CONTROLLER_SCRIPT = `# === Blocka Royale 試合進行コントローラ ===
+# 役割: バトルバスの飛行、生存人数・撃破数の更新、Victory Royale 判定を担当
+# 改造ヒント: 飛行速度を変えたいときは dx = 7.5 * dt の 7.5 を調整しよう
+
+def on_start(self, ctx, state):
+    # ゲーム開始時に1回だけ呼ばれる初期化処理
+    state.total_bots = len(ctx.scene.find_by_tag("enemy"))  # 最初のボット人数を記録
     state.finished = False
-    ctx.set_variable("alive_count", state.total_bots + 1)
+    ctx.set_variable("alive_count", state.total_bots + 1)   # +1 はプレイヤー自身
     ctx.set_variable("elim_count", 0)
 
 def on_update(self, ctx, dt, collisions, state):
+    # 毎フレーム呼ばれる更新処理（dt は前フレームからの経過秒数）
     # バトルバスを西→東へ飛行させる
     bus_parts = ctx.scene.find_by_tag("bus_part")
     if len(bus_parts) > 0:
@@ -26,19 +32,33 @@ def on_update(self, ctx, dt, collisions, state):
                 bp.transform.x = bp.transform.x + dx
     if state.finished:
         return
+    # 生存人数と撃破数を計算して UI 変数に反映
     bots_alive = len(ctx.scene.find_by_tag("enemy"))
     player_alive = ctx.scene.find_one_by_tag("player") is not None
     elims = max(0, state.total_bots - bots_alive)
     ctx.set_variable("alive_count", bots_alive + (1 if player_alive else 0))
     ctx.set_variable("elim_count", elims)
+    # 敵が0人になり自分が残っていれば勝利！
     if bots_alive == 0 and player_alive:
         state.finished = True
         ctx.sound.play_clear()
         ctx.set_hud({"phase": "clear", "message": "VICTORY ROYALE!"})
 `;
 
-export const BR_ROYALE_PLAYER_SCRIPT = `import math
+export const BR_ROYALE_PLAYER_SCRIPT = `# === Blocka Royale プレイヤー制御（武器・バス降下・ルート・リロード） ===
+# 役割: 1:AR / 2:SG / 3:SMG の射撃とリロード、バトルバス降下、自動ルート回収を担当
+# 改造ヒント:
+#   - 弾数を増やす → MAG_SIZES の数値を変更
+#   - リロードを速くする → RELOAD_TIMES の秒数を小さくする
+#   - 武器の威力・連射速度 → on_update 下部の slot == 1/2/3 ブロックを変更
+import math
 
+# 武器スロットごとのマガジン弾数（1: AR / 2: SG / 3: SMG）
+MAG_SIZES = {1: 30, 2: 6, 3: 32}
+# 武器スロットごとのリロード所要時間（秒）
+RELOAD_TIMES = {1: 1.45, 2: 1.65, 3: 1.25}
+
+# レア度番号を表示用ラベルに変換するヘルパー
 def _tier_label(tier):
     if tier >= 3:
         return "金★"
@@ -46,6 +66,7 @@ def _tier_label(tier):
         return "紫"
     return "緑"
 
+# 現在の装備・レア度・残弾（またはリロード秒数）を画面下部 HUD に同期する
 def _sync_weapon_hud(ctx, state):
     s = state.weapon_slot
     t1 = _tier_label(state.tiers[1])
@@ -54,10 +75,18 @@ def _sync_weapon_hud(ctx, state):
     w1 = f"[1] AR({t1})" if s != 1 else f"【1: AR({t1})】"
     w2 = f"[2] SG({t2})" if s != 2 else f"【2: SG({t2})】"
     w3 = f"[3] SMG({t3})" if s != 3 else f"【3: SMG({t3})】"
+    ammo_map = getattr(state, "ammo", MAG_SIZES)
+    cur_ammo = int(ammo_map.get(s, MAG_SIZES.get(s, 30)))
+    max_ammo = int(MAG_SIZES.get(s, 30))
+    reload_t = float(getattr(state, "reload_timer", 0.0))
     ctx.set_variable("weapon_slot", s)
     ctx.set_variable("weapon_tier", state.tiers[s])
-    ctx.set_variable("weapon_hud", f"🔫 {w1}  {w2}  {w3}  · V視点")
+    if reload_t > 0.0:
+        ctx.set_variable("weapon_hud", f"🔄 リロード中... ({reload_t:.1f}s)  ·  {w1}  {w2}  {w3}")
+    else:
+        ctx.set_variable("weapon_hud", f"🔫 {w1}  {w2}  {w3}  · 弾 {cur_ammo}/{max_ammo} [R]  · V視点")
 
+# プレイヤーの HP と Shield を回復し、上限値でクランプして HUD 変数へ反映
 def _heal_player(player, ctx, hp_add, sh_add):
     h = getattr(player.components, "health", None)
     if h is None:
@@ -71,6 +100,7 @@ def _heal_player(player, ctx, hp_add, sh_add):
     ctx.set_variable("player_hp", math.ceil(next_hp))
     ctx.set_variable("player_shield", math.ceil(next_sh))
 
+# 宝箱・ラマ・撃破時に拾えるルートアイテムをシーンへ動的生成する
 def _spawn_loot(ctx, state, name, x, y, z, color, shape="box3d", emissive=None):
     state.loot_seq = state.loot_seq + 1
     ctx.scene.add(create_entity({
@@ -92,6 +122,7 @@ def _spawn_loot(ctx, state, name, x, y, z, color, shape="box3d", emissive=None):
         "gravityScale": 0,
     }))
 
+# 命中・回収・撃破時のパーティクル演出をまとめて出すヘルパー
 def _emit_burst(ctx, x, y, z, color, count=10, speed=5.0):
     ctx.particles.emit({
         "x": x,
@@ -106,10 +137,14 @@ def _emit_burst(ctx, x, y, z, color, count=10, speed=5.0):
         "spreadZ": 2.5,
     })
 
+# ゲーム開始時に1回だけ呼ばれ、装備状態とバス乗車位置を初期化する
 def on_start(self, ctx, state):
     state.cooldown = 0.0
     state.weapon_slot = 1
     state.tiers = {1: 1, 2: 1, 3: 1}
+    state.ammo = {1: MAG_SIZES[1], 2: MAG_SIZES[2], 3: MAG_SIZES[3]}
+    state.reload_timer = 0.0
+    state.reload_slot = 0
     state.fire_seq = 0
     state.bus_phase = "riding"
     state.bus_timer = 0.0
@@ -129,7 +164,15 @@ def on_start(self, ctx, state):
     ctx.set_variable("royale_banner", "🚌 SPACE でバトルバスから降下！")
     _sync_weapon_hud(ctx, state)
 
+# 毎フレーム呼ばれる更新処理（dt は経過秒数）
 def on_update(self, ctx, dt, collisions, state):
+    if not hasattr(state, "ammo"):
+        state.ammo = {1: MAG_SIZES[1], 2: MAG_SIZES[2], 3: MAG_SIZES[3]}
+    if not hasattr(state, "reload_timer"):
+        state.reload_timer = 0.0
+    if not hasattr(state, "reload_slot"):
+        state.reload_slot = 0
+
     if state.toast_timer > 0.0:
         state.toast_timer = max(0.0, state.toast_timer - dt)
         if state.toast_timer == 0.0 and state.bus_phase == "landed":
@@ -145,6 +188,8 @@ def on_update(self, ctx, dt, collisions, state):
         next_slot = 3
     if next_slot > 0 and next_slot != state.weapon_slot:
         state.weapon_slot = next_slot
+        state.reload_timer = 0.0
+        state.reload_slot = 0
         ctx.sound.play_tone(520 + next_slot * 70, 620, 0.05, "triangle", 0.09)
         _sync_weapon_hud(ctx, state)
 
@@ -225,8 +270,28 @@ def on_update(self, ctx, dt, collisions, state):
     if build_mode != "combat":
         return
 
-    state.cooldown = max(0.0, state.cooldown - dt)
+    # 4) リロード中カウントダウン（完了で残弾を満タンに回復）
     slot = state.weapon_slot
+    if state.reload_timer > 0.0:
+        state.reload_timer = max(0.0, state.reload_timer - dt)
+        if state.reload_timer <= 0.0:
+            done_slot = state.reload_slot if state.reload_slot in MAG_SIZES else slot
+            state.ammo[done_slot] = MAG_SIZES[done_slot]
+            state.reload_slot = 0
+            ctx.sound.play_tone(640, 960, 0.09, "sine", 0.12)
+        _sync_weapon_hud(ctx, state)
+        return
+
+    # [R] キーで手動リロード（残弾が減っているときのみ開始）
+    if ctx.input.was_pressed("KeyR") and state.ammo.get(slot, MAG_SIZES[slot]) < MAG_SIZES[slot]:
+        state.reload_timer = RELOAD_TIMES[slot]
+        state.reload_slot = slot
+        ctx.sound.play_tone(320, 480, 0.08, "triangle", 0.1)
+        _sync_weapon_hud(ctx, state)
+        return
+
+    # 5) 射撃入力とクールダウン判定（SGは単発、AR/SMGは押しっぱなし連射）
+    state.cooldown = max(0.0, state.cooldown - dt)
     tier = state.tiers[slot]
     if slot == 2:
         fire_pressed = ctx.input.was_pressed("MouseLeft")
@@ -235,6 +300,16 @@ def on_update(self, ctx, dt, collisions, state):
     if not fire_pressed or state.cooldown > 0.0:
         return
 
+    # 弾切れ時は空撃ち音を出して自動でリロードを開始
+    cur_ammo = int(state.ammo.get(slot, MAG_SIZES[slot]))
+    if cur_ammo <= 0:
+        state.reload_timer = RELOAD_TIMES[slot]
+        state.reload_slot = slot
+        ctx.sound.play_tone(180, 120, 0.05, "square", 0.08)
+        _sync_weapon_hud(ctx, state)
+        return
+
+    # 武器スロットごとの連射間隔・威力・射程・散弾パターン・SE・画面揺れ
     if slot == 1:
         state.cooldown = 0.15
         dmg = 24 + (tier - 1) * 5
@@ -258,8 +333,13 @@ def on_update(self, ctx, dt, collisions, state):
         freq_a, freq_b = 580, 260
         shake = 0.035
 
+    state.ammo[slot] = max(0, cur_ammo - 1)
+    if state.ammo[slot] == 0:
+        state.reload_timer = RELOAD_TIMES[slot]
+        state.reload_slot = slot
     state.fire_seq = state.fire_seq + 1
-    ctx.set_variable("weapon_fired_at", state.fire_seq)
+    ctx.set_variable("weapon_fired_at", int(ctx.get_variable("weapon_fired_at") or 0) + 1)
+    _sync_weapon_hud(ctx, state)
     ctx.sound.play_tone(freq_a, freq_b, 0.07, "square" if slot == 2 else "triangle", 0.1)
 
     aim = ctx.get_camera_aim_ray()
@@ -1016,6 +1096,7 @@ export function createMiniBattleRoyaleScene(): SceneJSON {
     environment: {
       ...DEFAULT_ENVIRONMENT,
       skyPreset: 'day',
+      bgmPreset: 'royale',
       backgroundColor: '#5ec8ff',
       fogEnabled: true,
       fogColor: '#8ad8ff',
@@ -1039,7 +1120,7 @@ export function createMiniBattleRoyaleScene(): SceneJSON {
       weapon_tier: 1,
       weapon_fired_at: 0,
       royale_banner: '🚌 SPACE でバトルバスから降下！',
-      weapon_hud: '🔫 【1: AR(緑)】  [2] SG(緑)  [3] SMG(緑)  · V視点',
+      weapon_hud: '🔫 【1: AR(緑)】  [2] SG(緑)  [3] SMG(緑)  · 弾 30/30 [R]  · V視点',
     },
     uiWidgets: [
       createUIWidget({ id: 'br_ch', type: 'crosshair', label: '+', x: 50, y: 50 }),

@@ -3,8 +3,6 @@ import {
   type AIBridgeStateSnapshot,
   ClarityAIBridgeClient,
   CombatRoyaleOverlays,
-  VOXEL_HOTBAR_KEY_CODES,
-  VOXEL_HOTBAR_PRESETS,
   type CameraMode,
   type CharacterAppearance,
   type ConsoleLogEntry,
@@ -19,11 +17,26 @@ import {
   type VoxelBlockPreset,
   createDefaultBehavior,
   createEntity,
+  getPythonRuntimeError,
   getVoxelBlockIcons,
-  isEditableTarget,
+  isPythonRuntimeLoading,
+  isPythonRuntimeReady,
   normalizeCharacterAppearance,
+  onPythonRuntimeStatusChange,
+  preloadPythonRuntime,
   sampleSceneTerrainHeight,
 } from './engine';
+import {
+  clampUserSettings,
+  loadUserSettings,
+  saveUserSettings,
+  type UserSettings,
+} from './utils/userSettings';
+import {
+  formatKartTime,
+  getKartBestTime,
+  recordKartBestTime,
+} from './utils/kartBestTimes';
 import { SandboxGame } from './games/SandboxGame';
 import type { TutorialDefinition } from './games/TutorialScenes';
 import {
@@ -54,6 +67,7 @@ import { createBaseplateSceneJSON } from './tutorials/baseplateScene';
 import type { Stage1StepId } from './tutorials/Stage1Tutorial';
 import { TutorialStagesHost } from './tutorials/TutorialStagesHost';
 import { useIsMobile } from './hooks/useIsMobile';
+import { useEditorShortcuts } from './hooks/useEditorShortcuts';
 
 const CharacterStudioModal = lazy(() =>
   import('./components/CharacterStudioModal').then((m) => ({
@@ -80,6 +94,11 @@ const SampleGalleryModal = lazy(() =>
     default: m.SampleGalleryModal,
   }))
 );
+const MyProjectsModal = lazy(() =>
+  import('./components/MyProjectsModal').then((m) => ({
+    default: m.MyProjectsModal,
+  }))
+);
 const AIStudioModal = lazy(() =>
   import('./studios/AIStudioModal').then((m) => ({
     default: m.AIStudioModal,
@@ -99,6 +118,11 @@ import {
   saveAutosave,
   type AutosaveRecord,
 } from './utils/autosave';
+import {
+  createCompactThumbnail,
+  saveMyProject,
+  type SavedProjectRecord,
+} from './utils/myProjects';
 import { FrameProfilerCard } from './components/PerfOverlay';
 
 export const App: React.FC = () => {
@@ -128,6 +152,17 @@ export const App: React.FC = () => {
     }
   });
   const [showAIStudio, setShowAIStudio] = useState(false);
+  const [userSettings, setUserSettings] = useState<UserSettings>(() => loadUserSettings());
+  const [fpsPauseMenuOpen, setFpsPauseMenuOpen] = useState(false);
+  const [pyStatus, setPyStatus] = useState<{
+    ready: boolean;
+    loading: boolean;
+    error: string | null;
+  }>(() => ({
+    ready: isPythonRuntimeReady(),
+    loading: isPythonRuntimeLoading(),
+    error: getPythonRuntimeError(),
+  }));
   const [snapshot, setSnapshot] = useState<EngineSnapshot>(INITIAL_SNAPSHOT);
   const [variables, setVariables] = useState<Record<string, VariableValue>>({});
   const prevModeRef = useRef<EngineSnapshot['mode']>(INITIAL_SNAPSHOT.mode);
@@ -203,6 +238,9 @@ export const App: React.FC = () => {
   const [showObjectStudio, setShowObjectStudio] = useState(false);
   const [showBackgroundStudio, setShowBackgroundStudio] = useState(false);
   const [showSampleGallery, setShowSampleGallery] = useState(false);
+  const [showMyProjectsModal, setShowMyProjectsModal] = useState(false);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [activeProjectName, setActiveProjectName] = useState<string>('マイワールド');
   const [playOnlyMode, setPlayOnlyMode] = useState(false);
   const [voxelIcons] = useState<Record<VoxelBlockPreset, string>>(() => getVoxelBlockIcons());
   const [pendingAutosave, setPendingAutosave] = useState<AutosaveRecord | null>(null);
@@ -280,6 +318,54 @@ export const App: React.FC = () => {
     }
     prevModeRef.current = snapshot.mode;
   }, [snapshot.mode, isMobile]);
+
+  const lastRecordedKartFinishRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const courseIdRaw = snapshot.variables.kart_course_id;
+    if (typeof courseIdRaw !== 'string' || courseIdRaw.trim().length === 0) {
+      lastRecordedKartFinishRef.current = null;
+      return;
+    }
+    const courseId = courseIdRaw.trim();
+    const finishTime = Number(snapshot.variables.kart_finish_time ?? 0);
+    if (!Number.isFinite(finishTime) || finishTime <= 0) {
+      lastRecordedKartFinishRef.current = null;
+      const best = getKartBestTime(courseId);
+      const expectedHud = `🏆 BEST ${formatKartTime(best)}`;
+      if (snapshot.variables.kart_best_hud !== expectedHud) {
+        engine.setVariable('kart_best_hud', expectedHud);
+      }
+      if (best !== null && snapshot.variables.kart_best_time !== best) {
+        engine.setVariable('kart_best_time', best);
+      }
+      return;
+    }
+    const key = `${courseId}:${finishTime}`;
+    if (lastRecordedKartFinishRef.current === key) return;
+    lastRecordedKartFinishRef.current = key;
+    const { bestTime, isNewRecord } = recordKartBestTime(courseId, finishTime);
+    engine.setVariable('kart_best_time', bestTime);
+    engine.setVariable(
+      'kart_best_hud',
+      isNewRecord
+        ? `🏆 NEW RECORD! ${formatKartTime(bestTime)}`
+        : `🏆 BEST ${formatKartTime(bestTime)}`
+    );
+  }, [
+    snapshot.variables.kart_course_id,
+    snapshot.variables.kart_finish_time,
+    snapshot.variables.kart_best_hud,
+    snapshot.variables.kart_best_time,
+  ]);
+
+  useEffect(() => {
+    if (snapshot.mode !== 'play' || hud.phase !== 'playing') {
+      setFpsPauseMenuOpen(false);
+    }
+  }, [snapshot.mode, hud.phase]);
 
   const handleToggleMobileSheet = useCallback(
     (sheet: 'hierarchy' | 'assets' | 'editor'): void => {
@@ -404,6 +490,21 @@ export const App: React.FC = () => {
     const unsubSnap = engine.onSnapshotChange(setSnapshot);
     const unsubVars = engine.onVariablesChange(setVariables);
     const unsubConsole = engine.onConsoleChange(setConsoleLogs);
+    const unsubPyStatus = onPythonRuntimeStatusChange(() => {
+      setPyStatus({
+        ready: isPythonRuntimeReady(),
+        loading: isPythonRuntimeLoading(),
+        error: getPythonRuntimeError(),
+      });
+    });
+    const unsubPointerLock = engine.onFpsPointerLockChange((locked) => {
+      if (locked) {
+        setFpsPauseMenuOpen(false);
+        engine.setPaused(false);
+      } else if (engine.getMode() === 'play' && engine.getHud().phase === 'playing') {
+        setFpsPauseMenuOpen(true);
+      }
+    });
     const aiBridge = new ClarityAIBridgeClient(engine, {
       resolveAsset: (assetId, x, y, z) =>
         getAssetById(assetId)?.buildEntities(x, y, z) ?? null,
@@ -523,6 +624,12 @@ export const App: React.FC = () => {
     }
 
     void engine.start().then(async () => {
+      const initialSettings = loadUserSettings();
+      engine.setMouseSensitivity(initialSettings.mouseSensitivity);
+      engine.setMasterVolume(initialSettings.masterVolume);
+      engine.setBgmVolume(initialSettings.bgmVolume);
+      engine.setSfxVolume(initialSettings.sfxVolume);
+
       try {
         if (typeof window !== 'undefined') {
           const savedWater = window.localStorage.getItem('blocka_realistic_water_v1');
@@ -595,6 +702,8 @@ export const App: React.FC = () => {
       unsubSnap();
       unsubVars();
       unsubConsole();
+      unsubPyStatus();
+      unsubPointerLock();
       unsubBridge();
       aiBridge.disconnect();
       aiBridgeRef.current = null;
@@ -603,69 +712,7 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // エディタショートカット（Ctrl+Z/Y, Ctrl+D 複製, Delete 削除, W/E/R ギズモ切替, Esc 選択解除）
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (
-        isEditableTarget(event.target) ||
-        isEditableTarget(document.activeElement)
-      ) {
-        return;
-      }
-
-      const engine = engineRef.current;
-      if (!engine) return;
-
-      const mod = event.ctrlKey || event.metaKey;
-      const key = event.key.toLowerCase();
-
-      if (mod) {
-        if (key === 'z' && !event.shiftKey) {
-          event.preventDefault();
-          engine.undo();
-        } else if (key === 'y' || (key === 'z' && event.shiftKey)) {
-          event.preventDefault();
-          engine.redo();
-        } else if (key === 'd' && engine.getMode() === 'edit') {
-          if (engine.getSnapshot().selectedEntityIds.length > 0) {
-            event.preventDefault();
-            engine.duplicateSelectedEntities();
-          }
-        }
-        return;
-      }
-
-      // Edit モード専用ショートカット
-      if (engine.getMode() !== 'edit') {
-        const idx = VOXEL_HOTBAR_KEY_CODES.indexOf(event.code);
-        if (idx >= 0 && idx < VOXEL_HOTBAR_PRESETS.length) {
-          engine.setActiveVoxelBlock(VOXEL_HOTBAR_PRESETS[idx]);
-        }
-        return;
-      }
-
-      if (event.key === 'Delete' || event.key === 'Backspace') {
-        if (engine.getSnapshot().selectedEntityIds.length > 0) {
-          event.preventDefault();
-          engine.removeSelectedEntities();
-        }
-      } else if (event.key === 'Escape') {
-        setStampTarget(null);
-        engine.selectEntity(null);
-      } else if (key === 'f') {
-        engine.focusSelectedEntity();
-      } else if (key === 'w') {
-        engine.setGizmoMode('translate');
-      } else if (key === 'e') {
-        engine.setGizmoMode('rotate');
-      } else if (key === 'r') {
-        engine.setGizmoMode('scale');
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  useEditorShortcuts(engineRef, () => setStampTarget(null));
 
   const handleSelectGame = (key: GameKey): void => {
     setActiveGame(key);
@@ -702,6 +749,8 @@ export const App: React.FC = () => {
     const engine = engineRef.current;
     if (!engine) return;
     setShowSampleGallery(false);
+    setActiveProjectId(null);
+    setActiveProjectName(tutorial.title);
     setActiveTutorial(tutorial);
     setCompletedSteps({});
     setShowTutorialGuide(!options?.autoPlay);
@@ -725,6 +774,13 @@ export const App: React.FC = () => {
     }
     engine.setCameraMode(tutorial.cameraMode);
 
+    const hasScript =
+      Boolean(options?.autoPlay) ||
+      engine.scene.findByComponent('script').length > 0;
+    if (hasScript) {
+      void preloadPythonRuntime().catch(() => {});
+    }
+
     if (options?.autoPlay) {
       closeAllMobileSheets();
       if (tutorial.recommendedPhysics === 'rapier') {
@@ -736,6 +792,50 @@ export const App: React.FC = () => {
     }
   };
   loadTutorialRef.current = handleLoadTutorial;
+
+  const handleSaveMyProject = async (
+    name: string,
+    overwriteId?: string
+  ): Promise<SavedProjectRecord | null> => {
+    const engine = engineRef.current;
+    if (!engine) return null;
+    const rawThumb = engine.captureViewport('image/jpeg');
+    const thumbnailDataUrl = await createCompactThumbnail(rawThumb);
+    const saved = await saveMyProject({
+      id: overwriteId,
+      name,
+      projectJson: engine.exportProjectJSON(),
+      entityCount: engine.scene.getAll().length,
+      sourceTutorialId: activeTutorial?.id ?? null,
+      thumbnailDataUrl,
+    });
+    setActiveProjectId(saved.id);
+    setActiveProjectName(saved.name);
+    return saved;
+  };
+
+  const handleLoadMyProject = (
+    record: SavedProjectRecord,
+    options?: { autoPlay?: boolean }
+  ): void => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    setShowMyProjectsModal(false);
+    setActiveGame('sandbox');
+    engine.setGame(new SandboxGame());
+    engine.importProjectJSON(record.projectJson);
+    setActiveProjectId(record.id);
+    setActiveProjectName(record.name);
+    setActiveTutorial(null);
+    setShowTutorialGuide(false);
+    if (engine.scene.findByComponent('script').length > 0 || options?.autoPlay) {
+      void preloadPythonRuntime().catch(() => {});
+    }
+    if (options?.autoPlay) {
+      closeAllMobileSheets();
+      engine.play();
+    }
+  };
 
   const handleSelectPhysics = (key: PhysicsKey): void => {
     void applyPhysicsByKey(key);
@@ -1046,6 +1146,7 @@ export const App: React.FC = () => {
           onChangeTimeScale={(scale) => engineRef.current?.setTimeScale(scale)}
           onToggleXRay={() => engineRef.current?.setXRayEnabled(!snapshot.xrayEnabled)}
           onOpenSampleGallery={() => setShowSampleGallery(true)}
+          onOpenMyProjects={() => setShowMyProjectsModal(true)}
           onOpenAIStudio={() => setShowAIStudio(true)}
           aiConnected={aiBridgeState.status === 'connected'}
           onToggleObjectBrowser={() => setShowObjectBrowser((v) => !v)}
@@ -1121,6 +1222,60 @@ export const App: React.FC = () => {
           onRestoreAutosave={handleRestoreAutosave}
           onDiscardAutosave={handleDiscardAutosave}
           onClearStampTarget={() => setStampTarget(null)}
+          showPythonLoading={
+            snapshot.mode === 'play' &&
+            !pyStatus.ready &&
+            snapshot.entities.some((e) =>
+              Boolean((e.components.script as { enabled?: boolean } | undefined)?.enabled)
+            )
+          }
+          pythonLoadingError={pyStatus.error}
+          fpsPauseOpen={
+            fpsPauseMenuOpen &&
+            snapshot.mode === 'play' &&
+            snapshot.cameraMode === 'fps' &&
+            hud.phase === 'playing'
+          }
+          fpsModeActive={
+            snapshot.mode === 'play' &&
+            snapshot.cameraMode === 'fps' &&
+            hud.phase === 'playing'
+          }
+          mouseSensitivity={userSettings.mouseSensitivity}
+          bgmVolume={userSettings.bgmVolume}
+          sfxVolume={userSettings.sfxVolume}
+          onResumeFps={() => {
+            setFpsPauseMenuOpen(false);
+            engineRef.current?.requestFpsPointerLock();
+          }}
+          onResumeFpsWithoutLock={() => {
+            setFpsPauseMenuOpen(false);
+            engineRef.current?.setPaused(false);
+          }}
+          onChangeMouseSensitivity={(scale) => {
+            setUserSettings((prev) => {
+              const next = clampUserSettings({ ...prev, mouseSensitivity: scale });
+              engineRef.current?.setMouseSensitivity(next.mouseSensitivity);
+              saveUserSettings(next);
+              return next;
+            });
+          }}
+          onChangeBgmVolume={(vol) => {
+            setUserSettings((prev) => {
+              const next = clampUserSettings({ ...prev, bgmVolume: vol });
+              engineRef.current?.setBgmVolume(next.bgmVolume);
+              saveUserSettings(next);
+              return next;
+            });
+          }}
+          onChangeSfxVolume={(vol) => {
+            setUserSettings((prev) => {
+              const next = clampUserSettings({ ...prev, sfxVolume: vol });
+              engineRef.current?.setSfxVolume(next.sfxVolume);
+              saveUserSettings(next);
+              return next;
+            });
+          }}
         />
         </div>
 
@@ -1349,7 +1504,12 @@ export const App: React.FC = () => {
             engineRef.current?.setMuted(muted);
           }}
           onSetMasterVolume={(vol) => {
-            engineRef.current?.setMasterVolume(vol);
+            setUserSettings((prev) => {
+              const next = clampUserSettings({ ...prev, masterVolume: vol });
+              engineRef.current?.setMasterVolume(next.masterVolume);
+              saveUserSettings(next);
+              return next;
+            });
           }}
           onSetVariable={(name, value) => {
             engineRef.current?.setVariable(name, value);
@@ -1562,6 +1722,23 @@ export const App: React.FC = () => {
             onClose={() => setShowSampleGallery(false)}
           />
         </Suspense>
+        </ModalErrorBoundary>
+      )}
+
+      {showMyProjectsModal && (
+        <ModalErrorBoundary
+          title="マイプロジェクト"
+          onClose={() => setShowMyProjectsModal(false)}
+        >
+          <Suspense fallback={null}>
+            <MyProjectsModal
+              activeProjectId={activeProjectId}
+              defaultProjectName={activeProjectName}
+              onSaveProject={handleSaveMyProject}
+              onLoadProject={handleLoadMyProject}
+              onClose={() => setShowMyProjectsModal(false)}
+            />
+          </Suspense>
         </ModalErrorBoundary>
       )}
 

@@ -1,4 +1,4 @@
-import type { BgmPreset } from '../audio/SoundManager';
+import { BGM_PRESET_IDS, type BgmPreset } from '../audio/SoundManager';
 import {
   ALL_BEHAVIOR_PACKS,
   BEHAVIOR_CATALOG,
@@ -110,7 +110,7 @@ const VALID_WIDGET_TYPES = new Set<UIWidgetType>([
   'minimap',
 ]);
 const VALID_SKY_PRESETS = new Set<SkyPreset>(['none', 'morning', 'day', 'sunset', 'night']);
-const VALID_BGM_PRESETS = new Set<BgmPreset>(['none', 'adventure', 'dungeon', 'chill']);
+const VALID_BGM_PRESETS = new Set<BgmPreset>(BGM_PRESET_IDS);
 const KNOWN_BEHAVIOR_MAP = new Map(BEHAVIOR_CATALOG.map((item) => [item.key, item]));
 const INTERNAL_COMPONENT_KEYS = new Set(['buildPiece']);
 

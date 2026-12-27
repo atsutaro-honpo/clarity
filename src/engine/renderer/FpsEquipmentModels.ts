@@ -128,6 +128,43 @@ export function buildFpsWeaponModel(slot: number, tier: number, isBuilding: bool
     return mergeStaticGroupByMaterial(g);
   }
 
+  if (slot === 10) {
+    // Voxel Diamond Pickaxe（木製ハンドル＋カーブしたダイヤのツルハシ刃）
+    const handle = mkBox(0.052, 0.56, 0.052, '#8b5a2b', 0, -0.06, -0.08, undefined, 0, 0.05, 0.82);
+    handle.rotation.x = -0.35;
+    // ヘッド中央
+    mkBox(0.075, 0.09, 0.075, '#0891b2', 0, 0.2, -0.17, '#06b6d4', 0.28, 0.35, 0.25);
+    // 左・右に伸びるダイヤ刃
+    const headL = mkBox(0.22, 0.07, 0.065, '#22d3ee', -0.13, 0.19, -0.17, '#22d3ee', 0.45, 0.4, 0.2);
+    headL.rotation.z = 0.26;
+    const tipL = mkBox(0.11, 0.052, 0.055, '#67e8f9', -0.25, 0.13, -0.17, '#67e8f9', 0.65, 0.45, 0.18);
+    tipL.rotation.z = 0.62;
+    const headR = mkBox(0.22, 0.07, 0.065, '#22d3ee', 0.13, 0.19, -0.17, '#22d3ee', 0.45, 0.4, 0.2);
+    headR.rotation.z = -0.26;
+    const tipR = mkBox(0.11, 0.052, 0.055, '#67e8f9', 0.25, 0.13, -0.17, '#67e8f9', 0.65, 0.45, 0.18);
+    tipR.rotation.z = -0.62;
+    return mergeStaticGroupByMaterial(g);
+  }
+
+  if (slot === 11) {
+    // Voxel Diamond Sword（グリップ・ガード・シアン発光ブレード）
+    const grip = mkBox(0.05, 0.18, 0.05, '#78350f', 0, -0.16, -0.02, undefined, 0, 0.08, 0.8);
+    grip.rotation.x = -0.28;
+    // ポメル＆クロスガード
+    const pommel = mkBox(0.076, 0.06, 0.076, '#facc15', 0, -0.25, 0.01, '#f59e0b', 0.3, 0.6, 0.28);
+    pommel.rotation.x = -0.28;
+    const guard = mkBox(0.26, 0.055, 0.075, '#1e293b', 0, -0.05, -0.06, '#0ea5e9', 0.22, 0.55, 0.3);
+    guard.rotation.x = -0.28;
+    // ブレード（芯＋シアン外刃＋切っ先）
+    const core = mkBox(0.082, 0.52, 0.032, '#0284c7', 0, 0.22, -0.14, '#38bdf8', 0.45, 0.5, 0.18);
+    core.rotation.x = -0.28;
+    const edge = mkBox(0.11, 0.46, 0.018, '#67e8f9', 0, 0.2, -0.135, '#67e8f9', 0.68, 0.45, 0.16);
+    edge.rotation.x = -0.28;
+    const tip = mkBox(0.066, 0.11, 0.022, '#e0f2fe', 0, 0.49, -0.215, '#7dd3fc', 0.9, 0.5, 0.15);
+    tip.rotation.x = -0.28;
+    return mergeStaticGroupByMaterial(g);
+  }
+
   if (slot === 2) {
     // Pump Shotgun（円筒バレル・チューブマガジン・ティアーポンプ）
     mkBox(0.11, 0.11, 0.42, '#334155', 0, 0, -0.08);

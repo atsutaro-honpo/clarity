@@ -1,4 +1,5 @@
 import { SoundManager } from '../audio/SoundManager';
+import { ProjectLevelManager } from './ProjectLevelManager';
 import { ParticleSystem } from '../fx/ParticleSystem';
 import type { CollisionEvent } from '../physics/Collision';
 import type { IPhysicsEngine } from '../physics/IPhysicsEngine';
@@ -193,8 +194,7 @@ export class GameEngine {
   private lastCoalesceTime = 0;
   private suppressHistory = false;
 
-  private levels: ProjectLevel[] = [];
-  private activeLevelId = '';
+  private readonly levelManager = new ProjectLevelManager();
 
   private hud: HudState = { ...DEFAULT_HUD };
   private selectedEntityId: string | null = null;
@@ -228,6 +228,7 @@ export class GameEngine {
   private readonly snapshotListeners = new Set<(snapshot: EngineSnapshot) => void>();
   private readonly variableListeners = new Set<(vars: Record<string, VariableValue>) => void>();
   private readonly consoleListeners = new Set<(logs: readonly ConsoleLogEntry[]) => void>();
+  private readonly pointerLockListeners = new Set<(locked: boolean) => void>();
   private readonly consoleLogs: ConsoleLogEntry[] = [];
   private nextConsoleLogId = 1;
   private static readonly MAX_CONSOLE_LOGS = 200;
@@ -375,6 +376,7 @@ export class GameEngine {
     this.variableListeners.clear();
     this.profileListeners.clear();
     this.consoleListeners.clear();
+    this.pointerLockListeners.clear();
   }
 
   private bindRendererCallbacks(): void {
@@ -445,6 +447,20 @@ export class GameEngine {
 
     this.renderer.onVoxelAction = (payload) => {
       this.handleVoxelAction(payload);
+    };
+
+    this.renderer.onFpsPointerLockChange = (locked) => {
+      if (
+        !locked &&
+        this.mode === 'play' &&
+        this.hud.phase === 'playing' &&
+        this.renderer.getCameraMode() === 'fps'
+      ) {
+        this.setPaused(true);
+      }
+      for (const listener of this.pointerLockListeners) {
+        listener(locked);
+      }
     };
 
     this.renderer.onSplinePointDragStart = (entityId) => {
@@ -523,6 +539,8 @@ export class GameEngine {
         speedMax: 5.5,
         spreadZ: 3,
       });
+      const prevFire = Number(this.scene.getVariable('weapon_fired_at') ?? 0);
+      this.scene.setVariable('weapon_fired_at', (Number.isFinite(prevFire) ? prevFire : 0) + 1);
       this.lastEntitySignature = this.computeEntitySignature();
       this.notifySnapshot();
       return;
@@ -580,6 +598,8 @@ export class GameEngine {
       );
       this.physics.syncBodies?.(this.scene);
       this.sound.playJump();
+      const prevFire = Number(this.scene.getVariable('weapon_fired_at') ?? 0);
+      this.scene.setVariable('weapon_fired_at', (Number.isFinite(prevFire) ? prevFire : 0) + 1);
       this.lastEntitySignature = this.computeEntitySignature();
       this.notifySnapshot();
     }
@@ -812,14 +832,7 @@ export class GameEngine {
 
     game.init(this.context);
     this.physics.syncBodies?.(this.scene);
-    this.levels = [
-      {
-        id: 'level_1',
-        name: 'Stage 1',
-        scene: this.scene.toJSON(),
-      },
-    ];
-    this.activeLevelId = 'level_1';
+    this.levelManager.resetWithInitialLevel(this.scene.toJSON(), 'Stage 1', 'level_1');
     this.lastEntitySignature = this.computeEntitySignature();
     this.notifyHud();
     this.notifySnapshot();
@@ -856,8 +869,8 @@ export class GameEngine {
     this.saveCurrentLevelToStore();
     this.prePlaySnapshot = this.scene.toJSON();
     this.prePlayHud = { ...this.hud };
-    this.prePlayActiveLevelId = this.activeLevelId;
-    this.prePlayLevels = structuredClone(this.levels);
+    this.prePlayActiveLevelId = this.levelManager.getActiveLevelId();
+    this.prePlayLevels = this.levelManager.cloneLevels();
     this.prePlayCameraMode = this.renderer.getCameraMode();
     this.mode = 'play';
     this.input.reset();
@@ -915,12 +928,11 @@ export class GameEngine {
     }
 
     if (this.prePlayLevels) {
-      this.levels = structuredClone(this.prePlayLevels);
+      this.levelManager.restoreLevels(this.prePlayLevels, this.prePlayActiveLevelId);
       this.prePlayLevels = null;
-    }
-
-    if (this.prePlayActiveLevelId) {
-      this.activeLevelId = this.prePlayActiveLevelId;
+      this.prePlayActiveLevelId = null;
+    } else if (this.prePlayActiveLevelId) {
+      this.levelManager.setActiveLevelId(this.prePlayActiveLevelId);
       this.prePlayActiveLevelId = null;
     }
 
@@ -971,7 +983,7 @@ export class GameEngine {
     this.sound.setBgmTempo(1.0, 1.0);
     this.renderer.setCameraPose?.(null);
 
-    const activeStoredLevel = this.levels.find((l) => l.id === this.activeLevelId);
+    const activeStoredLevel = this.levelManager.findLevel(this.levelManager.getActiveLevelId());
     const snapshotToRestore = this.prePlaySnapshot ?? activeStoredLevel?.scene;
 
     if (snapshotToRestore) {
@@ -1654,6 +1666,42 @@ export class GameEngine {
     this.notifySnapshot();
   }
 
+  setBgmVolume(volume: number): void {
+    this.sound.setBgmVolume(volume);
+  }
+
+  getBgmVolume(): number {
+    return this.sound.getBgmVolume();
+  }
+
+  setSfxVolume(volume: number): void {
+    this.sound.setSfxVolume(volume);
+  }
+
+  getSfxVolume(): number {
+    return this.sound.getSfxVolume();
+  }
+
+  setMouseSensitivity(scale: number): void {
+    this.renderer.setMouseSensitivity?.(scale);
+  }
+
+  getMouseSensitivity(): number {
+    return this.renderer.getMouseSensitivity?.() ?? 1.0;
+  }
+
+  onFpsPointerLockChange(listener: (locked: boolean) => void): () => void {
+    this.pointerLockListeners.add(listener);
+    return () => {
+      this.pointerLockListeners.delete(listener);
+    };
+  }
+
+  requestFpsPointerLock(): void {
+    this.setPaused(false);
+    this.renderer.requestFpsPointerLock?.();
+  }
+
   // --- ゲーム変数 ---
 
   setVariable(name: string, value: VariableValue): void {
@@ -2144,74 +2192,26 @@ export class GameEngine {
   // --- マルチシーン / プロジェクト管理 ---
 
   private saveCurrentLevelToStore(): void {
-    if (!this.activeLevelId) return;
-    const level = this.levels.find((l) => l.id === this.activeLevelId);
-    if (level) {
-      level.scene = this.scene.toJSON();
-    }
+    this.levelManager.saveActiveLevel(this.scene.toJSON());
   }
 
   addLevel(name?: string, initialScene?: SceneJSON): ProjectLevel {
     this.saveCurrentLevelToStore();
-    const id = generateEntityId('lvl');
-    const levelName = name?.trim() || `Stage ${this.levels.length + 1}`;
-    const sceneData: SceneJSON = initialScene
-      ? structuredClone(initialScene)
-      : {
-          version: 2,
-          environment: this.scene.getEnvironment(),
-          entities: [
-            {
-              id: generateEntityId(),
-              name: 'Base Ground',
-              tag: 'ground',
-              transform: {
-                x: 0,
-                y: -2,
-                z: 0,
-                rotationX: 0,
-                rotationY: 0,
-                rotationZ: 0,
-                scaleX: 1,
-                scaleY: 1,
-                scaleZ: 1,
-                width: 24,
-                height: 1,
-                depth: 10,
-              },
-              renderable: { type: 'box3d', color: '#334155' },
-              vx: 0,
-              vy: 0,
-              vz: 0,
-              gravityScale: 0,
-              isStatic: true,
-              isTrigger: false,
-            },
-          ],
-        };
-
-    const newLevel: ProjectLevel = { id, name: levelName, scene: sceneData };
-    this.levels.push(newLevel);
-    this.switchLevel(id, false);
+    const newLevel = this.levelManager.addLevel(name, this.scene.getEnvironment(), initialScene);
+    this.switchLevel(newLevel.id, false);
     return newLevel;
   }
 
   renameLevel(id: string, name: string): void {
-    const level = this.levels.find((l) => l.id === id);
-    if (!level || !name.trim()) return;
-    level.name = name.trim();
+    if (!this.levelManager.renameLevel(id, name)) return;
     this.notifySnapshot();
   }
 
   deleteLevel(id: string): boolean {
-    if (this.levels.length <= 1) return false;
-    const idx = this.levels.findIndex((l) => l.id === id);
-    if (idx === -1) return false;
-    this.levels.splice(idx, 1);
-    if (this.activeLevelId === id) {
-      const next = this.levels[Math.max(0, idx - 1)];
-      this.activeLevelId = '';
-      this.switchLevel(next.id, false);
+    const res = this.levelManager.deleteLevel(id);
+    if (!res.deleted) return false;
+    if (res.nextActiveId) {
+      this.switchLevel(res.nextActiveId, false);
     } else {
       this.notifySnapshot();
     }
@@ -2219,9 +2219,7 @@ export class GameEngine {
   }
 
   switchLevel(idOrName: string, carryVariables = false): boolean {
-    const target = this.levels.find(
-      (l) => l.id === idOrName || l.name === idOrName
-    );
+    const target = this.levelManager.findLevel(idOrName);
     if (!target) return false;
 
     const carriedVars = carryVariables ? this.scene.getVariables() : null;
@@ -2230,7 +2228,7 @@ export class GameEngine {
       this.saveCurrentLevelToStore();
     }
 
-    this.activeLevelId = target.id;
+    this.levelManager.setActiveLevelId(target.id);
     this.resetInterpolationState();
     this.clearSelectionState();
     this.particles.clear();
@@ -2254,13 +2252,7 @@ export class GameEngine {
     if (this.mode === 'edit') {
       this.saveCurrentLevelToStore();
     }
-    const project: ProjectJSON = {
-      format: 'blocka-project',
-      version: 1,
-      activeLevelId: this.activeLevelId || this.levels[0]?.id || 'level_1',
-      levels: structuredClone(this.levels),
-    };
-    return JSON.stringify(project, null, 2);
+    return JSON.stringify(this.levelManager.exportProject(), null, 2);
   }
 
   importProjectJSON(jsonText: string): void {
@@ -2274,15 +2266,7 @@ export class GameEngine {
       return;
     }
 
-    this.levels = parsed.levels.map((l, idx) => ({
-      id: l.id || `level_${idx + 1}`,
-      name: l.name || `Stage ${idx + 1}`,
-      scene: structuredClone(l.scene),
-    }));
-
-    const startId =
-      this.levels.find((l) => l.id === parsed.activeLevelId)?.id ?? this.levels[0].id;
-    this.activeLevelId = '';
+    const startId = this.levelManager.loadProject(parsed as ProjectJSON);
     this.history.clear();
     this.switchLevel(startId, false);
   }
@@ -2354,8 +2338,8 @@ export class GameEngine {
       uiWidgets: this.scene.getUIWidgets(),
       prefabs: this.scene.getPrefabs(),
       variables: this.scene.getVariables(),
-      levels: this.levels.map((l) => ({ id: l.id, name: l.name })),
-      activeLevelId: this.activeLevelId,
+      levels: this.levelManager.getLevelSummaries(),
+      activeLevelId: this.levelManager.getActiveLevelId(),
       history: this.history.getState(),
       cameraMode: this.renderer.getCameraMode(),
       gizmoMode: this.renderer.getGizmoMode(),

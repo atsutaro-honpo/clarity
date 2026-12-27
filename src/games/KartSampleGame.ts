@@ -81,28 +81,34 @@ const COIN_GROUPS: ReadonlyArray<readonly [number, number]> = [
 ];
 
 export const KART_CONTROLLER_SCRIPT = `# === Clarity Kart GP (Python 3 / Pyodide + SplinePath + UIWidget) ===
+# 役割: 12台レースの走行物理・ドリフトMT・アイテム・AI・カメラ・HUD を一括制御
+# 改造ヒント:
+#   - 最高速や加速を変える → CONFIG["base_top_speed"] / CONFIG["accel_rate"]
+#   - 周回数を変える → CONFIG["total_laps"]
+#   - ドリフト溜め時間・MT威力 → drift_times / mt_durations / mt_powers
 import json
 import math
 import random
 
+# レース全体で使うチューニング定数（ここを書き換えるだけで走りが激変！）
 CONFIG = {
-    "total_laps": 3,
-    "base_top_speed": 34.0,
-    "coin_speed_bonus": 0.45,
-    "accel_rate": 24.0,
-    "brake_rate": 32.0,
-    "coast_drag": 11.0,
-    "gravity": -36.0,
-    "hop_impulse": 7.4,
-    "jump_ramp_impulse": 14.5,
-    "road_half_width": 9.5,
-    "fall_half_width": 18.0,
-    "kart_radius": 1.15,
-    "drift_times": [0.65, 1.45, 2.45],
-    "mt_durations": [0.0, 0.65, 1.15, 1.75],
-    "mt_powers": [0.0, 9.5, 13.0, 16.5],
-    "final_lap_tempo": 1.25,
-    "final_lap_pitch": 1.122,
+    "total_laps": 3,               # ゴールまでの周回数
+    "base_top_speed": 34.0,        # 基本の最高速度（m/s）
+    "coin_speed_bonus": 0.45,      # コイン1枚あたりの最高速ボーナス
+    "accel_rate": 24.0,            # 加速度
+    "brake_rate": 32.0,            # ブレーキ力
+    "coast_drag": 11.0,            # アクセルを離したときの減速
+    "gravity": -36.0,              # ジャンプ時の重力加速度
+    "hop_impulse": 7.4,            # ドリフト開始ホップの強さ
+    "jump_ramp_impulse": 14.5,     # ジャンプ台での飛び出し力
+    "road_half_width": 9.5,        # 舗装路面の半幅（m）
+    "fall_half_width": 18.0,       # 落下レスキュー判定の半幅（m）
+    "kart_radius": 1.15,           # カート同士の当たり判定半径
+    "drift_times": [0.65, 1.45, 2.45],   # Lv1(青) / Lv2(橙) / Lv3(紫) までの秒数
+    "mt_durations": [0.0, 0.65, 1.15, 1.75],  # 各段階ミニターボの持続秒数
+    "mt_powers": [0.0, 9.5, 13.0, 16.5],      # 各段階ミニターボの速度上乗せ
+    "final_lap_tempo": 1.25,       # ファイナルラップの BGM 速度倍率
+    "final_lap_pitch": 1.122,      # ファイナルラップの BGM ピッチ倍率
 }
 
 CONTROL_POINTS = json.loads(r'''${JSON.stringify(KART_CONTROL_POINTS)}''')
@@ -121,6 +127,7 @@ ITEM_META = {
 }
 ALL_ITEMS = list(ITEM_META.keys())
 
+# カートの向き (yaw) と路面の法線 (up) から、坂道に沿った前方向ベクトルを求める
 def get_fwd(k):
     hx = -math.sin(k.yaw)
     hz = -math.cos(k.yaw)
@@ -134,6 +141,7 @@ def get_fwd(k):
 def wrap_angle(a):
     return ((a + math.pi) % (math.pi * 2.0)) - math.pi
 
+# 現在の順位に応じてアイテムを抽選する（下位ほどスターやトゲゾーが出やすい逆転仕様）
 def roll_item(rank):
     r = random.random()
     if rank <= 1:
@@ -196,6 +204,7 @@ def spin_out(k, dur, state):
     k.drift_level = 0
     drop_coins(k, 3, state)
 
+# レース開始時に1回だけ呼ばれ、コースのスプライン・ギミック・12台のスタート位置を構築する
 def on_start(self, ctx, state):
     track = SplinePath(CONTROL_POINTS, closed=True, segments=180)
     state.track = track
@@ -256,7 +265,7 @@ def on_start(self, ctx, state):
             s=start_s, lat=start_lat, lap=1, max_cp=0,
             progress=start_s - track.totalLength, rank=i + 1,
             finished=False, finish_time=0.0,
-            is_drifting=False, drift_dir=0, drift_charge=0.0, drift_level=0,
+            is_drifting=False, drift_dir=0, drift_charge=0.0, drift_level=0, last_mt_level=0,
             boost_timer=0.0, boost_power=0.0, trick_timer=0.0, trick_ready=False,
             spin_timer=0.0, spin_cd=0.0, star_timer=0.0, spin_out_timer=0.0,
             invuln_timer=0.0, stall_timer=0.0, lakitu_timer=0.0, lakitu_grace=0.0,
@@ -292,10 +301,14 @@ def on_start(self, ctx, state):
         ux=p.up_x, uy=p.up_y, uz=p.up_z,
         fov=54.0,
     )
+    ctx.set_variable("kart_course_id", "riviera_gp")
+    ctx.set_variable("kart_finish_time", 0)
     ctx.sound.set_bgm_tempo(1.0, 1.0)
 
+# 毎フレーム呼ばれるレースメインループ（入力 → 物理 → 判定 → 演出 → カメラ → HUD）
 def on_update(self, ctx, dt, collisions, state):
     dt = float(dt)
+    # タブ切替直後など異常な dt を安全な 60FPS 値に補正
     if not math.isfinite(dt) or dt < 0.0 or dt > 0.1:
         dt = 1.0 / 60.0
     state.ctx_ref = ctx
@@ -306,6 +319,7 @@ def on_update(self, ctx, dt, collisions, state):
         if state.banner_t == 0:
             state.banner = ""
 
+    # --- 1) プレイヤー入力（キーボード＋タッチ仮想スティック）を取得 ---
     brake = 1.0 if ctx.input.is_any_down(["KeyS", "ArrowDown"]) else 0.0
     manual_throttle = 1.0 if ctx.input.is_any_down(["KeyW", "ArrowUp"]) else 0.0
     auto_throttle = 1.0 if ctx.input.get_axis("auto_accel") > 0.5 else 0.0
@@ -334,6 +348,7 @@ def on_update(self, ctx, dt, collisions, state):
         look_back=ctx.input.is_any_down(["KeyC", "KeyV"]),
     )
 
+    # --- 2) カウントダウン（3→2→1→GO!!）＆ロケットスタート／エンスト判定 ---
     if state.race_state == "countdown":
         state.countdown = max(0.0, state.countdown - dt)
         sec = math.ceil(state.countdown)
@@ -373,6 +388,7 @@ def on_update(self, ctx, dt, collisions, state):
                         ctx.sound.play_tone(523 if great else 440, 880 if great else 660, 0.24, "sawtooth", 0.16)
                         if great:
                             ctx.shake_camera(0.35, 0.25)
+    # --- 3) レース本編（AI操舵・ドリフト・ミニターボ・速度更新） ---
     else:
         state.race_time += dt
         inputs_by_id = {}
@@ -438,6 +454,8 @@ def on_update(self, ctx, dt, collisions, state):
             inputs_by_id[k.id] = inp
 
             k.boost_timer = max(0.0, k.boost_timer - dt)
+            if k.boost_timer <= 0.0:
+                k.last_mt_level = 0
             k.trick_timer = max(0.0, k.trick_timer - dt)
             k.spin_timer = max(0.0, k.spin_timer - dt)
             k.spin_cd = max(0.0, k.spin_cd - dt)
@@ -503,8 +521,16 @@ def on_update(self, ctx, dt, collisions, state):
                     if k.drift_level > 0:
                         k.boost_timer = max(k.boost_timer, CONFIG["mt_durations"][k.drift_level])
                         k.boost_power = max(k.boost_power, CONFIG["mt_powers"][k.drift_level])
+                        k.last_mt_level = k.drift_level
                         if k.is_player:
-                            ctx.sound.play_tone(320, 880, 0.22, "sawtooth", 0.13)
+                            mt_labels = {
+                                1: ("💙 MINI-TURBO!", 0.85),
+                                2: ("🧡 SUPER MINI-TURBO!", 1.05),
+                                3: ("💜 ULTRA MINI-TURBO!", 1.25),
+                            }
+                            b_text, b_dur = mt_labels.get(k.drift_level, ("MINI-TURBO!", 0.85))
+                            set_banner(state, b_text, b_dur)
+                            ctx.sound.play_tone(320 + k.drift_level * 90, 880 + k.drift_level * 120, 0.22, "sawtooth", 0.13)
                     k.is_drifting = False
                     k.drift_dir = 0
                     k.drift_charge = 0.0
@@ -735,6 +761,7 @@ def on_update(self, ctx, dt, collisions, state):
                 k.finish_time = state.race_time
                 if k.is_player and state.race_state != "finished":
                     state.race_state = "finished"
+                    ctx.set_variable("kart_finish_time", round(state.race_time, 2))
                     if k.rank <= 3:
                         ctx.sound.play_clear()
                     score = max(0, (len(RACERS) - k.rank + 1) * 100 + k.coins * 10)
@@ -1181,14 +1208,17 @@ def on_update(self, ctx, dt, collisions, state):
                 if k.drift_level > 0:
                     ctx.particles.emit({
                         "x": k.x - fx * 1.1 + rx * (k.drift_dir * 0.7), "y": k.y - 0.22, "z": k.z - fz * 1.1 + rz * (k.drift_dir * 0.7),
-                        "count": 3, "color": s_col,
-                        "speedMin": 2.5, "speedMax": 6.0, "size": 0.26, "life": 0.28, "spreadZ": 2.8,
+                        "count": 3 if k.drift_level == 1 else (5 if k.drift_level == 2 else 7),
+                        "color": s_col,
+                        "speedMin": 2.5, "speedMax": 6.0, "size": 0.26 + k.drift_level * 0.03, "life": 0.28, "spreadZ": 2.8,
                     })
             if near_player and (k.boost_timer > 0 or k.spin_timer > 0) and random.random() < (0.75 if k.is_player else 0.35):
-                # ツインマフラーからの噴射炎
+                # ツインマフラーからの噴射炎（ドリフトMT段階と色同期: 青→橙→紫）
+                mt_lvl = getattr(k, "last_mt_level", 0)
+                flame_col = "#c084fc" if mt_lvl == 3 else ("#fb923c" if mt_lvl == 2 else ("#38bdf8" if mt_lvl == 1 else "#fb923c"))
                 ctx.particles.emit({
                     "x": k.x - fx * 1.45, "y": k.y + 0.15, "z": k.z - fz * 1.45,
-                    "count": 3, "color": "#fb923c" if k.drift_level < 3 else "#38bdf8",
+                    "count": 3, "color": flame_col,
                     "speedMin": 2.0, "speedMax": 5.5, "size": 0.34, "life": 0.24, "spreadZ": 2.0,
                 })
             if near_player and k.star_timer > 0 and random.random() < 0.7:
@@ -1242,6 +1272,7 @@ def on_update(self, ctx, dt, collisions, state):
         "fov": cam.fov,
     })
 
+    # --- 4) 汎用 UIWidget 変数へ同期（アイテム・速度・ドリフト・順位・ラップ） ---
     # 汎用 UIWidget 変数同期
     state.hud_t += dt
     if state.hud_t >= 0.08:
@@ -1254,7 +1285,17 @@ def on_update(self, ctx, dt, collisions, state):
         ctx.set_variable("kart_coins", f"🪙 {player.coins} / 10")
         ctx.set_variable("kart_speed", f"{round(max(0.0, player.speed) * 3.6)} km/h")
         ctx.set_variable("kart_drift", player.drift_level)
-        status = "★ STAR" if player.star_timer > 0 else ("⚡ ANTI-GRAVITY" if player.in_anti_grav else ("🔥 BOOST" if player.boost_timer > 0 else ""))
+        if player.star_timer > 0:
+            status = "★ STAR"
+        elif player.in_anti_grav:
+            status = "⚡ ANTI-GRAVITY"
+        elif player.is_drifting and player.drift_level > 0:
+            status = "💜 UMT Lv3" if player.drift_level == 3 else ("🧡 SMT Lv2" if player.drift_level == 2 else "💙 MT Lv1")
+        elif player.boost_timer > 0:
+            mt_lvl = getattr(player, "last_mt_level", 0)
+            status = "💜 ULTRA BOOST!" if mt_lvl == 3 else ("🧡 SUPER BOOST!" if mt_lvl == 2 else ("💙 MINI BOOST!" if mt_lvl == 1 else "🔥 BOOST"))
+        else:
+            status = ""
         ctx.set_variable("kart_status", status)
         lap_disp = min(CONFIG["total_laps"], player.lap)
         ctx.set_variable("kart_lap", f"LAP {lap_disp} / {CONFIG['total_laps']}")
@@ -1943,7 +1984,8 @@ export function createKartGrandPrixScene(): SceneJSON {
     createUIWidget({ type: 'bar', label: 'DRIFT MT', bindVariable: 'kart_drift', maxValue: 3, currentValue: 0, x: 2, y: 88, color: '#38bdf8', textColor: '#e2e8f0' }),
     createUIWidget({ type: 'label', label: '', bindVariable: 'kart_status', x: 16, y: 81, color: '#1e3a5f', textColor: '#7dd3fc', fontSize: 13 }),
     createUIWidget({ type: 'label', label: '', bindVariable: 'kart_lap', x: 82, y: 10, color: 'rgba(15,23,42,0.85)', textColor: '#38bdf8', fontSize: 17 }),
-    createUIWidget({ type: 'minimap', label: 'Course Map', x: 82, y: 17, color: 'rgba(15,23,42,0.82)', trackTag: 'road', playerTag: 'player', markerTag: 'ai_kart' }),
+    createUIWidget({ type: 'label', label: '', bindVariable: 'kart_best_hud', x: 82, y: 15, color: 'rgba(15,23,42,0.82)', textColor: '#fde047', fontSize: 13 }),
+    createUIWidget({ type: 'minimap', label: 'Course Map', x: 82, y: 21, color: 'rgba(15,23,42,0.82)', trackTag: 'road', playerTag: 'player', markerTag: 'ai_kart' }),
     createUIWidget({ type: 'label', label: '', bindVariable: 'kart_rank', x: 82, y: 82, color: 'rgba(15,23,42,0.88)', textColor: '#facc15', fontSize: 28 }),
     createUIWidget({ type: 'label', label: '', bindVariable: 'kart_banner', x: 42, y: 26, color: 'rgba(15,23,42,0.74)', textColor: '#facc15', fontSize: 28 }),
   ];
@@ -1954,7 +1996,7 @@ export function createKartGrandPrixScene(): SceneJSON {
       ...DEFAULT_ENVIRONMENT,
       backgroundColor: '#38bdf8',
       skyPreset: 'day',
-      bgmPreset: 'adventure',
+      bgmPreset: 'kart',
       fogEnabled: true,
       fogColor: '#bae6fd',
       fogNear: 155,
@@ -1972,6 +2014,9 @@ export function createKartGrandPrixScene(): SceneJSON {
       kart_drift: 0,
       kart_status: '',
       kart_lap: 'LAP 1 / 3',
+      kart_best_hud: '🏆 BEST --:--.--',
+      kart_course_id: 'riviera_gp',
+      kart_finish_time: 0,
       kart_rank: '12th / 12',
       kart_banner: '',
     },

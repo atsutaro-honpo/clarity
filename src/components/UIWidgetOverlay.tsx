@@ -38,7 +38,16 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
     onSelectVoxelBlock,
   }) => {
     const hitmarkerAt = Number(variables.hitmarker_at ?? 0);
+    const hitDamage = Number(variables.hit_damage ?? 0);
+    const hitDamageShield = Boolean(variables.hit_damage_shield);
+    const hitDamageDefeated = Boolean(variables.hit_damage_defeated);
+    const playerHurtAt = Number(variables.player_hurt_at ?? 0);
+    const playerHurtDir = String(variables.player_hurt_dir ?? 'all');
+    const isUnderwater = mode === 'play' && variables.player_underwater === true;
+
     const [hitActive, setHitActive] = useState(false);
+    const [damagePopupActive, setDamagePopupActive] = useState(false);
+    const [hurtActive, setHurtActive] = useState(false);
 
     useEffect(() => {
       if (!Number.isFinite(hitmarkerAt) || hitmarkerAt <= 0) {
@@ -55,12 +64,118 @@ export const UIWidgetOverlay: React.FC<UIWidgetOverlayProps> = React.memo(
       return () => window.clearTimeout(timer);
     }, [hitmarkerAt]);
 
+    useEffect(() => {
+      if (mode !== 'play' || !Number.isFinite(hitmarkerAt) || hitmarkerAt <= 0 || hitDamage <= 0) {
+        setDamagePopupActive(false);
+        return;
+      }
+      const remaining = 520 - (Date.now() - hitmarkerAt);
+      if (remaining <= 0) {
+        setDamagePopupActive(false);
+        return;
+      }
+      setDamagePopupActive(true);
+      const timer = window.setTimeout(() => setDamagePopupActive(false), remaining);
+      return () => window.clearTimeout(timer);
+    }, [hitmarkerAt, hitDamage, mode]);
+
+    useEffect(() => {
+      if (mode !== 'play' || !Number.isFinite(playerHurtAt) || playerHurtAt <= 0) {
+        setHurtActive(false);
+        return;
+      }
+      const remaining = 450 - (Date.now() - playerHurtAt);
+      if (remaining <= 0) {
+        setHurtActive(false);
+        return;
+      }
+      setHurtActive(true);
+      const timer = window.setTimeout(() => setHurtActive(false), remaining);
+      return () => window.clearTimeout(timer);
+    }, [playerHurtAt, mode]);
+
+    const hurtGradient =
+      playerHurtDir === 'front'
+        ? 'linear-gradient(to bottom, rgba(239,68,68,0.52) 0%, rgba(239,68,68,0) 38%)'
+        : playerHurtDir === 'back'
+          ? 'linear-gradient(to top, rgba(239,68,68,0.52) 0%, rgba(239,68,68,0) 38%)'
+          : playerHurtDir === 'left'
+            ? 'linear-gradient(to right, rgba(239,68,68,0.52) 0%, rgba(239,68,68,0) 35%)'
+            : playerHurtDir === 'right'
+              ? 'linear-gradient(to left, rgba(239,68,68,0.52) 0%, rgba(239,68,68,0) 35%)'
+              : 'radial-gradient(circle, rgba(239,68,68,0) 48%, rgba(239,68,68,0.48) 100%)';
+
     const buildModeRaw = String(variables.build_mode ?? 'combat');
     const isBuilding =
       buildModeRaw === 'wall' || buildModeRaw === 'floor' || buildModeRaw === 'ramp';
 
     return (
       <>
+        {isUnderwater && (
+          <div
+            data-testid="underwater-overlay"
+            style={{
+              position: 'absolute',
+              inset: 0,
+              pointerEvents: 'none',
+              background:
+                'radial-gradient(circle, rgba(14,116,144,0.28) 35%, rgba(8,47,73,0.56) 100%)',
+              backdropFilter: 'blur(1px)',
+              zIndex: 4,
+            }}
+          >
+            <div
+              style={{
+                position: 'absolute',
+                top: 56,
+                left: '50%',
+                transform: 'translateX(-50%)',
+                padding: '4px 12px',
+                borderRadius: 999,
+                background: 'rgba(8, 47, 73, 0.8)',
+                border: '1px solid rgba(56, 189, 248, 0.55)',
+                color: '#bae6fd',
+                fontSize: 12,
+                fontWeight: 700,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              🌊 水中 — Space で浮上
+            </div>
+          </div>
+        )}
+        {hurtActive && mode === 'play' && (
+          <div
+            data-testid="hurt-vignette"
+            style={{
+              position: 'absolute',
+              inset: 0,
+              pointerEvents: 'none',
+              background: hurtGradient,
+              zIndex: 5,
+            }}
+          />
+        )}
+        {damagePopupActive && mode === 'play' && hitDamage > 0 && (
+          <div
+            data-testid="damage-popup"
+            style={{
+              position: 'absolute',
+              left: '50%',
+              top: '46%',
+              transform: 'translate(14px, -18px)',
+              pointerEvents: 'none',
+              fontSize: hitDamageDefeated ? 22 : 18,
+              fontWeight: 900,
+              color: hitDamageShield ? '#38bdf8' : hitDamageDefeated ? '#f87171' : '#fde047',
+              textShadow: '0 2px 4px rgba(0,0,0,0.92), 0 0 8px rgba(0,0,0,0.65)',
+              letterSpacing: 0.4,
+              zIndex: 7,
+            }}
+          >
+            {hitDamageDefeated ? '💥 ' : ''}-{Math.round(hitDamage)}
+          </div>
+        )}
         {widgets.map((w) => {
           if (w.type === 'crosshair') {
             if (mode !== 'play') return null;

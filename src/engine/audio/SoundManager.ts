@@ -1,5 +1,26 @@
-export type BgmPreset = 'none' | 'adventure' | 'dungeon' | 'chill';
+export type BgmPreset =
+  | 'none'
+  | 'adventure'
+  | 'dungeon'
+  | 'chill'
+  | 'craft'
+  | 'royale'
+  | 'kart'
+  | 'highlands';
 export type SfxSlot = 'jump' | 'coin' | 'hit' | 'clear' | 'gameover';
+
+export const BGM_PRESET_OPTIONS: ReadonlyArray<{ id: BgmPreset; label: string }> = [
+  { id: 'none', label: 'None (無音)' },
+  { id: 'adventure', label: 'Adventure (8-bit 冒険)' },
+  { id: 'dungeon', label: 'Dungeon (ダンジョン)' },
+  { id: 'chill', label: 'Chill (チル・環境音)' },
+  { id: 'craft', label: 'BlockaCraft (のどかなボクセル冒険)' },
+  { id: 'royale', label: 'Blocka Royale (緊迫シンセ・バトル)' },
+  { id: 'kart', label: 'Blocka Kart GP (爽快リゾートレース)' },
+  { id: 'highlands', label: 'Highlands (壮大オープンワールド)' },
+];
+
+export const BGM_PRESET_IDS: readonly BgmPreset[] = BGM_PRESET_OPTIONS.map((o) => o.id);
 
 export interface Vec3Like {
   x: number;
@@ -7,7 +28,19 @@ export interface Vec3Like {
   z: number;
 }
 
-const BGM_PATTERNS: Record<Exclude<BgmPreset, 'none'>, { tempoMs: number; melody: number[]; bass: number[]; wave: OscillatorType }> = {
+interface BgmPattern {
+  tempoMs: number;
+  wave: OscillatorType;
+  melody: number[];
+  bass: number[];
+  bassWave?: OscillatorType;
+  harmony?: number[];
+  harmonyWave?: OscillatorType;
+  kick?: number[];
+  hat?: number[];
+}
+
+const BGM_PATTERNS: Record<Exclude<BgmPreset, 'none'>, BgmPattern> = {
   adventure: {
     tempoMs: 180,
     wave: 'triangle',
@@ -26,6 +59,111 @@ const BGM_PATTERNS: Record<Exclude<BgmPreset, 'none'>, { tempoMs: number; melody
     melody: [392.0, 440.0, 523.25, 659.25, 523.25, 440.0, 392.0, 329.63],
     bass: [130.81, 0, 0, 164.81, 146.83, 0, 0, 196.0],
   },
+  // BlockaCraft: のどかな C major → Am → F → G のボクセル探索BGM
+  craft: {
+    tempoMs: 240,
+    wave: 'sine',
+    bassWave: 'triangle',
+    harmonyWave: 'triangle',
+    melody: [
+      523.25, 0, 659.25, 587.33, 523.25, 0, 392.0, 0,
+      440.0, 0, 523.25, 659.25, 587.33, 0, 493.88, 0,
+      523.25, 0, 698.46, 659.25, 587.33, 0, 523.25, 0,
+      493.88, 523.25, 587.33, 0, 392.0, 0, 0, 0,
+    ],
+    harmony: [
+      329.63, 0, 0, 392.0, 0, 0, 329.63, 0,
+      261.63, 0, 0, 329.63, 0, 0, 293.66, 0,
+      349.23, 0, 0, 440.0, 0, 0, 349.23, 0,
+      293.66, 0, 392.0, 0, 246.94, 0, 0, 0,
+    ],
+    bass: [
+      130.81, 0, 0, 0, 196.0, 0, 0, 0,
+      110.0, 0, 0, 0, 164.81, 0, 0, 0,
+      174.61, 0, 0, 0, 130.81, 0, 0, 0,
+      196.0, 0, 0, 0, 146.83, 0, 196.0, 0,
+    ],
+  },
+  // Blocka Royale: 緊迫感のある D minor シンセウェーブ・バトルBGM
+  royale: {
+    tempoMs: 140,
+    wave: 'square',
+    bassWave: 'sawtooth',
+    harmonyWave: 'triangle',
+    melody: [
+      587.33, 0, 587.33, 698.46, 659.25, 0, 523.25, 0,
+      440.0, 0, 523.25, 587.33, 659.25, 0, 587.33, 0,
+      698.46, 0, 783.99, 698.46, 659.25, 0, 587.33, 523.25,
+      440.0, 0, 440.0, 523.25, 587.33, 0, 0, 0,
+    ],
+    harmony: [
+      293.66, 349.23, 440.0, 349.23, 293.66, 349.23, 440.0, 349.23,
+      261.63, 329.63, 392.0, 329.63, 261.63, 329.63, 392.0, 329.63,
+      233.08, 293.66, 349.23, 293.66, 233.08, 293.66, 349.23, 293.66,
+      220.0, 261.63, 329.63, 261.63, 220.0, 277.18, 329.63, 0,
+    ],
+    bass: [
+      73.42, 73.42, 146.83, 73.42, 73.42, 73.42, 146.83, 73.42,
+      65.41, 65.41, 130.81, 65.41, 65.41, 65.41, 130.81, 65.41,
+      58.27, 58.27, 116.54, 58.27, 58.27, 58.27, 116.54, 58.27,
+      55.0, 55.0, 110.0, 55.0, 55.0, 65.41, 73.42, 0,
+    ],
+    kick: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0],
+    hat: [0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1],
+  },
+  // Blocka Kart GP: 爽快でアップテンポな G major リゾートレースBGM
+  kart: {
+    tempoMs: 128,
+    wave: 'triangle',
+    bassWave: 'triangle',
+    harmonyWave: 'square',
+    melody: [
+      783.99, 880.0, 987.77, 0, 783.99, 0, 659.25, 0,
+      739.99, 783.99, 880.0, 0, 987.77, 0, 783.99, 0,
+      659.25, 783.99, 1046.5, 0, 987.77, 880.0, 783.99, 0,
+      739.99, 0, 880.0, 987.77, 1174.66, 0, 987.77, 0,
+    ],
+    harmony: [
+      392.0, 0, 493.88, 0, 392.0, 0, 493.88, 0,
+      329.63, 0, 392.0, 0, 493.88, 0, 392.0, 0,
+      329.63, 0, 523.25, 0, 392.0, 0, 523.25, 0,
+      293.66, 0, 440.0, 0, 587.33, 0, 493.88, 0,
+    ],
+    bass: [
+      196.0, 0, 98.0, 196.0, 196.0, 0, 146.83, 0,
+      164.81, 0, 82.41, 164.81, 164.81, 0, 123.47, 0,
+      130.81, 0, 261.63, 130.81, 196.0, 0, 130.81, 0,
+      146.83, 0, 220.0, 146.83, 196.0, 185.0, 146.83, 0,
+    ],
+    kick: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0],
+    hat: [1, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1],
+  },
+  // Highlands: 壮大な F major → Dm → Bb → C のオープンワールド冒険BGM
+  highlands: {
+    tempoMs: 205,
+    wave: 'triangle',
+    bassWave: 'triangle',
+    harmonyWave: 'sine',
+    melody: [
+      349.23, 0, 523.25, 0, 587.33, 523.25, 440.0, 0,
+      440.0, 0, 523.25, 0, 698.46, 0, 659.25, 0,
+      587.33, 0, 698.46, 0, 783.99, 698.46, 587.33, 0,
+      523.25, 587.33, 659.25, 0, 523.25, 0, 0, 0,
+    ],
+    harmony: [
+      261.63, 0, 349.23, 0, 261.63, 0, 349.23, 0,
+      220.0, 0, 293.66, 0, 220.0, 0, 293.66, 0,
+      233.08, 0, 349.23, 0, 233.08, 0, 349.23, 0,
+      261.63, 0, 392.0, 0, 261.63, 0, 349.23, 0,
+    ],
+    bass: [
+      174.61, 0, 0, 130.81, 174.61, 0, 0, 0,
+      146.83, 0, 0, 110.0, 146.83, 0, 0, 0,
+      116.54, 0, 0, 174.61, 116.54, 0, 0, 0,
+      130.81, 0, 196.0, 0, 130.81, 0, 174.61, 0,
+    ],
+    kick: [1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0],
+  },
 };
 
 export class SoundManager {
@@ -34,6 +172,7 @@ export class SoundManager {
   private muted = false;
   private masterVolume = 0.8;
   private bgmVolume = 0.35;
+  private sfxVolume = 1.0;
   private bgmPreset: BgmPreset = 'none';
   private bgmTempoRate = 1.0;
   private bgmPitchMul = 1.0;
@@ -84,6 +223,23 @@ export class SoundManager {
 
   getMasterVolume(): number {
     return this.masterVolume;
+  }
+
+  setBgmVolume(volume: number): void {
+    this.bgmVolume = Math.max(0, Math.min(1, Number.isFinite(volume) ? volume : 0.35));
+    this.syncMasterGain();
+  }
+
+  getBgmVolume(): number {
+    return this.bgmVolume;
+  }
+
+  setSfxVolume(volume: number): void {
+    this.sfxVolume = Math.max(0, Math.min(1, Number.isFinite(volume) ? volume : 1.0));
+  }
+
+  getSfxVolume(): number {
+    return this.sfxVolume;
   }
 
   private syncMasterGain(): void {
@@ -183,7 +339,14 @@ export class SoundManager {
       try {
         const src = this.ctx.createBufferSource();
         src.buffer = cached;
-        src.connect(this.masterGain);
+        if (Math.abs(this.sfxVolume - 1.0) > 0.001) {
+          const sfxGain = this.ctx.createGain();
+          sfxGain.gain.value = this.sfxVolume;
+          src.connect(sfxGain);
+          sfxGain.connect(this.masterGain);
+        } else {
+          src.connect(this.masterGain);
+        }
         src.start(0);
         return true;
       } catch {
@@ -198,7 +361,7 @@ export class SoundManager {
     if (typeof Audio !== 'undefined') {
       try {
         const el = new Audio(url);
-        el.volume = Math.max(0, Math.min(1, this.masterVolume));
+        el.volume = Math.max(0, Math.min(1, this.masterVolume * this.sfxVolume));
         void el.play().catch(() => {});
         return true;
       } catch {
@@ -222,6 +385,18 @@ export class SoundManager {
   }
 
   public playTone(
+    freqStart: number,
+    freqEnd: number,
+    duration: number,
+    type: OscillatorType = 'square',
+    volume = 0.14,
+    delay = 0,
+    pan = 0
+  ): void {
+    this.playToneInternal(freqStart, freqEnd, duration, type, volume * this.sfxVolume, delay, pan);
+  }
+
+  private playToneInternal(
     freqStart: number,
     freqEnd: number,
     duration: number,
@@ -320,21 +495,44 @@ export class SoundManager {
       clearInterval(this.bgmTimer);
       this.bgmTimer = null;
     }
-    const pattern = BGM_PATTERNS[preset];
+    const pattern = BGM_PATTERNS[preset] ?? BGM_PATTERNS.adventure;
     const intervalMs = Math.max(55, Math.round(pattern.tempoMs / this.bgmTempoRate));
 
     this.bgmTimer = setInterval(() => {
       if (this.muted) return;
-      const idx = this.bgmStep % pattern.melody.length;
-      const melFreq = pattern.melody[idx] * this.bgmPitchMul;
-      const bassFreq = pattern.bass[idx] * this.bgmPitchMul;
+      const melFreq = pattern.melody[this.bgmStep % pattern.melody.length] * this.bgmPitchMul;
+      const bassFreq = pattern.bass[this.bgmStep % pattern.bass.length] * this.bgmPitchMul;
       const noteDur = (intervalMs / 1000) * 0.82;
 
       if (melFreq > 0) {
-        this.playTone(melFreq, melFreq, noteDur, pattern.wave, 0.08 * this.bgmVolume);
+        this.playToneInternal(melFreq, melFreq, noteDur, pattern.wave, 0.08 * this.bgmVolume);
       }
       if (bassFreq > 0) {
-        this.playTone(bassFreq, bassFreq, noteDur, 'triangle', 0.1 * this.bgmVolume);
+        this.playToneInternal(
+          bassFreq,
+          bassFreq,
+          noteDur,
+          pattern.bassWave ?? 'triangle',
+          0.1 * this.bgmVolume
+        );
+      }
+      if (pattern.harmony && pattern.harmony.length > 0) {
+        const harmFreq = pattern.harmony[this.bgmStep % pattern.harmony.length] * this.bgmPitchMul;
+        if (harmFreq > 0) {
+          this.playToneInternal(
+            harmFreq,
+            harmFreq,
+            noteDur * 0.9,
+            pattern.harmonyWave ?? 'sine',
+            0.045 * this.bgmVolume
+          );
+        }
+      }
+      if (pattern.kick && pattern.kick[this.bgmStep % pattern.kick.length]) {
+        this.playToneInternal(115, 40, 0.085, 'sine', 0.11 * this.bgmVolume);
+      }
+      if (pattern.hat && pattern.hat[this.bgmStep % pattern.hat.length]) {
+        this.playToneInternal(5200, 2800, 0.024, 'triangle', 0.025 * this.bgmVolume);
       }
       this.bgmStep++;
     }, intervalMs);

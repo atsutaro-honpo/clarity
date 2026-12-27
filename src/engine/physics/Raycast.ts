@@ -328,7 +328,7 @@ export function raycastScene(
     if (excludeTriggers && entity.isTrigger) continue;
     if (tagSet && !tagSet.has(entity.tag)) continue;
 
-    let hit: { distance: number; normal: Vec3 } | null = null;
+    let hit: { distance: number; normal: Vec3 } | null;
     if (entity.renderable.type === 'terrain3d') {
       hit = intersectRayTerrain(origin.x, origin.y, origin.z, dx, dy, dz, entity, bestDist);
     } else if (entity.colliderShape === 'sphere') {

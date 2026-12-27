@@ -423,7 +423,7 @@ export function buildVisualPresetRig(
   const preset = entity.renderable.visualPreset;
   if (!preset) return null;
 
-  let rig: VisualPresetRig | null = null;
+  let rig: VisualPresetRig | null;
   const custom = CUSTOM_HANDLERS.get(preset);
   if (custom) {
     rig = custom.build(entity);

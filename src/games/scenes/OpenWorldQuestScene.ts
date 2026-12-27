@@ -24,22 +24,29 @@ function presetChar(presetId: string, overrides: Partial<CharacterAppearance> = 
   });
 }
 
-export const OPEN_WORLD_QUEST_SCRIPT = `import math
+export const OPEN_WORLD_QUEST_SCRIPT = `# === 広大ハイランド恐竜探索クエスト ===
+# 役割: プレイヤーの標高・最寄りの恐竜への警告・次のレリック／山頂ゴールまでの距離を HUD 表示
+# 改造ヒント: 恐竜の警告距離を変えたいときは nearest_enemy < 11.0 の 11.0 を調整しよう
+import math
 
 def on_start(self, ctx, state):
+    # ゲーム開始時に1回だけ呼ばれる初期化処理
     state["warned"] = False
     ctx.set_hud({"message": "⛰️ 丘陵の恐竜をかわし、レリック5個と山頂サンクチュアリを目指せ！"})
 
 def on_update(self, ctx, dt, collisions, state):
+    # 毎フレーム呼ばれる更新処理（クリア／ゲームオーバー中は更新しない）
     hud = ctx.get_hud()
     if hud.get("phase", "playing") != "playing":
         return
 
+    # 地形 (terrain3d) の現在地点の高さを取得して標高を表示用に計算
     px = self.transform.x
     pz = self.transform.z
     ground_y = ctx.get_terrain_height(px, pz)
     alt = int(round(self.transform.y)) if ground_y is None else int(round(ground_y))
 
+    # 一番近い恐竜 (tag="enemy") までの水平距離を調べる
     enemies = ctx.scene.find_by_tag("enemy")
     nearest_enemy = 9999.0
     for enemy in enemies:
@@ -47,11 +54,13 @@ def on_update(self, ctx, dt, collisions, state):
         if d < nearest_enemy:
             nearest_enemy = d
 
+    # 11m 以内に恐竜が近づいたら危険メッセージを表示
     if nearest_enemy < 11.0:
         state["warned"] = True
         ctx.set_hud({"message": f"⚠️ 恐竜が接近中 ({int(round(nearest_enemy))}m)！丘の斜面を駆け上がって振り切れ！"})
         return
 
+    # 残っているレリック (tag="coin") があれば最寄りを、なければ山頂ゴール (tag="goal") を案内
     coins = ctx.scene.find_by_tag("coin")
     goal = ctx.scene.find_one_by_tag("goal")
     target_label = "山頂ゴール"
@@ -423,7 +432,7 @@ export function createOpenWorldHighlandsQuestScene(): SceneJSON {
     environment: {
       backgroundColor: '#38bdf8',
       skyPreset: 'day',
-      bgmPreset: 'adventure',
+      bgmPreset: 'highlands',
       fogEnabled: true,
       fogColor: '#bae6fd',
       fogNear: 110,

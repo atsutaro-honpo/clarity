@@ -826,6 +826,7 @@ def on_update(self, ctx, dt, collisions, state):
       onmessage?: (ev: { data: unknown }) => void;
       constructor(_url: string) {
         openCount++;
+        // eslint-disable-next-line @typescript-eslint/no-this-alias
         lastInstance = this;
       }
       close(): void {

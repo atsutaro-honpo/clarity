@@ -6,7 +6,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { buildFpsWeaponModel, buildGliderMesh } from './FpsEquipmentModels';
+import { FpsWeaponRigView } from './FpsWeaponRigView';
 import { DebugVisuals } from './DebugVisuals';
 import { SplineHandleEditor } from './SplineHandleEditor';
 import { StaticBatcher } from './StaticBatcher';
@@ -15,7 +15,6 @@ import {
   buildCharacterRig,
   disposeCharacterRig,
   getCharacterSignature,
-  type CharacterActionPose,
   type CharacterAppearance,
   type CharacterRig,
 } from '../core/CharacterModel';
@@ -158,24 +157,6 @@ const LIGHT_FORWARD = LIGHT_OFFSET.clone().normalize();
 const LIGHT_RIGHT = new THREE.Vector3(0, 1, 0).cross(LIGHT_FORWARD).normalize();
 const LIGHT_UP = LIGHT_FORWARD.clone().cross(LIGHT_RIGHT).normalize();
 
-const DEFAULT_SHOULDER_HERO_APPEARANCE: CharacterAppearance = {
-  presetId: 'br_hero',
-  proportions: 'heroic',
-  skinColor: '#f5c7a3',
-  shirtColor: '#2563eb',
-  pantsColor: '#1e293b',
-  shoeColor: '#f8fafc',
-  accentColor: '#38bdf8',
-  hairColor: '#f59e0b',
-  eyeColor: '#0f172a',
-  faceStyle: 'determined',
-  hatStyle: 'back_cap',
-  accessory: 'backpack',
-  headScale: 1.0,
-  bodyWidth: 1.0,
-  limbLength: 1.0,
-};
-
 export interface ThreeRendererOverlay {
   attach(threeScene: THREE.Scene): void;
   sync(scene: Scene, activeCamera: THREE.Camera, dt: number, elapsedTime: number): void;
@@ -244,6 +225,8 @@ export class ThreeRenderer implements IRenderer {
 
   // コライダー可視化 & X線デバッグ表示（速度/重力矢印・Raycast 光線・SpatialHashGrid 枠）
   private readonly debugVisuals = new DebugVisuals();
+  // FPS/肩越しカメラの武器モデル・リコイル・スイング・グライダー描画
+  private readonly fpsWeaponView = new FpsWeaponRigView(this.threeScene);
   // 注入可能なオプショナル 3D オーバーレイ（ジャンル固有描画をコアから分離）
   private readonly overlays: readonly ThreeRendererOverlay[];
   // splineRoad3d 制御点 3D ドラッグハンドル
@@ -268,27 +251,16 @@ export class ThreeRenderer implements IRenderer {
   private fpsPitch = -0.1;
   /** V キーで切替える肩越し（三人称）視点。FPS 系サンプルで自キャラを表示する */
   private shoulderView = false;
-  private shoulderHeroRig: CharacterRig | null = null;
-  private shoulderHeroSig = '';
-  private shoulderAnimTime = 0;
-  private shoulderWeaponHolder: THREE.Group | null = null;
-  private shoulderWeaponGroup: THREE.Group | null = null;
-  private shoulderWeaponKey = '';
   private appliedPreferShoulder = false;
-  private fpsWeaponGroup: THREE.Group | null = null;
-  private fpsWeaponKey = '';
-  private lastWeaponFireAt = 0;
-  private weaponRecoil = 0;
-  private gliderMesh: THREE.Group | null = null;
-  private readonly shoulderDir = new THREE.Vector3();
-  private readonly shoulderRight = new THREE.Vector3();
-  private readonly weaponUp = new THREE.Vector3();
-  private readonly weaponOffset = new THREE.Vector3();
-  private readonly weaponRecoilEuler = new THREE.Euler();
-  private readonly weaponRecoilQuat = new THREE.Quaternion();
   private fpsTouchLookId: number | null = null;
   private fpsTouchLastX = 0;
   private fpsTouchLastY = 0;
+  private mouseSensitivity = 1.0;
+  private fpsPointerLocked = false;
+  private fpsDragLookActive = false;
+  private fpsDragLastX = 0;
+  private fpsDragLastY = 0;
+  onFpsPointerLockChange?: (locked: boolean) => void;
   private readonly savedPreFpsCamPos = new THREE.Vector3(8, 8, 16);
   private readonly savedPreFpsTarget = new THREE.Vector3(0, 1, 0);
   private hasSavedPreFpsPose = false;
@@ -544,6 +516,7 @@ export class ThreeRenderer implements IRenderer {
     this.renderer.domElement.addEventListener('contextmenu', this.handleContextMenu);
     window.addEventListener('mousemove', this.handleFpsMouseMove);
     window.addEventListener('keydown', this.handleShoulderKey);
+    document.addEventListener('pointerlockchange', this.handlePointerLockChange);
   }
 
   private setupLightsAndFloor(): void {
@@ -614,7 +587,7 @@ export class ThreeRenderer implements IRenderer {
 
   toggleShoulderView(force?: boolean): boolean {
     this.shoulderView = force ?? !this.shoulderView;
-    if (this.shoulderHeroRig) this.shoulderHeroRig.root.visible = this.shoulderView;
+    this.fpsWeaponView.setShoulderHeroVisible(this.shoulderView);
     return this.shoulderView;
   }
 
@@ -622,57 +595,41 @@ export class ThreeRenderer implements IRenderer {
     return this.shoulderView;
   }
 
-  private disposeGroupMeshes(group: THREE.Group | null): void {
-    if (!group) return;
-    group.parent?.remove(group);
-    group.traverse((o) => {
-      if (o instanceof THREE.Mesh) {
-        o.geometry.dispose();
-        if (Array.isArray(o.material)) {
-          o.material.forEach((m) => m.dispose());
-        } else {
-          o.material.dispose();
-        }
-      }
+  private readonly handlePointerLockChange = (): void => {
+    const locked = Boolean(
+      this.renderer && document.pointerLockElement === this.renderer.domElement
+    );
+    const prev = this.fpsPointerLocked;
+    this.fpsPointerLocked = locked;
+    if (locked) {
+      this.fpsDragLookActive = false;
+    }
+    if (prev !== locked && this.cameraMode === 'fps' && this.fpsActive) {
+      this.onFpsPointerLockChange?.(locked);
+    }
+  };
+
+  setMouseSensitivity(scale: number): void {
+    const safe = Number.isFinite(scale) ? scale : 1.0;
+    this.mouseSensitivity = Math.max(0.25, Math.min(2.5, safe));
+  }
+
+  getMouseSensitivity(): number {
+    return this.mouseSensitivity;
+  }
+
+  isFpsPointerLocked(): boolean {
+    return this.fpsPointerLocked;
+  }
+
+  requestFpsPointerLock(): void {
+    if (!this.renderer || this.cameraMode !== 'fps' || !this.fpsActive) return;
+    if (document.pointerLockElement === this.renderer.domElement) return;
+    Promise.resolve(this.renderer.domElement.requestPointerLock?.()).catch(() => {
+      // Rapid re-lock right after Esc or unsupported environments can reject; ignore safely.
     });
   }
 
-  private disposeShoulderHero(): void {
-    if (this.shoulderWeaponGroup) {
-      this.disposeGroupMeshes(this.shoulderWeaponGroup);
-      this.shoulderWeaponGroup = null;
-      this.shoulderWeaponKey = '';
-    }
-    this.shoulderWeaponHolder = null;
-    if (this.shoulderHeroRig) {
-      disposeCharacterRig(this.shoulderHeroRig);
-      this.disposeGroupMeshes(this.shoulderHeroRig.root);
-      this.shoulderHeroRig = null;
-      this.shoulderHeroSig = '';
-    }
-  }
-
-  private ensureShoulderHeroRig(appearance?: CharacterAppearance): CharacterRig {
-    const resolved = appearance ?? DEFAULT_SHOULDER_HERO_APPEARANCE;
-    const sig = getCharacterSignature(resolved);
-    if (this.shoulderHeroRig && this.shoulderHeroSig === sig) {
-      return this.shoulderHeroRig;
-    }
-    this.disposeShoulderHero();
-    const rig = buildCharacterRig(resolved, 1.9, { castShadow: true, receiveShadow: true });
-    // 肩越しTPSで右肩側（+X world = hero local -X）の leftArmPivot に武器ホルダーを装着
-    const holder = new THREE.Group();
-    holder.position.set(0, -0.53, 0.06);
-    holder.rotation.order = 'YXZ';
-    // 腕ローカル -Y（前方）← 武器 -Z、腕ローカル +Z（上）← 武器 +Y、腕ローカル -X（右）← 武器 +X
-    holder.rotation.set(-Math.PI / 2, Math.PI, 0);
-    rig.leftArmPivot.add(holder);
-    this.threeScene.add(rig.root);
-    this.shoulderHeroRig = rig;
-    this.shoulderHeroSig = sig;
-    this.shoulderWeaponHolder = holder;
-    return rig;
-  }
   private readonly handleFpsMouseMove = (event: MouseEvent): void => {
     if (
       !this.renderer ||
@@ -682,7 +639,7 @@ export class ThreeRenderer implements IRenderer {
     ) {
       return;
     }
-    const sensitivity = 0.0022;
+    const sensitivity = 0.0022 * this.mouseSensitivity;
     this.fpsYaw -= event.movementX * sensitivity;
     this.fpsPitch = Math.max(
       -Math.PI / 2 + 0.03,
@@ -786,9 +743,11 @@ export class ThreeRenderer implements IRenderer {
       }
       if (document.pointerLockElement !== this.renderer.domElement) {
         if (event.button === 0) {
-          Promise.resolve(this.renderer.domElement.requestPointerLock?.()).catch(() => {
-            // Rapid re-lock right after Esc can reject in Chrome; ignore safely.
-          });
+          this.requestFpsPointerLock();
+        } else if (event.button === 2) {
+          this.fpsDragLookActive = true;
+          this.fpsDragLastX = event.clientX;
+          this.fpsDragLastY = event.clientY;
         }
         return;
       }
@@ -803,19 +762,30 @@ export class ThreeRenderer implements IRenderer {
   };
 
   private readonly handlePointerMove = (event: PointerEvent): void => {
-    if (
-      this.cameraMode !== 'fps' ||
-      !this.fpsActive ||
-      event.pointerType !== 'touch' ||
-      this.fpsTouchLookId !== event.pointerId
-    ) {
+    if (this.cameraMode !== 'fps' || !this.fpsActive) {
+      return;
+    }
+    if (this.fpsDragLookActive && event.pointerType !== 'touch') {
+      const dx = event.clientX - this.fpsDragLastX;
+      const dy = event.clientY - this.fpsDragLastY;
+      this.fpsDragLastX = event.clientX;
+      this.fpsDragLastY = event.clientY;
+      const sensitivity = 0.004 * this.mouseSensitivity;
+      this.fpsYaw -= dx * sensitivity;
+      this.fpsPitch = Math.max(
+        -Math.PI / 2 + 0.03,
+        Math.min(Math.PI / 2 - 0.03, this.fpsPitch - dy * sensitivity)
+      );
+      return;
+    }
+    if (event.pointerType !== 'touch' || this.fpsTouchLookId !== event.pointerId) {
       return;
     }
     const dx = event.clientX - this.fpsTouchLastX;
     const dy = event.clientY - this.fpsTouchLastY;
     this.fpsTouchLastX = event.clientX;
     this.fpsTouchLastY = event.clientY;
-    const sensitivity = 0.0055;
+    const sensitivity = 0.0055 * this.mouseSensitivity;
     this.fpsYaw -= dx * sensitivity;
     this.fpsPitch = Math.max(
       -Math.PI / 2 + 0.03,
@@ -827,12 +797,18 @@ export class ThreeRenderer implements IRenderer {
     if (this.fpsTouchLookId === event.pointerId) {
       this.fpsTouchLookId = null;
     }
+    this.fpsDragLookActive = false;
     this.pointerDownPos = null;
   };
 
   private readonly handlePointerUp = (event: PointerEvent): void => {
     if (this.fpsTouchLookId === event.pointerId) {
       this.fpsTouchLookId = null;
+    }
+    if (this.fpsDragLookActive && (event.button === 2 || event.buttons === 0)) {
+      this.fpsDragLookActive = false;
+      this.pointerDownPos = null;
+      return;
     }
     if (!this.pointerDownPos || event.button !== 0 || !this.renderer) {
       this.pointerDownPos = null;
@@ -1038,16 +1014,14 @@ export class ThreeRenderer implements IRenderer {
     this.fpsActive = active;
 
     if (!active) {
+      this.fpsDragLookActive = false;
+      this.fpsPointerLocked = false;
       if (this.renderer && document.pointerLockElement === this.renderer.domElement) {
         document.exitPointerLock?.();
       }
       this.appliedPreferShoulder = false;
       this.shoulderView = false;
-      this.lastWeaponFireAt = 0;
-      this.weaponRecoil = 0;
-      if (this.shoulderHeroRig) this.shoulderHeroRig.root.visible = false;
-      if (this.fpsWeaponGroup) this.fpsWeaponGroup.visible = false;
-      if (this.gliderMesh) this.gliderMesh.visible = false;
+      this.fpsWeaponView.resetOnPlayStart();
       if (this.voxelHighlightBox) {
         this.voxelHighlightBox.visible = false;
       }
@@ -1572,130 +1546,21 @@ export class ThreeRenderer implements IRenderer {
         this.appliedPreferShoulder = true;
         this.shoulderView = scene.getVariable('prefer_shoulder_view') === true;
       }
-      const busPhase = String(scene.getVariable('bus_phase') ?? '');
-      const weaponSlot = Number(scene.getVariable('weapon_slot') ?? 0);
-      const weaponTier = Number(scene.getVariable('weapon_tier') ?? 1);
-      const buildModeRaw = String(scene.getVariable('build_mode') ?? 'combat');
-      const isBuilding =
-        buildModeRaw === 'wall' || buildModeRaw === 'floor' || buildModeRaw === 'ramp';
-      const firedAt = Number(scene.getVariable('weapon_fired_at') ?? 0);
-      if (firedAt > this.lastWeaponFireAt) {
-        this.lastWeaponFireAt = firedAt;
-        this.weaponRecoil = 1;
-      } else {
-        this.weaponRecoil = Math.max(0, this.weaponRecoil - dt * 9);
-      }
-      const isAirborneBus = busPhase === 'riding' || busPhase === 'gliding';
-
-      if (this.shoulderView) {
-        // 肩越し視点: 視線の後方・右上にカメラを引き、自キャラと装備を表示
-        this.perspCamera.getWorldDirection(this.shoulderDir);
-        this.shoulderRight.set(Math.cos(this.fpsYaw), 0, -Math.sin(this.fpsYaw));
-        const backDist = isAirborneBus ? -4.8 : -3.35;
-        const rightDist = isAirborneBus ? 0.5 : 0.82;
-        const upOffset = isAirborneBus ? 0.95 : 0.34;
-        this.perspCamera.position
-          .addScaledVector(this.shoulderDir, backDist)
-          .addScaledVector(this.shoulderRight, rightDist);
-        this.perspCamera.position.y += upOffset;
-        this.perspCamera.position.y = clampCameraAboveTerrain(
-          this.perspCamera.position.x,
-          this.perspCamera.position.y,
-          this.perspCamera.position.z,
-          (x, z) => sampleSceneTerrainHeight(scene.getAll(), x, z)?.y ?? null,
-          {
-            minClearance: 0.75,
-            target: { x: target.x, y: target.y, z: target.z },
-            crestClearance: 0.35,
-            maxCrestLift: 5,
-          },
-        );
-        const rig = this.ensureShoulderHeroRig(this.playerCharacter);
-        rig.root.visible = true;
-        const heroHeight = 1.9;
-        const footY = target.y - this.playerHeight * 0.85;
-        rig.root.position.set(target.x, footY + heroHeight * 0.5, target.z);
-        // CharacterRig の正面は +Z。カメラの fpsYaw = 0 は -Z を向くため +Math.PI で進行方向に揃える
-        rig.root.rotation.y = this.fpsYaw + Math.PI;
-        this.shoulderAnimTime += dt;
-        const actionPose: CharacterActionPose =
-          busPhase === 'gliding'
-            ? { upperBody: 'glide' }
-            : weaponSlot >= 1 && !isAirborneBus
-              ? { upperBody: 'aim', aimPitch: this.fpsPitch, recoil: this.weaponRecoil }
-              : { upperBody: 'none' };
-        animateCharacterRig(
-          rig,
-          this.shoulderAnimTime,
-          isAirborneBus ? 0 : this.playerHorizontalSpeed,
-          isAirborneBus ? 0 : this.playerVy,
-          busPhase === 'riding' ? true : this.playerGrounded,
-          'auto',
-          actionPose
-        );
-        if (weaponSlot >= 1 && !isAirborneBus && this.shoulderWeaponHolder) {
-          const key = `${isBuilding ? 'build' : weaponSlot}:${weaponTier}`;
-          if (!this.shoulderWeaponGroup || this.shoulderWeaponKey !== key) {
-            this.disposeGroupMeshes(this.shoulderWeaponGroup);
-            const weapon = buildFpsWeaponModel(weaponSlot, weaponTier, isBuilding);
-            weapon.scale.setScalar(1.08);
-            this.shoulderWeaponHolder.add(weapon);
-            this.shoulderWeaponGroup = weapon;
-            this.shoulderWeaponKey = key;
-          }
-          this.shoulderWeaponGroup.visible = true;
-        } else if (this.shoulderWeaponGroup) {
-          this.shoulderWeaponGroup.visible = false;
-        }
-        if (this.fpsWeaponGroup) this.fpsWeaponGroup.visible = false;
-      } else {
-        if (this.shoulderHeroRig) this.shoulderHeroRig.root.visible = false;
-        if (weaponSlot >= 1 && !isAirborneBus) {
-          const key = `${isBuilding ? 'build' : weaponSlot}:${weaponTier}`;
-          if (!this.fpsWeaponGroup || this.fpsWeaponKey !== key) {
-            this.disposeGroupMeshes(this.fpsWeaponGroup);
-            this.fpsWeaponGroup = buildFpsWeaponModel(weaponSlot, weaponTier, isBuilding);
-            this.fpsWeaponKey = key;
-            this.threeScene.add(this.fpsWeaponGroup);
-          }
-          this.fpsWeaponGroup.visible = true;
-          this.perspCamera.getWorldDirection(this.shoulderDir);
-          this.shoulderRight.set(Math.cos(this.fpsYaw), 0, -Math.sin(this.fpsYaw));
-          this.weaponUp.crossVectors(this.shoulderRight, this.shoulderDir).normalize();
-          const walkBob =
-            this.playerHorizontalSpeed > 0.3 ? Math.sin(this.waterTime * 11) * 0.015 : 0;
-          this.weaponOffset
-            .copy(this.perspCamera.position)
-            .addScaledVector(this.shoulderDir, 0.62 - this.weaponRecoil * 0.11)
-            .addScaledVector(this.shoulderRight, 0.32)
-            .addScaledVector(this.weaponUp, -0.26 + walkBob + this.weaponRecoil * 0.03);
-          this.fpsWeaponGroup.position.copy(this.weaponOffset);
-          this.weaponRecoilEuler.set(this.weaponRecoil * 0.18, 0, 0);
-          this.weaponRecoilQuat.setFromEuler(this.weaponRecoilEuler);
-          this.fpsWeaponGroup.quaternion
-            .copy(this.perspCamera.quaternion)
-            .multiply(this.weaponRecoilQuat);
-        } else if (this.fpsWeaponGroup) {
-          this.fpsWeaponGroup.visible = false;
-        }
-      }
-
-      if (busPhase === 'gliding') {
-        if (!this.gliderMesh) {
-          this.gliderMesh = buildGliderMesh();
-          this.threeScene.add(this.gliderMesh);
-        }
-        this.gliderMesh.visible = true;
-        const footY = target.y - this.playerHeight * 0.85;
-        this.gliderMesh.position.set(
-          target.x,
-          this.shoulderView ? footY + 2.04 : target.y + 1.15,
-          target.z
-        );
-        this.gliderMesh.rotation.set(0.06, this.fpsYaw, Math.sin(this.waterTime * 3) * 0.08);
-      } else if (this.gliderMesh) {
-        this.gliderMesh.visible = false;
-      }
+      this.fpsWeaponView.update({
+        camera: this.perspCamera,
+        scene,
+        target,
+        fpsYaw: this.fpsYaw,
+        fpsPitch: this.fpsPitch,
+        shoulderView: this.shoulderView,
+        dt,
+        waterTime: this.waterTime,
+        playerCharacter: this.playerCharacter,
+        playerHeight: this.playerHeight,
+        playerHorizontalSpeed: this.playerHorizontalSpeed,
+        playerVy: this.playerVy,
+        playerGrounded: this.playerGrounded,
+      });
 
       if (this.activeCamera !== this.perspCamera) {
         this.activeCamera = this.perspCamera;
@@ -1726,7 +1591,7 @@ export class ThreeRenderer implements IRenderer {
     if (this.voxelHighlightBox) {
       this.voxelHighlightBox.visible = false;
     }
-    if (this.shoulderHeroRig) this.shoulderHeroRig.root.visible = false;
+    this.fpsWeaponView.setShoulderHeroVisible(false);
 
     const targetProgress = this.cameraMode === '2d' ? 0 : 1;
     const wasTransitioning = Math.abs(this.transitionProgress - targetProgress) > 0.0001;
@@ -3032,13 +2897,10 @@ export class ThreeRenderer implements IRenderer {
     }
     window.removeEventListener('mousemove', this.handleFpsMouseMove);
     window.removeEventListener('keydown', this.handleShoulderKey);
-    this.disposeShoulderHero();
+    document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
+    this.fpsWeaponView.dispose();
     this.hemiLight = null;
     this.rimLight = null;
-    this.disposeGroupMeshes(this.fpsWeaponGroup);
-    this.fpsWeaponGroup = null;
-    this.disposeGroupMeshes(this.gliderMesh);
-    this.gliderMesh = null;
     this.batcher.dispose(this.threeScene);
     this.visualInstancer.dispose(this.threeScene);
 

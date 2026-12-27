@@ -11,6 +11,7 @@ import {
   getWaterShaderSnippetLines,
   validateSceneJSON,
   type AIBridgeStateSnapshot,
+  BGM_PRESET_OPTIONS,
   type BgmPreset,
   type EngineSnapshot,
   type SceneJSON,
@@ -877,10 +878,11 @@ export const WorldTab: React.FC<WorldTabProps> = React.memo(
                 onUpdateEnvironment({ bgmPreset: e.target.value as BgmPreset })
               }
             >
-              <option value="none">None (無音)</option>
-              <option value="adventure">Adventure (8-bit 冒険)</option>
-              <option value="dungeon">Dungeon (ダンジョン)</option>
-              <option value="chill">Chill (チル・環境音)</option>
+              {BGM_PRESET_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
           </label>
           <div style={rowStyle}>

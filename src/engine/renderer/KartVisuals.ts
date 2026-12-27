@@ -1001,7 +1001,7 @@ function buildPalmTreeRig(entity: Entity, castShadow: boolean, receiveShadow: bo
   const segH = 1.05 * scale;
   let curX = 0;
   let curY = 0;
-  let curRotZ = 0;
+  let curRotZ: number;
   for (let i = 0; i < segCount; i++) {
     const t = i / (segCount - 1);
     const rBot = (0.46 - t * 0.18) * scale;

@@ -500,6 +500,16 @@ export const ScriptEditorModal: React.FC<ScriptEditorModalProps> = ({
     );
   };
 
+  const codeSmells = useMemo(() => analyzePythonCodeSmells(code), [code]);
+  const teacherAdvice = useMemo(
+    () =>
+      explainPythonError(
+        debugResult?.error ?? validation.error ?? runtimeError,
+        debugResult?.errorLine ?? validation.errorLine
+      ),
+    [debugResult?.error, debugResult?.errorLine, validation.error, validation.errorLine, runtimeError]
+  );
+
   if (minimized && layoutMode !== 'popout') {
     const pill = (
       <div
@@ -599,16 +609,6 @@ export const ScriptEditorModal: React.FC<ScriptEditorModalProps> = ({
               boxShadow: '0 20px 60px rgba(0,0,0,0.65)',
               color: '#f1f5f9',
             };
-
-  const codeSmells = useMemo(() => analyzePythonCodeSmells(code), [code]);
-  const teacherAdvice = useMemo(
-    () =>
-      explainPythonError(
-        debugResult?.error ?? validation.error ?? runtimeError,
-        debugResult?.errorLine ?? validation.errorLine
-      ),
-    [debugResult?.error, debugResult?.errorLine, validation.error, validation.errorLine, runtimeError]
-  );
 
   const runChallengeCheck = (challenge: OneLineChallenge): void => {
     const testTemplate =

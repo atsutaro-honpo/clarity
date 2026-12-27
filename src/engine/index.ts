@@ -233,6 +233,7 @@ export {
   GENRE_BEHAVIOR_CATALOG,
   applyDamage,
   computeBuildSnap,
+  computeHurtDirection,
   createBotAIPlugin,
   createBuildGridPlugin,
   createDefaultBehavior,
@@ -269,6 +270,7 @@ export {
   type CollectibleBehavior,
   type HazardBehavior,
   type HealthBehavior,
+  type HurtDirection,
   type HealthConfig,
   type HealthTeam,
   type BuildGridBehavior,
@@ -461,6 +463,8 @@ export {
   type ParticleEmitOptions,
 } from './fx/ParticleSystem';
 export {
+  BGM_PRESET_IDS,
+  BGM_PRESET_OPTIONS,
   SoundManager,
   type BgmPreset,
   type SfxSlot,

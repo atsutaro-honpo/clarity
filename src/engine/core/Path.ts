@@ -82,8 +82,8 @@ export function basisToEulerXYZ(
   const sy = Math.max(-1, Math.min(1, bx));
   const rotationY = Math.asin(sy);
 
-  let rotationX = 0;
-  let rotationZ = 0;
+  let rotationX: number;
+  let rotationZ: number;
 
   if (Math.abs(bx) < 0.999999) {
     rotationX = Math.atan2(-by, bz);
