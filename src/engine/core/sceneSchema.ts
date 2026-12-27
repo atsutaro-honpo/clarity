@@ -12,7 +12,7 @@ import {
 } from './CharacterModel';
 import type { RenderableType } from './Entity';
 import type { Scene, SceneJSON, SkyPreset, VariableValue } from './Scene';
-import { validatePythonSafety } from './ScriptRuntime';
+import { diagnosePythonApiUsage, validatePythonSafety } from './ScriptRuntime';
 import {
   TERRAIN_BIOMES,
   isTerrainBiome,
@@ -955,6 +955,95 @@ export function diagnoseScene(
     }
   }
 
+  // 7. Python スクリプトの API 誤用・シーン横断参照の静的診断
+  const BUILTIN_RUNTIME_VARIABLES = new Set([
+    'build_mode',
+    'hitmarker_at',
+    'player_hp',
+    'player_shield',
+    'wood',
+    'stone',
+    'metal',
+    'alive_count',
+    'elim_count',
+    'storm_status',
+    'royale_banner',
+    'weapon_hud',
+  ]);
+  const entityIdSet = new Set<string>(
+    entities
+      .filter((e): e is SceneJSON['entities'][number] => Boolean(e && typeof e.id === 'string'))
+      .map((e) => e.id)
+  );
+  const dynamicCreatedIds = new Set<string>();
+  const scriptSetVars = new Set<string>();
+  const scriptAnalyses: Array<{
+    entityId: string;
+    entityName: string;
+    result: ReturnType<typeof diagnosePythonApiUsage>;
+  }> = [];
+
+  for (const e of entities) {
+    if (!e || typeof e !== 'object' || !isPlainObject(e.components)) continue;
+    const scriptObj = e.components.script as { enabled?: unknown; code?: unknown } | undefined;
+    if (!scriptObj || scriptObj.enabled === false || typeof scriptObj.code !== 'string' || !scriptObj.code.trim()) {
+      continue;
+    }
+    const apiDiag = diagnosePythonApiUsage(scriptObj.code);
+    if (!apiDiag.checkedByAst) continue;
+    for (const cid of apiDiag.createdEntityIds) dynamicCreatedIds.add(cid);
+    for (const vname of apiDiag.setVariables) scriptSetVars.add(vname);
+    scriptAnalyses.push({ entityId: e.id, entityName: e.name, result: apiDiag });
+  }
+
+  for (const { entityId, entityName, result } of scriptAnalyses) {
+    for (const issue of result.issues) {
+      const lineSuffix = issue.line ? ` (line ${issue.line})` : '';
+      diagnostics.push({
+        severity: 'warning',
+        code: issue.code,
+        path: `$.entities[id=${entityId}].components.script.code`,
+        entityId,
+        message: `Entity "${entityName}"${lineSuffix}: ${issue.message}`,
+      });
+    }
+
+    const reportedIds = new Set<string>();
+    for (const ref of result.sceneGetIds) {
+      if (!entityIdSet.has(ref.id) && !dynamicCreatedIds.has(ref.id) && !reportedIds.has(ref.id)) {
+        reportedIds.add(ref.id);
+        const lineSuffix = ref.line ? ` (line ${ref.line})` : '';
+        diagnostics.push({
+          severity: 'warning',
+          code: 'python_unknown_entity_id',
+          path: `$.entities[id=${entityId}].components.script.code`,
+          entityId,
+          message: `Entity "${entityName}"${lineSuffix}: ctx.scene.get("${ref.id}") の対象 ID "${ref.id}" がシーン内に見つかりません。`,
+        });
+      }
+    }
+
+    const reportedVars = new Set<string>();
+    for (const vref of result.getVariables) {
+      if (
+        !(vref.name in vars) &&
+        !scriptSetVars.has(vref.name) &&
+        !BUILTIN_RUNTIME_VARIABLES.has(vref.name) &&
+        !reportedVars.has(vref.name)
+      ) {
+        reportedVars.add(vref.name);
+        const lineSuffix = vref.line ? ` (line ${vref.line})` : '';
+        diagnostics.push({
+          severity: 'info',
+          code: 'python_unknown_variable',
+          path: `$.entities[id=${entityId}].components.script.code`,
+          entityId,
+          message: `Entity "${entityName}"${lineSuffix}: ctx.get_variable("${vref.name}") が参照する変数 "${vref.name}" は初期 variables にも set_variable にも未定義です。`,
+        });
+      }
+    }
+  }
+
   return {
     ...base,
     diagnostics,
@@ -1114,7 +1203,7 @@ export interface AISpecAssetEntry {
   description: string;
 }
 
-const DEFAULT_WORLD_PRESET_ENTRIES: readonly AISpecWorldPresetEntry[] = [
+export const DEFAULT_WORLD_PRESET_ENTRIES: readonly AISpecWorldPresetEntry[] = [
   { key: 'plains', label: '広大な平原', description: '200×200 の草原・丘・小道・木々・あずまや' },
   { key: 'mountains_lake', label: '山脈と湖', description: '雪冠の山々・中央の湖・木製桟橋と針葉樹' },
   { key: 'ocean_islands', label: '海と島々', description: '220×220 海原・砂浜付き4島・木橋・灯台' },
@@ -1208,9 +1297,14 @@ ${characterRows}
     .map((w) => `- \`${w.key}\`: ${w.label} — ${w.description}`)
     .join('\n');
 
+  const skyPresetPipe = Array.from(VALID_SKY_PRESETS).join('|');
+  const skyPresetSlash = Array.from(VALID_SKY_PRESETS).map((v) => `\`${v}\``).join(' / ');
+  const bgmPresetPipe = BGM_PRESET_IDS.join('|');
+  const bgmPresetSlash = BGM_PRESET_IDS.map((v) => `\`${v}\``).join(' / ');
+
   const environmentSection = `
 ## 環境・描画シェーダー・ワールドプリセット仕様
-- \`environment\` フィールド: \`backgroundColor\`, \`skyPreset\` (\`none|morning|day|sunset|night\`), \`bgmPreset\` (\`none|adventure|dungeon|chill\`), \`fogEnabled\`, \`fogColor\`, \`fogNear\`, \`fogFar\`, \`ambientIntensity\` (0〜5)
+- \`environment\` フィールド: \`backgroundColor\`, \`skyPreset\` (\`${skyPresetPipe}\`), \`bgmPreset\` (\`${bgmPresetPipe}\`), \`fogEnabled\`, \`fogColor\`, \`fogNear\`, \`fogFar\`, \`ambientIntensity\` (0〜5)
 - MCP \`set_environment\` の任意 \`visuals\` フィールド: \`bloomEnabled\`, \`realisticWater\`, \`realisticEnvironment\`, \`cloudScale\` (0〜3), \`sunGlowScale\` (0〜3), \`waveScale\` (0〜3), \`fresnelScale\` (0〜3)
 - **SurfaceTextures 自動質感**: \`box3d\` / \`cylinder3d\` / \`sphere3d\` / \`cone3d\` に \`tag: "terrain" | "ground" | "nature" | "building" | "road"\` を付けると、名前（\`snow\`, \`sand\`, \`rock\`, \`wood\`, \`road\` 等）または色から \`grass\` / \`sand\` / \`rock\` / \`wood\` / \`asphalt\` / \`snow\` のプロシージャル材質が自動適用されます。
 - **WaterShader 水面・滝シェーダー**: \`tag: "water"\` の \`box3d\` / \`cylinder3d\` は反射・波紋付きのリアル水面に自動変換されます（縦長または名前に \`waterfall\` を含むと滝モード）。
@@ -1241,8 +1335,8 @@ ${worldPresetLines}
 - \`renderable.type\`: ${Array.from(VALID_RENDERABLE_TYPES).map((t) => `\`${t}\``).join(' / ')}
 - \`colliderShape\`: \`box\` / \`sphere\` / \`capsule\`（回転スロープ/壁は \`box\` + \`isStatic: true\`）
 - \`uiWidgets[].type\`: \`button\` / \`label\` / \`bar\` / \`crosshair\` / \`hotbar\` (\`hotbarMode: "voxel" | "build"\`) / \`minimap\`
-- \`environment.skyPreset\`: \`none\` / \`morning\` / \`day\` / \`sunset\` / \`night\`
-- \`environment.bgmPreset\`: \`none\` / \`adventure\` / \`dungeon\` / \`chill\`
+- \`environment.skyPreset\`: ${skyPresetSlash}
+- \`environment.bgmPreset\`: ${bgmPresetSlash}
 - すべての数値は有限値（\`NaN\` / \`Infinity\` 禁止）、\`width/height/depth > 0\`、\`id\` は一意。
 - **\`id\` 明示ルール**: 後続の \`set_script\` / \`update\` / \`parentId\` / \`trackEntityIds\` から参照する Entity は、\`spawn\` 時に必ず \`"id": "player_1"\` のように明示 \`id\` を付けてください（省略すると自動 UUID になります）。
 - 迷ったらまず **Core Behavior**（汎用プリミティブ）＋ \`script\`（Python 3.14）で構築し、ジャンル固有パックは明示的に必要な場合のみ使用する。

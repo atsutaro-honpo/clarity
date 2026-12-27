@@ -97,37 +97,41 @@ async function main() {
 
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' })}\n`);
     const listRes = await waitForRpcId(2);
+    const toolNames = listRes.result.tools.map((t) => t.name);
+    assert.deepEqual(toolNames, [
+      'get_ai_spec',
+      'list_assets',
+      'list_character_presets',
+      'list_visual_presets',
+      'get_scene_summary',
+      'validate_scene',
+      'export_scene',
+      'get_entity',
+      'spawn_entities',
+      'update_entity',
+      'delete_entity',
+      'set_entity_script',
+      'set_variables',
+      'set_ui_widget',
+      'delete_ui_widget',
+      'clear_scene',
+      'load_sample',
+      'load_world_preset',
+      'sample_terrain_height',
+      'scatter_on_terrain',
+      'set_environment',
+      'manage_levels',
+      'apply_batch',
+      'play_and_inspect',
+      'stop_play',
+      'capture_viewport',
+      'undo_last_action',
+    ]);
+    const engineMod = await import('../dist/index.mjs');
     assert.deepEqual(
-      listRes.result.tools.map((t) => t.name),
-      [
-        'get_ai_spec',
-        'list_assets',
-        'list_character_presets',
-        'list_visual_presets',
-        'get_scene_summary',
-        'validate_scene',
-        'export_scene',
-        'get_entity',
-        'spawn_entities',
-        'update_entity',
-        'delete_entity',
-        'set_entity_script',
-        'set_variables',
-        'set_ui_widget',
-        'delete_ui_widget',
-        'clear_scene',
-        'load_sample',
-        'load_world_preset',
-        'sample_terrain_height',
-        'scatter_on_terrain',
-        'set_environment',
-        'manage_levels',
-        'apply_batch',
-        'play_and_inspect',
-        'stop_play',
-        'capture_viewport',
-        'undo_last_action',
-      ]
+      toolNames,
+      engineMod.AI_MCP_TOOL_CATALOG.map((t) => t.name),
+      'MCP server TOOLS and AI_MCP_TOOL_CATALOG must stay in sync'
     );
 
     // 2. Reject invalid token (401)

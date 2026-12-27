@@ -1185,6 +1185,271 @@ def _validate_safety(code):
         "issues": issues,
     }, ensure_ascii=False)
 
+_DICT_METHODS = {
+    "get", "keys", "values", "items", "copy", "update", "pop",
+    "popitem", "setdefault", "clear", "fromkeys",
+}
+
+_CAMELCASE_HOOKS = {
+    "onStart": "on_start",
+    "onUpdate": "on_update",
+    "onCollide": "on_collide",
+}
+
+_CAMELCASE_CTX_METHODS = {
+    "setVariable": "set_variable",
+    "getVariable": "get_variable",
+    "setHud": "set_hud",
+    "getHud": "get_hud",
+    "loadLevel": "load_level",
+    "getTerrainHeight": "get_terrain_height",
+    "setCameraPose": "set_camera_pose",
+    "setCameraTarget": "set_camera_target",
+    "shakeCamera": "shake_camera",
+    "getCameraAimRay": "get_camera_aim_ray",
+    "getCameraYaw": "get_camera_yaw",
+}
+
+_CAMELCASE_SUB_METHODS = {
+    "input": {
+        "isDown": "is_down",
+        "isAnyDown": "is_any_down",
+        "wasPressed": "was_pressed",
+        "wasReleased": "was_released",
+        "getAxis": "get_axis",
+    },
+    "scene": {
+        "findByTag": "find_by_tag",
+        "findOneByTag": "find_one_by_tag",
+        "getAll": "get_all",
+        "findByComponent": "find_by_component",
+    },
+    "sound": {
+        "playCoin": "play_coin",
+        "playJump": "play_jump",
+        "playHit": "play_hit",
+        "playClear": "play_clear",
+        "playGameOver": "play_game_over",
+        "playTone": "play_tone",
+        "playSpatialTone": "play_spatial_tone",
+        "setBgmTempo": "set_bgm_tempo",
+        "getBgmTempo": "get_bgm_tempo",
+        "setMasterVolume": "set_master_volume",
+    },
+}
+
+_CAMELCASE_GLOBAL_FUNCS = {
+    "applyDamage": "apply_damage",
+    "createEntity": "create_entity",
+    "basisToEulerXYZ": "basis_to_euler_xyz",
+}
+
+def _classify_dict_call(node):
+    if not isinstance(node, ast.Call):
+        return None
+    fn = node.func
+    if isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name) and fn.value.id == "ctx":
+        if fn.attr == "get_hud":
+            return "hud"
+        if fn.attr == "get_camera_aim_ray":
+            return "aim_ray"
+    return None
+
+def _diagnose_python_api(code):
+    empty = {
+        "checkedByAst": True,
+        "issues": [],
+        "sceneGetIds": [],
+        "createdEntityIds": [],
+        "getVariables": [],
+        "setVariables": [],
+    }
+    if not code or not code.strip():
+        return json.dumps(empty)
+    try:
+        tree = ast.parse(code, filename="<script>")
+    except SyntaxError:
+        return json.dumps(empty)
+
+    issues = []
+    seen_issues = set()
+    scene_get_ids = []
+    created_entity_ids = set()
+    get_variables = []
+    set_variables = set()
+
+    def add_issue(code_key, line, message):
+        sig = (code_key, line, message)
+        if sig in seen_issues:
+            return
+        seen_issues.add(sig)
+        issues.append({
+            "code": code_key,
+            "line": line,
+            "message": message,
+        })
+
+    # 1. Top-level camelCase hooks
+    for stmt in tree.body:
+        if isinstance(stmt, ast.FunctionDef) and stmt.name in _CAMELCASE_HOOKS:
+            expected = _CAMELCASE_HOOKS[stmt.name]
+            add_issue(
+                "python_camelcase_hook",
+                getattr(stmt, "lineno", None),
+                f'フック名 "{stmt.name}" は Python ランタイムから呼ばれません。"{expected}" に変更してください。',
+            )
+
+    # 2. Scope-aware dict-return variable tracking (e.g. hud = ctx.get_hud(); hud.phase)
+    def scan_block(stmts, dict_vars):
+        for st in stmts:
+            # Inspect expressions inside statement before assignment updates
+            if isinstance(st, ast.Assign):
+                scan_expr(st.value, dict_vars)
+                kind = _classify_dict_call(st.value)
+                for tgt in st.targets:
+                    if isinstance(tgt, ast.Name):
+                        if kind is not None:
+                            dict_vars[tgt.id] = kind
+                        elif tgt.id in dict_vars:
+                            del dict_vars[tgt.id]
+                    else:
+                        scan_expr(tgt, dict_vars)
+            elif isinstance(st, ast.AnnAssign):
+                if st.value is not None:
+                    scan_expr(st.value, dict_vars)
+                kind = _classify_dict_call(st.value) if st.value is not None else None
+                if isinstance(st.target, ast.Name):
+                    if kind is not None:
+                        dict_vars[st.target.id] = kind
+                    elif st.target.id in dict_vars:
+                        del dict_vars[st.target.id]
+            elif isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                # New local scope per function
+                scan_block(st.body, {})
+            elif isinstance(st, ast.ClassDef):
+                scan_block(st.body, {})
+            elif isinstance(st, ast.If):
+                scan_expr(st.test, dict_vars)
+                scan_block(st.body, dict(dict_vars))
+                scan_block(st.orelse, dict(dict_vars))
+            elif isinstance(st, (ast.For, ast.AsyncFor)):
+                scan_expr(st.iter, dict_vars)
+                body_vars = dict(dict_vars)
+                if isinstance(st.target, ast.Name) and st.target.id in body_vars:
+                    del body_vars[st.target.id]
+                scan_block(st.body, body_vars)
+                scan_block(st.orelse, dict(dict_vars))
+            elif isinstance(st, ast.While):
+                scan_expr(st.test, dict_vars)
+                scan_block(st.body, dict(dict_vars))
+                scan_block(st.orelse, dict(dict_vars))
+            elif isinstance(st, ast.With):
+                body_vars = dict(dict_vars)
+                for item in st.items:
+                    scan_expr(item.context_expr, dict_vars)
+                    if isinstance(item.optional_vars, ast.Name) and item.optional_vars.id in body_vars:
+                        del body_vars[item.optional_vars.id]
+                scan_block(st.body, body_vars)
+            elif isinstance(st, ast.Try):
+                scan_block(st.body, dict(dict_vars))
+                for h in st.handlers:
+                    scan_block(h.body, dict(dict_vars))
+                scan_block(st.orelse, dict(dict_vars))
+                scan_block(st.finalbody, dict(dict_vars))
+            else:
+                for child in ast.iter_child_nodes(st):
+                    scan_expr(child, dict_vars)
+
+    def scan_expr(node, dict_vars):
+        if node is None:
+            return
+        if isinstance(node, ast.Attribute):
+            # Direct call attribute access: ctx.get_hud().phase / ctx.get_camera_aim_ray().origin
+            direct_kind = _classify_dict_call(node.value)
+            if direct_kind is not None and node.attr not in _DICT_METHODS:
+                api_label = "ctx.get_hud()" if direct_kind == "hud" else "ctx.get_camera_aim_ray()"
+                add_issue(
+                    "python_dict_attr_access",
+                    getattr(node, "lineno", None),
+                    f'{api_label} は dict を返すため ".{node.attr}" は AttributeError になります。{api_label}.get("{node.attr}") または ["{node.attr}"] を使ってください。',
+                )
+            elif isinstance(node.value, ast.Name) and node.value.id in dict_vars and node.attr not in _DICT_METHODS:
+                var_name = node.value.id
+                kind = dict_vars[var_name]
+                api_label = "ctx.get_hud()" if kind == "hud" else "ctx.get_camera_aim_ray()"
+                add_issue(
+                    "python_dict_attr_access",
+                    getattr(node, "lineno", None),
+                    f'"{var_name}" は {api_label} が返す dict のため "{var_name}.{node.attr}" は AttributeError になります。{var_name}.get("{node.attr}") または {var_name}["{node.attr}"] を使ってください。',
+                )
+        elif isinstance(node, ast.Call):
+            fn = node.func
+            lineno = getattr(node, "lineno", None)
+            if isinstance(fn, ast.Name):
+                if fn.id in _CAMELCASE_GLOBAL_FUNCS:
+                    expected = _CAMELCASE_GLOBAL_FUNCS[fn.id]
+                    add_issue(
+                        "python_camelcase_api",
+                        lineno,
+                        f'"{fn.id}()" は旧 camelCase 名です。Python API では "{expected}()" を使ってください。',
+                    )
+                elif fn.id == "create_entity" and len(node.args) >= 1 and isinstance(node.args[0], ast.Dict):
+                    d = node.args[0]
+                    for k, v in zip(d.keys, d.values):
+                        if isinstance(k, ast.Constant) and k.value == "id" and isinstance(v, ast.Constant) and isinstance(v.value, str):
+                            created_entity_ids.add(v.value)
+            elif isinstance(fn, ast.Attribute):
+                # ctx.<method>(...)
+                if isinstance(fn.value, ast.Name) and fn.value.id == "ctx":
+                    if fn.attr in _CAMELCASE_CTX_METHODS:
+                        expected = _CAMELCASE_CTX_METHODS[fn.attr]
+                        add_issue(
+                            "python_camelcase_api",
+                            lineno,
+                            f'"ctx.{fn.attr}()" は旧 camelCase 名です。"ctx.{expected}()" を使ってください。',
+                        )
+                    elif fn.attr == "get_variable" and len(node.args) >= 1:
+                        arg0 = node.args[0]
+                        if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str) and arg0.value.strip():
+                            get_variables.append({"name": arg0.value, "line": lineno})
+                    elif fn.attr == "set_variable" and len(node.args) >= 1:
+                        arg0 = node.args[0]
+                        if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str) and arg0.value.strip():
+                            set_variables.add(arg0.value)
+                # ctx.<subobj>.<method>(...)
+                elif (
+                    isinstance(fn.value, ast.Attribute)
+                    and isinstance(fn.value.value, ast.Name)
+                    and fn.value.value.id == "ctx"
+                ):
+                    sub_name = fn.value.attr
+                    sub_map = _CAMELCASE_SUB_METHODS.get(sub_name)
+                    if sub_map and fn.attr in sub_map:
+                        expected = sub_map[fn.attr]
+                        add_issue(
+                            "python_camelcase_api",
+                            lineno,
+                            f'"ctx.{sub_name}.{fn.attr}()" は旧 camelCase 名です。"ctx.{sub_name}.{expected}()" を使ってください。',
+                        )
+                    elif sub_name == "scene" and fn.attr == "get" and len(node.args) >= 1:
+                        arg0 = node.args[0]
+                        if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str) and arg0.value.strip():
+                            scene_get_ids.append({"id": arg0.value, "line": lineno})
+
+        for child in ast.iter_child_nodes(node):
+            scan_expr(child, dict_vars)
+
+    scan_block(tree.body, {})
+
+    return json.dumps({
+        "checkedByAst": True,
+        "issues": issues,
+        "sceneGetIds": scene_get_ids,
+        "createdEntityIds": sorted(created_entity_ids),
+        "getVariables": get_variables,
+        "setVariables": sorted(set_variables),
+    }, ensure_ascii=False)
+
 def _destroy_handle(obj):
     pass
 `;

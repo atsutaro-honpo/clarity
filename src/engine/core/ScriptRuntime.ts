@@ -49,6 +49,21 @@ export interface PythonSafetyResult {
   issues: PythonSafetyIssue[];
 }
 
+export interface PythonApiDiagnosticIssue {
+  code: 'python_dict_attr_access' | 'python_camelcase_hook' | 'python_camelcase_api';
+  message: string;
+  line?: number | null;
+}
+
+export interface PythonApiDiagnosticResult {
+  checkedByAst: boolean;
+  issues: PythonApiDiagnosticIssue[];
+  sceneGetIds: Array<{ id: string; line?: number | null }>;
+  createdEntityIds: string[];
+  getVariables: Array<{ name: string; line?: number | null }>;
+  setVariables: string[];
+}
+
 interface PyodideInstance {
   runPython: (code: string, options?: { globals?: unknown }) => unknown;
   globals: {
@@ -165,6 +180,7 @@ interface PyBootstrapApi {
   ) => string;
   validate_syntax: (code: string) => string;
   validate_safety: (code: string) => string;
+  diagnose_api: (code: string) => string;
   reset_loop_guard: () => void;
   destroy_handle: (obj: unknown) => void;
 }
@@ -498,6 +514,7 @@ export async function preloadPythonRuntime(): Promise<void> {
         run_with_trace: py.globals.get('_run_with_trace') as PyBootstrapApi['run_with_trace'],
         validate_syntax: py.globals.get('_validate_syntax') as PyBootstrapApi['validate_syntax'],
         validate_safety: py.globals.get('_validate_safety') as PyBootstrapApi['validate_safety'],
+        diagnose_api: py.globals.get('_diagnose_python_api') as PyBootstrapApi['diagnose_api'],
         reset_loop_guard: py.globals.get('_reset_loop_guard') as PyBootstrapApi['reset_loop_guard'],
         destroy_handle: py.globals.get('_destroy_handle') as PyBootstrapApi['destroy_handle'],
       };
@@ -557,6 +574,33 @@ export function validatePythonSafety(code: string): PythonSafetyResult {
       checkedByAst: true,
       issues: [{ code: 'syntax_error', message: 'AST 安全検証結果の解析に失敗しました。' }],
     };
+  }
+}
+
+/**
+ * CPython AST を用いて、Clarity Python API のよくある誤用
+ * （dict 戻り値への属性アクセス、旧 camelCase フック/API、シーン横断 ID/変数参照）を静的抽出する。
+ */
+export function diagnosePythonApiUsage(code: string): PythonApiDiagnosticResult {
+  const empty: PythonApiDiagnosticResult = {
+    checkedByAst: false,
+    issues: [],
+    sceneGetIds: [],
+    createdEntityIds: [],
+    getVariables: [],
+    setVariables: [],
+  };
+  if (!code.trim()) {
+    return { ...empty, checkedByAst: true };
+  }
+  if (!bootstrapApi) {
+    return empty;
+  }
+  try {
+    const raw = bootstrapApi.diagnose_api(code);
+    return JSON.parse(raw) as PythonApiDiagnosticResult;
+  } catch {
+    return empty;
   }
 }
 

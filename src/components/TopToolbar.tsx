@@ -1,5 +1,8 @@
 import React from 'react';
 import {
+  AI_MCP_TOOL_CATALOG,
+  CHARACTER_PRESETS,
+  DEFAULT_WORLD_PRESET_ENTRIES,
   ENGINE_VERSION,
   type CameraMode,
   type EngineSnapshot,
@@ -495,8 +498,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               </span>
             ),
             helpTitle: 'Clarity AI Studio',
-            helpText:
-              'ブラウザ上で Web AI プロンプト作成・JSON 検証・日本語 Diff 反映・15キャラ/6地形プリセット・ローカル MCP (23ツール) 連携を体験できます。',
+            helpText: `ブラウザ上で Web AI プロンプト作成・JSON 検証・日本語 Diff 反映・${CHARACTER_PRESETS.length}キャラ/${DEFAULT_WORLD_PRESET_ENTRIES.length}地形プリセット・ローカル MCP (${AI_MCP_TOOL_CATALOG.length}ツール) 連携を体験できます。`,
             onClick: onOpenAIStudio,
             border: aiConnected ? '#34d399' : '#38bdf8',
             background: aiConnected

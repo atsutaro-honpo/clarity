@@ -105,6 +105,42 @@ export interface AIBridgeToolOptions {
   confirmAction?: (toolName: string, summaryJa: string) => boolean | Promise<boolean>;
 }
 
+export interface AIMcpToolCatalogItem {
+  name: string;
+  label: string;
+  kind: 'read' | 'write' | 'run';
+}
+
+export const AI_MCP_TOOL_CATALOG: readonly AIMcpToolCatalogItem[] = [
+  { name: 'get_ai_spec', label: '仕様書取得', kind: 'read' },
+  { name: 'list_assets', label: 'アセット検索', kind: 'read' },
+  { name: 'list_character_presets', label: 'キャラ一覧', kind: 'read' },
+  { name: 'list_visual_presets', label: '3Dモデル一覧', kind: 'read' },
+  { name: 'get_scene_summary', label: '軽量要約', kind: 'read' },
+  { name: 'validate_scene', label: 'AST・診断', kind: 'read' },
+  { name: 'export_scene', label: 'JSON書出', kind: 'read' },
+  { name: 'get_entity', label: '個体詳細', kind: 'read' },
+  { name: 'spawn_entities', label: '一括配置', kind: 'write' },
+  { name: 'update_entity', label: '個体更新', kind: 'write' },
+  { name: 'delete_entity', label: '削除', kind: 'write' },
+  { name: 'set_entity_script', label: 'Python書込', kind: 'write' },
+  { name: 'set_variables', label: 'グローバル変数', kind: 'write' },
+  { name: 'set_ui_widget', label: 'UI追加/更新', kind: 'write' },
+  { name: 'delete_ui_widget', label: 'UI削除', kind: 'write' },
+  { name: 'clear_scene', label: 'シーン消去', kind: 'write' },
+  { name: 'load_sample', label: 'サンプル読込', kind: 'write' },
+  { name: 'load_world_preset', label: '地形読込', kind: 'write' },
+  { name: 'sample_terrain_height', label: '地形標高取得', kind: 'read' },
+  { name: 'scatter_on_terrain', label: '地形自動配置', kind: 'write' },
+  { name: 'set_environment', label: '環境/シェーダー', kind: 'write' },
+  { name: 'manage_levels', label: 'ステージ管理', kind: 'write' },
+  { name: 'apply_batch', label: '一括Undo適用', kind: 'write' },
+  { name: 'play_and_inspect', label: '自動プレイ検証', kind: 'run' },
+  { name: 'stop_play', label: 'Play終了', kind: 'run' },
+  { name: 'capture_viewport', label: '視点撮影', kind: 'run' },
+  { name: 'undo_last_action', label: 'Undo', kind: 'write' },
+];
+
 const MUTATING_TOOLS = new Set([
   'spawn_entities',
   'update_entity',

@@ -1,9 +1,12 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   BEHAVIOR_CATALOG,
+  BGM_PRESET_IDS,
   CHARACTER_PRESETS,
+  DEFAULT_WORLD_PRESET_ENTRIES,
   GameEngine,
   SimpleAABBPhysics,
+  analyzePythonCodeSmells,
   buildAISelfRepairPrompt,
   buildWebAIBuilderPrompt,
   createEntity,
@@ -471,5 +474,154 @@ def on_start(self, ctx, state):
 
       engine.dispose();
     }
+  });
+
+  it('keeps generateAISpecMarkdown in sync with all BGM_PRESET_IDS and DEFAULT_WORLD_PRESET_ENTRIES', () => {
+    const spec = generateAISpecMarkdown({ includePacks: ['core'] });
+    for (const bgm of BGM_PRESET_IDS) {
+      expect(spec, `missing bgmPreset ${bgm}`).toContain(`\`${bgm}\``);
+    }
+    expect(DEFAULT_WORLD_PRESET_ENTRIES).toHaveLength(WORLD_BIOME_PRESETS.length);
+    for (const wp of WORLD_BIOME_PRESETS) {
+      expect(spec, `missing world preset ${wp.key}`).toContain(`\`${wp.key}\``);
+    }
+  });
+
+  it('detects Python API misuses (dict attr access, camelCase hooks/APIs, unknown entity IDs & variables) without false positives', () => {
+    const buggyScene: SceneJSON = {
+      version: 2,
+      variables: { declared_var: 1 },
+      entities: [
+        {
+          id: 'ground',
+          name: 'Ground',
+          tag: 'terrain',
+          isStatic: true,
+          isTrigger: false,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          gravityScale: 0,
+          transform: {
+            x: 0,
+            y: -0.5,
+            z: 0,
+            rotationX: 0,
+            rotationY: 0,
+            rotationZ: 0,
+            scaleX: 1,
+            scaleY: 1,
+            scaleZ: 1,
+            width: 20,
+            height: 1,
+            depth: 20,
+          },
+          renderable: { type: 'box3d', color: '#4ade80' },
+        },
+        {
+          id: 'hero',
+          name: 'Hero',
+          tag: 'player',
+          isStatic: false,
+          isTrigger: false,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          gravityScale: 1,
+          transform: {
+            x: 0,
+            y: 1,
+            z: 0,
+            rotationX: 0,
+            rotationY: 0,
+            rotationZ: 0,
+            scaleX: 1,
+            scaleY: 1,
+            scaleZ: 1,
+            width: 1,
+            height: 1.8,
+            depth: 1,
+          },
+          renderable: { type: 'box3d', color: '#38bdf8' },
+          components: {
+            script: {
+              enabled: true,
+              language: 'python',
+              code: `
+def onUpdate(self, ctx, dt, collisions, state):
+    if ctx.get_hud().phase != "playing":
+        return
+    hud = ctx.get_hud()
+    s = hud.score
+    ray = ctx.get_camera_aim_ray()
+    if ray:
+        o = ray.origin
+    ctx.setVariable("x", s)
+    if ctx.input.wasPressed("KeyF"):
+        applyDamage(self, 5, "enemy", ctx)
+    missing = ctx.scene.get("does_not_exist")
+    val = ctx.get_variable("undeclared_var")
+`,
+            },
+          },
+        },
+      ],
+    };
+
+    const diag = diagnoseScene(buggyScene, { checkPythonSafety: true });
+    expect(diag.valid).toBe(true);
+    const codes = diag.diagnostics.map((d) => d.code);
+    expect(codes).toContain('python_camelcase_hook');
+    expect(codes).toContain('python_dict_attr_access');
+    expect(codes.filter((c) => c === 'python_dict_attr_access').length).toBeGreaterThanOrEqual(3);
+    expect(codes).toContain('python_camelcase_api');
+    expect(codes).toContain('python_unknown_entity_id');
+    expect(codes).toContain('python_unknown_variable');
+
+    const smells = analyzePythonCodeSmells('if ctx.get_hud().phase == "playing":\n    pass\n');
+    expect(smells.some((s) => s.id.startsWith('dict_attr_'))).toBe(true);
+
+    // Clean script using dict .get(), subscript, dynamic create_entity ID, and reassigned variable
+    const cleanScene: SceneJSON = {
+      ...buggyScene,
+      entities: [
+        buggyScene.entities[0],
+        {
+          ...buggyScene.entities[1],
+          components: {
+            script: {
+              enabled: true,
+              language: 'python',
+              code: `
+from clarity import create_entity, apply_damage
+
+def on_start(self, ctx, state):
+    ctx.set_variable("runtime_score", 0)
+    bullet = create_entity({"id": "dyn_bullet", "name": "Bullet", "tag": "bullet"})
+    ctx.scene.add(bullet)
+
+def on_update(self, ctx, dt, collisions, state):
+    hud = ctx.get_hud()
+    if hud.get("phase") != "playing":
+        return
+    hud = self
+    _tag = hud.tag
+    ray = ctx.get_camera_aim_ray()
+    if ray:
+        _o = ray["origin"]
+    _b = ctx.scene.get("dyn_bullet")
+    _g = ctx.scene.get("ground")
+    _v1 = ctx.get_variable("declared_var")
+    _v2 = ctx.get_variable("runtime_score")
+`,
+            },
+          },
+        },
+      ],
+    };
+
+    const cleanDiag = diagnoseScene(cleanScene, { checkPythonSafety: true });
+    expect(cleanDiag.valid).toBe(true);
+    expect(cleanDiag.diagnostics).toEqual([]);
   });
 });

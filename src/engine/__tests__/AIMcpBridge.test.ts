@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
+  AI_MCP_TOOL_CATALOG,
   CHARACTER_PRESETS,
   ClarityAIBridgeClient,
   GameEngine,
@@ -46,7 +47,7 @@ function createMockRenderer(
   };
 }
 
-describe('AI Integration Step 2: Local MCP Bridge & All 24 Tools', () => {
+describe('AI Integration Step 2: Local MCP Bridge & All 27 Tools', () => {
   beforeAll(async () => {
     await preloadPythonRuntime();
   });
@@ -1295,5 +1296,14 @@ def on_update(self, ctx, dt, collisions, state):
     expect(spawned?.renderable.visualAccent).toBe('#fef08a');
 
     engine.dispose();
+  });
+
+  it('exposes all 27 unique tools in AI_MCP_TOOL_CATALOG including terrain and visual preset tools', () => {
+    expect(AI_MCP_TOOL_CATALOG).toHaveLength(27);
+    const names = AI_MCP_TOOL_CATALOG.map((t) => t.name);
+    expect(new Set(names).size).toBe(27);
+    expect(names).toContain('list_visual_presets');
+    expect(names).toContain('sample_terrain_height');
+    expect(names).toContain('scatter_on_terrain');
   });
 });

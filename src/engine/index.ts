@@ -142,10 +142,13 @@ export {
   setPyodideIndexURL,
   validatePythonSafety,
   validatePythonSyntax,
+  diagnosePythonApiUsage,
   type ScriptBehavior,
   type ScriptTemplateItem,
   type PythonSafetyIssue,
   type PythonSafetyResult,
+  type PythonApiDiagnosticIssue,
+  type PythonApiDiagnosticResult,
   type PythonSyntaxCheckResult,
   type PythonFrameTrace,
   type ScriptTraceFrame,
@@ -174,6 +177,7 @@ export {
   type PhysicsFeelPreset,
 } from './core/educationPresets';
 export {
+  DEFAULT_WORLD_PRESET_ENTRIES,
   diagnoseScene,
   generateAISpecMarkdown,
   getSceneSummary,
@@ -199,9 +203,11 @@ export {
   type AISelfRepairPromptOptions,
 } from './core/aiPayload';
 export {
+  AI_MCP_TOOL_CATALOG,
   ClarityAIBridgeClient,
   executeAIBridgeTool,
   isLocalhostWebSocketUrl,
+  type AIMcpToolCatalogItem,
   type AIBridgeActivityEntry,
   type AIBridgeConnectionStatus,
   type AIBridgeStateSnapshot,

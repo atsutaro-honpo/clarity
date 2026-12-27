@@ -275,13 +275,28 @@ export function analyzePythonCodeSmells(code: string): PythonCodeSmell[] {
         hintJa: 'Python 版では on_start / on_update / on_collide（snake_case）を使います。',
       });
     }
-    if (/\b(ctx\.setVariable|ctx\.getVariable|applyDamage|createEntity)\s*\(/.test(trimmed)) {
+    if (/\b(ctx\.setVariable|ctx\.getVariable|ctx\.setHud|ctx\.getHud|ctx\.input\.isDown|ctx\.input\.wasPressed|ctx\.scene\.findByTag|applyDamage|createEntity)\s*\(/.test(trimmed)) {
       smells.push({
         id: `api_case_${lineNum}`,
         severity: 'info',
         line: lineNum,
         titleJa: 'API 名が旧 camelCase のままです',
-        hintJa: 'ctx.set_variable / ctx.get_variable / apply_damage / create_entity を使ってください。',
+        hintJa: 'ctx.set_variable / ctx.get_variable / ctx.get_hud / apply_damage / create_entity を使ってください。',
+      });
+    }
+
+    // 5. dict 戻り値（get_hud / get_camera_aim_ray）への属性アクセス誤用
+    const dictAttrMatch = trimmed.match(/\bctx\.(get_hud|get_camera_aim_ray)\s*\(\s*\)\.([a-zA-Z_]\w*)/);
+    if (
+      dictAttrMatch &&
+      !['get', 'keys', 'values', 'items', 'copy', 'update', 'pop', 'setdefault', 'clear'].includes(dictAttrMatch[2])
+    ) {
+      smells.push({
+        id: `dict_attr_${lineNum}`,
+        severity: 'warn',
+        line: lineNum,
+        titleJa: `ctx.${dictAttrMatch[1]}() の戻り値は dict です`,
+        hintJa: `".${dictAttrMatch[2]}" ではなく ctx.${dictAttrMatch[1]}().get("${dictAttrMatch[2]}") のようにキー参照してください。`,
       });
     }
   }
