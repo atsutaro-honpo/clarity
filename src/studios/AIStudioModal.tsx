@@ -1455,19 +1455,23 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
                                 background:
                                   prop === 'beast'
                                     ? 'rgba(239, 68, 68, 0.22)'
-                                    : prop === 'animal'
-                                      ? 'rgba(16, 185, 129, 0.22)'
-                                      : prop === 'heroic'
-                                        ? 'rgba(56, 189, 248, 0.22)'
-                                        : 'rgba(148, 163, 184, 0.2)',
+                                    : prop === 'chibi'
+                                      ? 'rgba(245, 158, 11, 0.24)'
+                                      : prop === 'animal'
+                                        ? 'rgba(16, 185, 129, 0.22)'
+                                        : prop === 'heroic'
+                                          ? 'rgba(56, 189, 248, 0.22)'
+                                          : 'rgba(148, 163, 184, 0.2)',
                                 color:
                                   prop === 'beast'
                                     ? '#fca5a5'
-                                    : prop === 'animal'
-                                      ? '#6ee7b7'
-                                      : prop === 'heroic'
-                                        ? '#7dd3fc'
-                                        : '#e2e8f0',
+                                    : prop === 'chibi'
+                                      ? '#fde047'
+                                      : prop === 'animal'
+                                        ? '#6ee7b7'
+                                        : prop === 'heroic'
+                                          ? '#7dd3fc'
+                                          : '#e2e8f0',
                               }}
                             >
                               {prop}

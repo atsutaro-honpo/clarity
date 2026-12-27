@@ -31,13 +31,29 @@ function createMockRenderer(): {
   renderer: IRenderer;
   setMode: (mode: '2d' | '3d' | 'fps') => void;
   setMouseSensitivity: ReturnType<typeof vi.fn>;
+  setInvertY: ReturnType<typeof vi.fn>;
+  setFpsFov: ReturnType<typeof vi.fn>;
+  toggleShoulderView: ReturnType<typeof vi.fn>;
   requestFpsPointerLock: ReturnType<typeof vi.fn>;
   emitPointerLock: (locked: boolean) => void;
 } {
   let cameraMode: '2d' | '3d' | 'fps' = '3d';
   let sensitivity = 1.0;
+  let invertY = false;
+  let fpsFov = 75;
+  let shoulderView = false;
   const setMouseSensitivity = vi.fn((scale: number) => {
     sensitivity = scale;
+  });
+  const setInvertY = vi.fn((invert: boolean) => {
+    invertY = invert;
+  });
+  const setFpsFov = vi.fn((fov: number) => {
+    fpsFov = fov;
+  });
+  const toggleShoulderView = vi.fn((force?: boolean) => {
+    shoulderView = typeof force === 'boolean' ? force : !shoulderView;
+    return shoulderView;
   });
   const requestFpsPointerLock = vi.fn();
 
@@ -55,6 +71,11 @@ function createMockRenderer(): {
     setFpsActive: () => {},
     setMouseSensitivity,
     getMouseSensitivity: () => sensitivity,
+    setInvertY,
+    isInvertY: () => invertY,
+    setFpsFov,
+    getFpsFov: () => fpsFov,
+    toggleShoulderView,
     requestFpsPointerLock,
     isFpsPointerLocked: () => false,
     focusOnEntity: () => {},
@@ -80,6 +101,9 @@ function createMockRenderer(): {
       cameraMode = m;
     },
     setMouseSensitivity,
+    setInvertY,
+    setFpsFov,
+    toggleShoulderView,
     requestFpsPointerLock,
     emitPointerLock: (locked) => {
       renderer.onFpsPointerLockChange?.(locked);
@@ -94,25 +118,48 @@ describe('FPS controls, PointerLock auto-pause, SoundManager BGM/SE split, and u
 
     const clamped = clampUserSettings({
       mouseSensitivity: 99,
+      invertY: true,
+      fpsFov: 150,
       masterVolume: -0.5,
       bgmVolume: 1.8,
       sfxVolume: Number.NaN,
     });
     expect(clamped).toEqual({
       mouseSensitivity: 2.5,
+      invertY: true,
+      fpsFov: 100,
       masterVolume: 0,
       bgmVolume: 1,
       sfxVolume: DEFAULT_USER_SETTINGS.sfxVolume,
     });
 
     expect(
+      clampUserSettings({
+        fpsFov: 30,
+        invertY: 'yes' as unknown as boolean,
+      })
+    ).toMatchObject({
+      fpsFov: 55,
+      invertY: false,
+    });
+
+    expect(
       saveUserSettings(
-        { mouseSensitivity: 1.45, masterVolume: 0.6, bgmVolume: 0.25, sfxVolume: 0.8 },
+        {
+          mouseSensitivity: 1.45,
+          invertY: true,
+          fpsFov: 88,
+          masterVolume: 0.6,
+          bgmVolume: 0.25,
+          sfxVolume: 0.8,
+        },
         storage
       )
     ).toBe(true);
     expect(loadUserSettings(storage)).toEqual({
       mouseSensitivity: 1.45,
+      invertY: true,
+      fpsFov: 88,
       masterVolume: 0.6,
       bgmVolume: 0.25,
       sfxVolume: 0.8,
@@ -143,7 +190,7 @@ describe('FPS controls, PointerLock auto-pause, SoundManager BGM/SE split, and u
     sound.stopBgm();
   });
 
-  it('auto-pauses on PointerLock exit only during FPS play and delegates sensitivity/volume controls', () => {
+  it('auto-pauses on PointerLock exit only during FPS play and delegates sensitivity/invertY/FOV/volume controls', () => {
     const mock = createMockRenderer();
     const engine = new GameEngine({
       container: {} as HTMLElement,
@@ -176,10 +223,22 @@ describe('FPS controls, PointerLock auto-pause, SoundManager BGM/SE split, and u
     expect(engine.getSnapshot().isPaused).toBe(false);
     expect(mock.requestFpsPointerLock).toHaveBeenCalledTimes(1);
 
-    // 感度・BGM/SE 音量委譲
+    // 感度・Y軸反転・FOV・肩越し視点・BGM/SE 音量委譲
     engine.setMouseSensitivity(1.75);
     expect(mock.setMouseSensitivity).toHaveBeenCalledWith(1.75);
     expect(engine.getMouseSensitivity()).toBe(1.75);
+
+    engine.setInvertY(true);
+    expect(mock.setInvertY).toHaveBeenCalledWith(true);
+    expect(engine.isInvertY()).toBe(true);
+
+    engine.setFpsFov(90);
+    expect(mock.setFpsFov).toHaveBeenCalledWith(90);
+    expect(engine.getFpsFov()).toBe(90);
+
+    expect(engine.toggleShoulderView()).toBe(true);
+    expect(engine.toggleShoulderView(false)).toBe(false);
+    expect(mock.toggleShoulderView).toHaveBeenCalledTimes(2);
 
     engine.setBgmVolume(0.4);
     engine.setSfxVolume(0.7);

@@ -317,6 +317,19 @@ export async function preloadPythonRuntime(): Promise<void> {
         }
       );
       py.globals.set(
+        '_js_scene_get_environment_json',
+        (rawScene: { getEnvironment?: () => unknown }): string =>
+          JSON.stringify(rawScene.getEnvironment ? rawScene.getEnvironment() : {})
+      );
+      py.globals.set(
+        '_js_scene_set_environment_json',
+        (rawScene: { setEnvironment?: (patch: Record<string, unknown>) => void }, patchJson: string): void => {
+          if (typeof rawScene.setEnvironment === 'function') {
+            rawScene.setEnvironment(JSON.parse(patchJson) as Record<string, unknown>);
+          }
+        }
+      );
+      py.globals.set(
         '_js_particles_emit_json',
         (rawParticles: ParticleSystem, optsJson: string): void => {
           rawParticles.emit(JSON.parse(optsJson) as Parameters<ParticleSystem['emit']>[0]);

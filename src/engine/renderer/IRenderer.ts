@@ -113,6 +113,11 @@ export interface IRenderer {
   setFpsActive?(active: boolean): void;
   setMouseSensitivity?(scale: number): void;
   getMouseSensitivity?(): number;
+  setInvertY?(invert: boolean): void;
+  isInvertY?(): boolean;
+  setFpsFov?(fov: number): void;
+  getFpsFov?(): number;
+  toggleShoulderView?(force?: boolean): boolean;
   requestFpsPointerLock?(): void;
   isFpsPointerLocked?(): boolean;
   onFpsPointerLockChange?: (locked: boolean) => void;

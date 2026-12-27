@@ -24,13 +24,15 @@ export const MinimapWidget: React.FC<MinimapWidgetProps> = ({ widget, getScene, 
   const [plot, setPlot] = useState<MinimapPlot>(EMPTY_PLOT);
   const getSceneRef = useRef(getScene);
   getSceneRef.current = getScene;
+  const widgetRef = useRef(widget);
+  widgetRef.current = widget;
   const clipId = useId();
 
   useEffect(() => {
     const updatePlot = (): void => {
       const scene = getSceneRef.current();
       if (!scene) return;
-      setPlot(computeMinimapPlot(scene, widget));
+      setPlot(computeMinimapPlot(scene, widgetRef.current));
     };
 
     updatePlot();

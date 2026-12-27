@@ -25,6 +25,28 @@ interface FeaturedConfig {
 
 const FEATURED_GAMES: readonly FeaturedConfig[] = [
   {
+    id: 'blocka-ocarina',
+    emoji: '🗡️',
+    title: 'Blocka Ocarina（時のオカリナ風）',
+    tag: 'Switch 2版風 · オカリナ/Z注目/ボス戦',
+    gradient: 'linear-gradient(135deg, rgba(21,128,61,0.52) 0%, rgba(202,138,4,0.4) 100%)',
+    border: '#10b981',
+    accent: '#fde047',
+    fallbackDesc:
+      'Switch 2 版『時のオカリナ』風の3D冒険！Z注目＆妖精・オカリナ演奏（昼⇄夜／時の扉解放）・マスターソード抜剣・甲殻魔獣ゴーマ戦＆万魔殿を収録。',
+  },
+  {
+    id: 'blocka-odyssey',
+    emoji: '🎩',
+    title: 'Blocka Odyssey（箱庭アクション）',
+    tag: 'オデッセイ風 · 帽子/変身/2D土管',
+    gradient: 'linear-gradient(135deg, rgba(220,38,38,0.48) 0%, rgba(234,179,8,0.36) 100%)',
+    border: '#ef4444',
+    accent: '#fde047',
+    fallbackDesc:
+      '赤い飛行船オデッセイ号の待つ箱庭王国で、3段ジャンプ・帽子投げ＆踏み台・カエル変身・2Dドット風壁土管を駆使してパワームーン6個を集める本格3Dアクション！',
+  },
+  {
     id: 'native-blockacraft',
     emoji: '⛏️',
     title: 'BlockaCraft（広大ワールド）',
@@ -82,9 +104,8 @@ type CategoryFilter = 'all' | TutorialCategory;
 const FILTER_OPTIONS: ReadonlyArray<{ key: CategoryFilter; label: string }> = [
   { key: 'all', label: 'すべて' },
   { key: 'starter', label: 'STEP 1 入門' },
-  { key: 'gimmick', label: 'STEP 2 ギミック' },
-  { key: 'design', label: 'STEP 3 ゲーム構造' },
-  { key: 'script', label: 'STEP 4 Script/ゲーム' },
+  { key: 'design', label: 'STEP 2 ゲーム構造' },
+  { key: 'script', label: 'STEP 3 本格ゲーム / Script' },
 ];
 
 export const SampleGalleryModal: React.FC<SampleGalleryModalProps> = ({
@@ -360,7 +381,7 @@ export const SampleGalleryModal: React.FC<SampleGalleryModalProps> = ({
                 </div>
               </section>
 
-              {/* All 24 Samples Section */}
+              {/* Curated Samples Section */}
               <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <div
                   style={{
@@ -374,13 +395,13 @@ export const SampleGalleryModal: React.FC<SampleGalleryModalProps> = ({
                   }}
                 >
                   <h3 style={{ margin: 0, fontSize: 15, color: '#f8fafc', fontWeight: 800 }}>
-                    📚 すべてのサンプル ({filtered.length} / {tutorials.length})
+                    📚 厳選サンプル一覧 ({filtered.length} / {tutorials.length})
                   </h3>
                   <input
                     type="search"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="キーワードで検索（例: マイクラ、カート、光）"
+                    placeholder="キーワードで検索（例: オデッセイ、マイクラ、カート）"
                     style={{
                       width: 'min(290px, 100%)',
                       padding: '7px 11px',

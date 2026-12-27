@@ -48,6 +48,11 @@ export interface TopToolbarProps {
   onOpenBackgroundStudio: () => void;
   onChangeUIMode: (mode: UIExperienceMode) => void;
   onToggleEditorPanel: () => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  onUndo?: () => void;
+  onRedo?: () => void;
+  onOpenCommandPalette?: () => void;
   belowLeft?: React.ReactNode;
 }
 
@@ -141,6 +146,11 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   onOpenBackgroundStudio,
   onChangeUIMode,
   onToggleEditorPanel,
+  canUndo = false,
+  canRedo = false,
+  onUndo,
+  onRedo,
+  onOpenCommandPalette,
   belowLeft,
 }) => {
   const playButton = (
@@ -681,7 +691,71 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         ) : (
           <>
             {mode === 'edit' ? (
-              playButton
+              <>
+                {playButton}
+                {onUndo && onRedo && (
+                  <div style={{ display: 'inline-flex', gap: 3 }}>
+                    <ToolbarButton
+                      onClick={() => {
+                        if (canUndo) onUndo();
+                      }}
+                      helpTitle="元に戻す (Undo)"
+                      helpText="直前の編集操作を取り消します (Ctrl+Z)。"
+                      style={{
+                        padding: '7px 9px',
+                        borderRadius: 8,
+                        border: '1px solid #334155',
+                        background: 'rgba(15, 23, 42, 0.85)',
+                        color: canUndo ? '#e2e8f0' : '#475569',
+                        opacity: canUndo ? 1 : 0.65,
+                        cursor: canUndo ? 'pointer' : 'not-allowed',
+                        fontSize: 13.5,
+                        fontWeight: 700,
+                      }}
+                    >
+                      ↶
+                    </ToolbarButton>
+                    <ToolbarButton
+                      onClick={() => {
+                        if (canRedo) onRedo();
+                      }}
+                      helpTitle="やり直す (Redo)"
+                      helpText="取り消した操作をやり直します (Ctrl+Y)。"
+                      style={{
+                        padding: '7px 9px',
+                        borderRadius: 8,
+                        border: '1px solid #334155',
+                        background: 'rgba(15, 23, 42, 0.85)',
+                        color: canRedo ? '#e2e8f0' : '#475569',
+                        opacity: canRedo ? 1 : 0.65,
+                        cursor: canRedo ? 'pointer' : 'not-allowed',
+                        fontSize: 13.5,
+                        fontWeight: 700,
+                      }}
+                    >
+                      ↷
+                    </ToolbarButton>
+                  </div>
+                )}
+                {onOpenCommandPalette && (
+                  <ToolbarButton
+                    onClick={onOpenCommandPalette}
+                    helpTitle="コマンドパレット (Ctrl+K)"
+                    helpText="オブジェクト検索・エディタ操作・パーツ配置をキーボードから素早く実行できます。"
+                    style={{
+                      padding: '7px 10px',
+                      borderRadius: 8,
+                      border: '1px solid #38bdf8',
+                      background: 'rgba(14, 116, 144, 0.28)',
+                      color: '#bae6fd',
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                    }}
+                  >
+                    ⌘K 検索
+                  </ToolbarButton>
+                )}
+              </>
             ) : (
               <>
                 {stopButton}

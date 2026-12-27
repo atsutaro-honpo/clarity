@@ -91,7 +91,9 @@ export interface MobileWorkspaceNavProps {
   onRemoveSelected: () => void;
   onGroupSelected: () => void;
   onRemoveEntity: (id: string) => void;
+  onRenameEntity?: (id: string, name: string) => void;
   onOpenCharacterStudio: (entityId?: string | null) => void;
+  onOpenScriptModal?: (entityId: string) => void;
   onOpenObjectStudio: () => void;
   onOpenBackgroundStudio: () => void;
   onOpenVfxStudio: () => void;
@@ -131,7 +133,9 @@ export const MobileWorkspaceNav: React.FC<MobileWorkspaceNavProps> = ({
   onRemoveSelected,
   onGroupSelected,
   onRemoveEntity,
+  onRenameEntity,
   onOpenCharacterStudio,
+  onOpenScriptModal,
   onOpenObjectStudio,
   onOpenBackgroundStudio,
   onOpenVfxStudio,
@@ -250,10 +254,19 @@ export const MobileWorkspaceNav: React.FC<MobileWorkspaceNavProps> = ({
             onRemoveSelected={onRemoveSelected}
             onGroupSelected={onGroupSelected}
             onRemoveEntity={onRemoveEntity}
+            onRenameEntity={onRenameEntity}
             onOpenCharacterStudio={(entityId) => {
               onCloseObjectBrowser();
               onOpenCharacterStudio(entityId ?? null);
             }}
+            onOpenScriptModal={
+              onOpenScriptModal
+                ? (entityId) => {
+                    onCloseObjectBrowser();
+                    onOpenScriptModal(entityId);
+                  }
+                : undefined
+            }
             onCloseDock={onCloseObjectBrowser}
           />
         </MobileBottomSheet>

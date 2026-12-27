@@ -17,6 +17,8 @@ export interface SampleThumbTheme {
 }
 
 const SAMPLE_THEMES: Readonly<Record<string, SampleThumbTheme>> = {
+  'blocka-ocarina': { bg: '#065f46', bg2: '#0284c7', accent: '#facc15', floor: '#15803d', icon: '🗡️', motif: 'ocarina' },
+  'blocka-odyssey': { bg: '#0284c7', bg2: '#38bdf8', accent: '#facc15', floor: '#16a34a', icon: '🎩', motif: 'odyssey' },
   'open-world-first-game': { bg: '#0284c7', bg2: '#38bdf8', accent: '#facc15', floor: '#22c55e', icon: '🏔️', motif: 'openworld' },
   'open-world-highlands-quest': { bg: '#0369a1', bg2: '#10b981', accent: '#facc15', floor: '#15803d', icon: '⛰️', motif: 'openworld_quest' },
   'native-blockacraft': { bg: '#15803d', bg2: '#0ea5e9', accent: '#4ade80', floor: '#65a30d', icon: '⛏️', motif: 'voxel' },
@@ -61,6 +63,80 @@ export function getSampleThumbTheme(id: string): SampleThumbTheme {
 function renderMotifShapes(theme: SampleThumbTheme): React.ReactNode {
   const { motif, accent } = theme;
   switch (motif) {
+    case 'ocarina':
+      return (
+        <>
+          {/* Distant Death Mountain silhouette */}
+          <polygon points="210,132 268,42 320,132" fill="#57534e" opacity="0.92" />
+          <ellipse cx="268" cy="40" rx="22" ry="7" fill="#fca5a5" opacity="0.55" />
+          {/* White Marble Temple of Time Cathedral */}
+          <rect x="44" y="64" width="94" height="68" fill="#e2e8f0" stroke="#94a3b8" strokeWidth="2" />
+          <polygon points="36,64 91,34 146,64" fill="#1e3a8a" stroke="#facc15" strokeWidth="1.5" />
+          <rect x="74" y="92" width="34" height="40" rx="16" fill="#1d4ed8" stroke="#38bdf8" strokeWidth="2" />
+          {/* Stained-Glass Golden Rose Window */}
+          <circle cx="91" cy="72" r="11" fill="#38bdf8" stroke="#facc15" strokeWidth="2.2" />
+          <polygon points="91,64 85,75 97,75" fill="#facc15" />
+          {/* Master Sword in Stone Pedestal */}
+          <polygon points="154,132 162,114 202,114 210,132" fill="#94a3b8" stroke="#e2e8f0" strokeWidth="1.5" />
+          <rect x="179" y="56" width="6" height="58" fill="#f8fafc" stroke="#38bdf8" strokeWidth="1.4" />
+          <path d="M164,62 L182,56 L200,62 L196,68 L182,63 L168,68 Z" fill="#1d4ed8" stroke="#93c5fd" strokeWidth="1.2" />
+          <rect x="179" y="42" width="6" height="16" fill="#1e40af" />
+          <circle cx="182" cy="40" r="4" fill="#facc15" />
+          <circle cx="182" cy="60" r="3" fill="#facc15" />
+          {/* Radiant Azure Fairy Navi */}
+          <circle cx="222" cy="68" r="14" fill="#38bdf8" opacity="0.28" />
+          <ellipse cx="211" cy="64" rx="8" ry="3.5" fill="#e0f2fe" opacity="0.85" transform="rotate(-18 211 64)" />
+          <ellipse cx="233" cy="64" rx="8" ry="3.5" fill="#e0f2fe" opacity="0.85" transform="rotate(18 233 64)" />
+          <circle cx="222" cy="68" r="5.5" fill="#f0f9ff" stroke="#38bdf8" strokeWidth="1.5" />
+          {/* Faceted Emerald Rupee & Golden Crest */}
+          <polygon points="248,104 257,112 257,126 248,134 239,126 239,112" fill="#22c55e" stroke="#bbf7d0" strokeWidth="1.5" />
+          <polygon points="182,20 175,31 189,31" fill="#facc15" opacity="0.92" />
+          <polygon points="175,31 168,42 182,42" fill="#facc15" opacity="0.85" />
+          <polygon points="189,31 182,42 196,42" fill="#facc15" opacity="0.85" />
+        </>
+      );
+    case 'odyssey':
+      return (
+        <>
+          {/* Distant Cascade Waterfall Peak */}
+          <polygon points="188,128 250,40 314,128" fill="#15803d" opacity="0.95" />
+          <path d="M244,54 L256,54 L264,128 L238,128 Z" fill="#38bdf8" opacity="0.92" />
+          <path d="M248,54 L252,54 L256,128 L245,128 Z" fill="#bae6fd" opacity="0.8" />
+          {/* Clouds */}
+          <ellipse cx="62" cy="40" rx="26" ry="11" fill="#ffffff" opacity="0.88" />
+          <ellipse cx="80" cy="36" rx="18" ry="10" fill="#ffffff" opacity="0.92" />
+          {/* Red Top-Hat Odyssey Airship */}
+          <ellipse cx="102" cy="112" rx="46" ry="11" fill="#b91c1c" stroke="#fef08a" strokeWidth="2" />
+          <path d="M72,110 L78,66 L126,66 L132,110 Z" fill="#dc2626" />
+          <rect x="74" y="96" width="56" height="10" rx="2" fill="#facc15" />
+          <rect x="92" y="75" width="20" height="14" rx="4" fill="#38bdf8" stroke="#fef08a" strokeWidth="2" />
+          {/* Golden Globe on top of Airship */}
+          <circle cx="102" cy="54" r="9" fill="#facc15" stroke="#fef9c3" strokeWidth="2" />
+          {/* Green Warp Pipe */}
+          <rect x="256" y="102" width="32" height="32" fill="#16a34a" stroke="#14532d" strokeWidth="2" />
+          <rect x="251" y="94" width="42" height="10" rx="3" fill="#22c55e" stroke="#14532d" strokeWidth="2" />
+          {/* Golden Crescent Power Moon with glow */}
+          <circle cx="186" cy="54" r="24" fill="#fde047" opacity="0.22" />
+          <path
+            d="M192,34 A20,20 0 1,0 192,74 A14,14 0 1,1 192,34 Z"
+            fill="#facc15"
+            stroke="#fef9c3"
+            strokeWidth="2"
+          />
+          <circle cx="174" cy="44" r="2.2" fill="#ffffff" />
+          <circle cx="204" cy="48" r="2.5" fill="#fef08a" />
+          {/* Spinning Red Cappy Hat with expressive eyes */}
+          <ellipse cx="182" cy="122" rx="22" ry="7" fill="#ef4444" stroke="#ffffff" strokeWidth="1.5" />
+          <path d="M168,121 Q182,102 196,121 Z" fill="#dc2626" />
+          <ellipse cx="177" cy="115" rx="3.2" ry="4" fill="#ffffff" />
+          <ellipse cx="187" cy="115" rx="3.2" ry="4" fill="#ffffff" />
+          <circle cx="178" cy="115.5" r="1.6" fill="#0284c7" />
+          <circle cx="188" cy="115.5" r="1.6" fill="#0284c7" />
+          {/* Regional Purple Coins */}
+          <polygon points="144,132 150,128 156,132 156,139 150,143 144,139" fill="#c084fc" stroke="#f3e8ff" strokeWidth="1.5" />
+          <polygon points="218,134 224,130 230,134 230,141 224,145 218,141" fill="#c084fc" stroke="#f3e8ff" strokeWidth="1.5" />
+        </>
+      );
     case 'blocks':
       return (
         <>

@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import {
   type AIBridgeStateSnapshot,
+  type AlignAxis,
+  type AlignMode,
   type BulkEntityPatch,
   type CameraMode,
   type CreateUIWidgetOptions,
@@ -9,7 +11,6 @@ import {
   type EntityComponentData,
   type EntityUpdatePatch,
   type GizmoMode,
-  type ScriptBehavior,
   type UIWidget,
   type VariableValue,
   VOXEL_BLOCK_META,
@@ -22,9 +23,6 @@ import {
 } from '../engine';
 import type { TimeOfDayKey, WorldBiomeKey } from '../games/WorldPresets';
 import { ObjectBrowser } from './ObjectBrowser';
-const ScriptEditorModal = React.lazy(() =>
-  import('./ScriptEditorModal').then((m) => ({ default: m.ScriptEditorModal }))
-);
 import {
   type EditorTab,
   GAMEPLAY_PRESETS,
@@ -113,9 +111,14 @@ export interface DebugPanelProps {
   showObjectBrowser: boolean;
   onToggleObjectBrowser: () => void;
   onOpenCharacterStudio: (entityId?: string) => void;
+  onOpenScriptModal: (entityId: string) => void;
   onSelectEntities: (ids: readonly string[]) => void;
   onFocusEntity: (id: string) => void;
   onGroupSelected: () => void;
+  onCopySelected?: () => void;
+  onPasteEntities?: () => void;
+  onAlignSelected?: (axis: AlignAxis, mode: AlignMode) => void;
+  onDistributeSelected?: (axis: AlignAxis) => void;
   onBulkUpdateEntities: (ids: readonly string[], patch: BulkEntityPatch) => void;
   onSnapEntitiesToTerrain?: (ids: readonly string[]) => number;
   onScatterOnTerrain?: (req: TerrainScatterRequest) => {
@@ -187,9 +190,14 @@ export const DebugPanel: React.FC<DebugPanelProps> = React.memo(({
   onImportJSON,
   onToggleObjectBrowser,
   onOpenCharacterStudio,
+  onOpenScriptModal,
   onSelectEntities,
   onFocusEntity,
   onGroupSelected,
+  onCopySelected,
+  onPasteEntities,
+  onAlignSelected,
+  onDistributeSelected,
   onBulkUpdateEntities,
   onSnapEntitiesToTerrain,
   onScatterOnTerrain,
@@ -197,18 +205,11 @@ export const DebugPanel: React.FC<DebugPanelProps> = React.memo(({
   const [activeTab, setActiveTab] = useState<EditorTab>('scene');
   const [paletteVoxelType, setPaletteVoxelType] = useState<VoxelBlockPreset>('grass');
   const [showQuickGuide, setShowQuickGuide] = useState(false);
-  const [scriptModalEntityId, setScriptModalEntityId] = useState<string | null>(null);
   const [bulkTag, setBulkTag] = useState('');
   const [bulkColor, setBulkColor] = useState('#38bdf8');
 
   const selectedEntity =
     snapshot.entities.find((e) => e.id === snapshot.selectedEntityId) ?? null;
-  const modalScriptEntity = scriptModalEntityId
-    ? snapshot.entities.find((e) => e.id === scriptModalEntityId) ?? null
-    : null;
-  const modalScriptComp = modalScriptEntity
-    ? (modalScriptEntity.components.script as ScriptBehavior | undefined)
-    : undefined;
 
   return (
     <aside
@@ -742,25 +743,96 @@ export const DebugPanel: React.FC<DebugPanelProps> = React.memo(({
             onRemoveSelected={onRemoveSelected}
             onGroupSelected={onGroupSelected}
             onRemoveEntity={onRemoveEntity}
+            onRenameEntity={(id, name) => onUpdateEntity(id, { name })}
             onOpenCharacterStudio={onOpenCharacterStudio}
+            onOpenScriptModal={onOpenScriptModal}
             onExpandDock={onToggleObjectBrowser}
           />
 
           {/* 複数選択 一括編集パネル */}
           {snapshot.selectedEntityIds.length > 1 && (
             <div style={{ ...sectionStyle, borderColor: '#a855f7' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
                 <span style={{ ...sectionTitleStyle, color: '#c084fc' }}>
                   一括編集 ({snapshot.selectedEntityIds.length} 件選択中)
                 </span>
-                <button
-                  type="button"
-                  style={{ ...buttonStyle(), flex: 'none', minWidth: 0, padding: '4px 9px', fontSize: 12 }}
-                  onClick={onGroupSelected}
-                >
-                  📁 グループ化
-                </button>
+                <div style={{ display: 'flex', gap: 4 }}>
+                  {onCopySelected && (
+                    <button
+                      type="button"
+                      style={{ ...buttonStyle(), flex: 'none', minWidth: 0, padding: '4px 7px', fontSize: 11.5 }}
+                      title="選択オブジェクトをコピー (Ctrl+C)"
+                      onClick={onCopySelected}
+                    >
+                      📋
+                    </button>
+                  )}
+                  {onPasteEntities && (
+                    <button
+                      type="button"
+                      style={{ ...buttonStyle(), flex: 'none', minWidth: 0, padding: '4px 7px', fontSize: 11.5 }}
+                      title="クリップボードから貼り付け (Ctrl+V)"
+                      onClick={onPasteEntities}
+                    >
+                      📥
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    style={{ ...buttonStyle(), flex: 'none', minWidth: 0, padding: '4px 9px', fontSize: 12 }}
+                    title="選択オブジェクトをグループ化 (Ctrl+G)"
+                    onClick={onGroupSelected}
+                  >
+                    📁 グループ化
+                  </button>
+                </div>
               </div>
+              {onAlignSelected && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <div style={{ fontSize: 11.5, color: '#cbd5e1', fontWeight: 600 }}>
+                    📐 整列 (Align)
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 4 }}>
+                    {(
+                      [
+                        ['x', 'min', 'X 最小'],
+                        ['x', 'center', 'X 中央'],
+                        ['x', 'max', 'X 最大'],
+                        ['y', 'min', 'Y 底揃'],
+                        ['y', 'center', 'Y 中央'],
+                        ['y', 'max', 'Y 上揃'],
+                        ['z', 'min', 'Z 奥'],
+                        ['z', 'center', 'Z 中央'],
+                        ['z', 'max', 'Z 手前'],
+                      ] as const
+                    ).map(([axis, mode, label]) => (
+                      <button
+                        key={`${axis}-${mode}`}
+                        type="button"
+                        style={{ ...buttonStyle(), minWidth: 0, padding: '3px 5px', fontSize: 11.5 }}
+                        onClick={() => onAlignSelected(axis, mode)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {onDistributeSelected && snapshot.selectedEntityIds.length >= 3 && (
+                <div style={rowStyle}>
+                  <span style={{ fontSize: 11.5, color: '#cbd5e1', fontWeight: 600 }}>均等配置:</span>
+                  {(['x', 'y', 'z'] as const).map((axis) => (
+                    <button
+                      key={axis}
+                      type="button"
+                      style={{ ...buttonStyle(), minWidth: 42, padding: '3px 6px', fontSize: 11.5 }}
+                      onClick={() => onDistributeSelected(axis)}
+                    >
+                      {axis.toUpperCase()} 均等
+                    </button>
+                  ))}
+                </div>
+              )}
               <div style={rowStyle}>
                 {([
                   ['ΔX -1', { deltaX: -1 }],
@@ -877,7 +949,7 @@ export const DebugPanel: React.FC<DebugPanelProps> = React.memo(({
               onRemoveEntity={onRemoveEntity}
               onSavePrefab={onSavePrefab}
               onOpenCharacterStudio={onOpenCharacterStudio}
-              onOpenScriptModal={setScriptModalEntityId}
+              onOpenScriptModal={onOpenScriptModal}
               onSnapEntitiesToTerrain={onSnapEntitiesToTerrain}
               onScatterOnTerrain={onScatterOnTerrain}
             />
@@ -961,45 +1033,6 @@ export const DebugPanel: React.FC<DebugPanelProps> = React.memo(({
           <span>by atsutaro</span>
         </div>
       </div>
-
-      {modalScriptEntity && modalScriptComp && (
-        <React.Suspense fallback={null}>
-        <ScriptEditorModal
-          entityName={modalScriptEntity.name}
-          entitySnapshot={modalScriptEntity}
-          code={modalScriptComp.code ?? ''}
-          enabled={modalScriptComp.enabled !== false}
-          runtimeError={modalScriptComp.lastError}
-          isPlaying={snapshot.mode === 'play'}
-          onStopPlay={onStopPlay}
-          scriptEntities={snapshot.entities
-            .filter((e) => Boolean(e.components.script))
-            .map((e) => ({ id: e.id, name: e.name }))}
-          activeEntityId={modalScriptEntity.id}
-          onSelectScriptEntity={(id) => {
-            setScriptModalEntityId(id);
-            onSelectEntity(id, false);
-          }}
-          onChangeCode={(nextCode) =>
-            onSetEntityComponent(modalScriptEntity.id, 'script', {
-              ...modalScriptComp,
-              language: 'python',
-              code: nextCode,
-            })
-          }
-          onToggleEnabled={(enabled) =>
-            onSetEntityComponent(modalScriptEntity.id, 'script', {
-              ...modalScriptComp,
-              enabled,
-            })
-          }
-          onPlayAndClose={() => {
-            onPlay();
-          }}
-          onClose={() => setScriptModalEntityId(null)}
-        />
-        </React.Suspense>
-      )}
     </aside>
   );
 });

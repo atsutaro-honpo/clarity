@@ -263,8 +263,8 @@ describe('Blocka Royale bus drop-in, weapons, and loot pickups', () => {
 });
 
 describe('SampleThumbnails coverage', () => {
-  it('provides a photo path or dedicated SVG motif for all 25 tutorials', () => {
-    expect(TUTORIAL_SCENES).toHaveLength(25);
+  it('provides a photo path or dedicated SVG motif for all 10 curated tutorials', () => {
+    expect(TUTORIAL_SCENES).toHaveLength(10);
     for (const tut of TUTORIAL_SCENES) {
       const hasPhoto = Boolean(FEATURED_THUMBNAIL_PATHS[tut.id]);
       const theme = getSampleThumbTheme(tut.id);

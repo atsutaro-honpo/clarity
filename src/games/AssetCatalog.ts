@@ -1059,6 +1059,120 @@ export const ASSET_CATALOG: readonly AssetCatalogItem[] = [
       },
     ],
   },
+  {
+    id: 'preset_odyssey_airship',
+    name: 'オデッセイ飛行船 (3D)',
+    emoji: '🎩',
+    category: 'building',
+    description: '赤いシルクハット型の飛行船。黄金のムーングローブと乗船タラップ付き。',
+    accentColor: '#dc2626',
+    buildEntities: (x, y, z) => [
+      {
+        name: 'Odyssey Airship',
+        tag: 'prop',
+        transform: { x, y: y + 2.7, z, width: 7.2, height: 5.4, depth: 7.2 },
+        renderable: {
+          type: 'box3d',
+          color: '#dc2626',
+          visualPreset: 'odyssey_airship',
+          visualAccent: '#facc15',
+        },
+        isStatic: true,
+      },
+    ],
+  },
+  {
+    id: 'preset_power_moon',
+    name: 'パワームーン (3D)',
+    emoji: '🌙',
+    category: 'gameplay',
+    description: '黄金に輝く立体の三日月ムーン（Collectible）。',
+    accentColor: '#facc15',
+    buildEntities: (x, y, z) => [
+      {
+        name: 'Power Moon',
+        tag: 'moon',
+        transform: { x, y: y + 1.1, z, width: 1.35, height: 1.5, depth: 0.7 },
+        renderable: {
+          type: 'box3d',
+          color: '#facc15',
+          visualPreset: 'power_moon',
+          visualAccent: '#fef08a',
+        },
+        isStatic: true,
+        isTrigger: true,
+        components: {
+          collectible: { ...createDefaultBehavior('collectible'), score: 500 },
+        },
+      },
+    ],
+  },
+  {
+    id: 'preset_warp_pipe',
+    name: 'ワープ土管 (3D)',
+    emoji: '🟩',
+    category: 'gameplay',
+    description: 'クラシックな光沢グリーンの立体ワープ土管。',
+    accentColor: '#16a34a',
+    buildEntities: (x, y, z) => [
+      {
+        name: 'Warp Pipe',
+        tag: 'pipe',
+        transform: { x, y: y + 1.2, z, width: 2.1, height: 2.4, depth: 2.1 },
+        renderable: {
+          type: 'box3d',
+          color: '#16a34a',
+          visualPreset: 'warp_pipe',
+          visualAccent: '#4ade80',
+        },
+        isStatic: true,
+      },
+    ],
+  },
+  {
+    id: 'preset_question_block',
+    name: 'ハテナブロック (3D)',
+    emoji: '❓',
+    category: 'gameplay',
+    description: '叩いたり帽子を当てて遊べる黄金の「？」ブロック。',
+    accentColor: '#f59e0b',
+    buildEntities: (x, y, z) => [
+      {
+        name: 'Question Block',
+        tag: 'qblock',
+        transform: { x, y: y + 2.6, z, width: 1.35, height: 1.35, depth: 1.35 },
+        renderable: {
+          type: 'box3d',
+          color: '#f59e0b',
+          visualPreset: 'question_block',
+          visualAccent: '#ffffff',
+        },
+        isStatic: true,
+      },
+    ],
+  },
+  {
+    id: 'preset_bouncy_frog',
+    name: 'キャプチャーガエル (3D)',
+    emoji: '🐸',
+    category: 'character',
+    description: '帽子でキャプチャーして大ジャンプできるカエルキャラ。',
+    accentColor: '#22c55e',
+    buildEntities: (x, y, z) => [
+      {
+        name: 'Bouncy Frog',
+        tag: 'capture_frog',
+        transform: { x, y: y + 0.65, z, width: 1.25, height: 1.25, depth: 1.3 },
+        renderable: {
+          type: 'box3d',
+          color: '#22c55e',
+          visualPreset: 'bouncy_frog',
+          visualAccent: '#facc15',
+        },
+        isStatic: true,
+      },
+    ],
+  },
 ];
 
 export function getAssetById(id: string): AssetCatalogItem | undefined {

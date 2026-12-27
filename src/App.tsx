@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   type AIBridgeStateSnapshot,
   ClarityAIBridgeClient,
@@ -6,7 +6,6 @@ import {
   type CameraMode,
   type CharacterAppearance,
   type ConsoleLogEntry,
-  DEFAULT_CHARACTER_APPEARANCE,
   type EngineSnapshot,
   GameEngine,
   type GizmoMode,
@@ -21,7 +20,6 @@ import {
   getVoxelBlockIcons,
   isPythonRuntimeLoading,
   isPythonRuntimeReady,
-  normalizeCharacterAppearance,
   onPythonRuntimeStatusChange,
   preloadPythonRuntime,
   sampleSceneTerrainHeight,
@@ -61,49 +59,17 @@ import { MobileTouchControls } from './components/MobileTouchControls';
 import { TopToolbar } from './components/TopToolbar';
 import { ViewportOverlays } from './components/ViewportOverlays';
 import { MobileBottomSheet, MobileWorkspaceNav } from './components/MobileWorkspaceNav';
-import { ModalErrorBoundary } from './components/ModalErrorBoundary';
+import {
+  CommandPaletteModal,
+  buildEditorCommandPaletteActions,
+} from './components/CommandPaletteModal';
+import { StudioModalsHost } from './components/StudioModalsHost';
 import { SHOW_LEGACY_TUTORIALS, STAGE1_STORAGE_KEY } from './tutorials/tutorialConfig';
 import { createBaseplateSceneJSON } from './tutorials/baseplateScene';
 import type { Stage1StepId } from './tutorials/Stage1Tutorial';
 import { TutorialStagesHost } from './tutorials/TutorialStagesHost';
 import { useIsMobile } from './hooks/useIsMobile';
 import { useEditorShortcuts } from './hooks/useEditorShortcuts';
-
-const CharacterStudioModal = lazy(() =>
-  import('./components/CharacterStudioModal').then((m) => ({
-    default: m.CharacterStudioModal,
-  }))
-);
-const VfxStudioModal = lazy(() =>
-  import('./studios/VfxStudioModal').then((m) => ({
-    default: m.VfxStudioModal,
-  }))
-);
-const ObjectStudioModal = lazy(() =>
-  import('./studios/ObjectStudioModal').then((m) => ({
-    default: m.ObjectStudioModal,
-  }))
-);
-const BackgroundStudioModal = lazy(() =>
-  import('./studios/BackgroundStudioModal').then((m) => ({
-    default: m.BackgroundStudioModal,
-  }))
-);
-const SampleGalleryModal = lazy(() =>
-  import('./components/SampleGalleryModal').then((m) => ({
-    default: m.SampleGalleryModal,
-  }))
-);
-const MyProjectsModal = lazy(() =>
-  import('./components/MyProjectsModal').then((m) => ({
-    default: m.MyProjectsModal,
-  }))
-);
-const AIStudioModal = lazy(() =>
-  import('./studios/AIStudioModal').then((m) => ({
-    default: m.AIStudioModal,
-  }))
-);
 import {
   INITIAL_HUD,
   INITIAL_SNAPSHOT,
@@ -152,8 +118,23 @@ export const App: React.FC = () => {
     }
   });
   const [showAIStudio, setShowAIStudio] = useState(false);
+  const [scriptModalEntityId, setScriptModalEntityId] = useState<string | null>(null);
+  const [showCommandPalette, setShowCommandPalette] = useState(false);
+  const [editorToast, setEditorToast] = useState<string | null>(null);
+  const editorToastTimerRef = useRef<number | null>(null);
+  const notifyEditorToast = useCallback((message: string) => {
+    setEditorToast(message);
+    if (editorToastTimerRef.current !== null) {
+      window.clearTimeout(editorToastTimerRef.current);
+    }
+    editorToastTimerRef.current = window.setTimeout(() => {
+      editorToastTimerRef.current = null;
+      setEditorToast(null);
+    }, 2200);
+  }, []);
   const [userSettings, setUserSettings] = useState<UserSettings>(() => loadUserSettings());
   const [fpsPauseMenuOpen, setFpsPauseMenuOpen] = useState(false);
+  const [fpsPointerLocked, setFpsPointerLocked] = useState(false);
   const [pyStatus, setPyStatus] = useState<{
     ready: boolean;
     loading: boolean;
@@ -315,6 +296,10 @@ export const App: React.FC = () => {
         setShowObjectBrowser(false);
         setShowAssetBrowser(false);
       }
+    }
+    if (snapshot.mode !== 'play') {
+      setFpsPointerLocked(false);
+      setFpsPauseMenuOpen(false);
     }
     prevModeRef.current = snapshot.mode;
   }, [snapshot.mode, isMobile]);
@@ -497,7 +482,9 @@ export const App: React.FC = () => {
         error: getPythonRuntimeError(),
       });
     });
+    const confirmQueue = aiConfirmQueueRef.current;
     const unsubPointerLock = engine.onFpsPointerLockChange((locked) => {
+      setFpsPointerLocked(locked);
       if (locked) {
         setFpsPauseMenuOpen(false);
         engine.setPaused(false);
@@ -626,6 +613,8 @@ export const App: React.FC = () => {
     void engine.start().then(async () => {
       const initialSettings = loadUserSettings();
       engine.setMouseSensitivity(initialSettings.mouseSensitivity);
+      engine.setInvertY(initialSettings.invertY);
+      engine.setFpsFov(initialSettings.fpsFov);
       engine.setMasterVolume(initialSettings.masterVolume);
       engine.setBgmVolume(initialSettings.bgmVolume);
       engine.setSfxVolume(initialSettings.sfxVolume);
@@ -694,8 +683,8 @@ export const App: React.FC = () => {
     });
 
     return () => {
-      while (aiConfirmQueueRef.current.length > 0) {
-        aiConfirmQueueRef.current.shift()?.resolve(false);
+      while (confirmQueue.length > 0) {
+        confirmQueue.shift()?.resolve(false);
       }
       setPendingAIConfirm(null);
       unsubHud();
@@ -710,9 +699,33 @@ export const App: React.FC = () => {
       engine.dispose();
       engineRef.current = null;
     };
+  }, [flushAIConfirmUI]);
+
+  useEffect(() => {
+    return () => {
+      if (editorToastTimerRef.current !== null) {
+        window.clearTimeout(editorToastTimerRef.current);
+      }
+    };
   }, []);
 
-  useEditorShortcuts(engineRef, () => setStampTarget(null));
+  useEditorShortcuts(engineRef, {
+    onClearStampTarget: () => setStampTarget(null),
+    onToggleCommandPalette: () => setShowCommandPalette((v) => !v),
+    onQuickSave: () => {
+      if (playOnlyMode) return;
+      void handleSaveMyProject(activeProjectName || 'マイプロジェクト', activeProjectId ?? undefined)
+        .then((saved) => {
+          if (saved) {
+            notifyEditorToast(`💾 「${saved.name}」を保存しました`);
+          }
+        })
+        .catch(() => {
+          notifyEditorToast('保存に失敗しました');
+        });
+    },
+    onNotifyToast: notifyEditorToast,
+  });
 
   const handleSelectGame = (key: GameKey): void => {
     setActiveGame(key);
@@ -943,6 +956,19 @@ export const App: React.FC = () => {
     setCharacterStudioState({ open: true, targetEntityId });
   };
 
+  const handleOpenScriptModal = (entityId: string): void => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const target = engine.scene.get(entityId);
+    if (!target) return;
+    if (!target.components.script) {
+      engine.setEntityComponent(entityId, 'script', createDefaultBehavior('script'));
+    }
+    engine.selectEntity(entityId, false);
+    void preloadPythonRuntime().catch(() => {});
+    setScriptModalEntityId(entityId);
+  };
+
   const handleExitPlayOnly = (): void => {
     setPlayOnlyMode(false);
     setShowEditorPanel(!isMobile);
@@ -1064,6 +1090,59 @@ export const App: React.FC = () => {
   const hasMobileOverlay =
     isMobile && !playOnlyMode && (showObjectBrowser || showAssetBrowser || showEditorPanel);
 
+  const commandPaletteActions = showCommandPalette
+    ? buildEditorCommandPaletteActions({
+        mode: snapshot.mode,
+        canUndo: snapshot.history.canUndo,
+        canRedo: snapshot.history.canRedo,
+        selectedCount: snapshot.selectedEntityIds.length,
+        hasClipboard: Boolean(engineRef.current?.hasClipboardEntities()),
+        gridSnap: snapshot.gridSnap,
+        onTogglePlay: () => {
+          if (snapshot.mode === 'edit') engineRef.current?.play();
+          else engineRef.current?.stopPlay();
+        },
+        onQuickSave: () => {
+          void handleSaveMyProject(
+            activeProjectName || 'マイプロジェクト',
+            activeProjectId ?? undefined
+          ).then((saved) => {
+            if (saved) notifyEditorToast(`💾 「${saved.name}」を保存しました`);
+          });
+        },
+        onUndo: () => engineRef.current?.undo(),
+        onRedo: () => engineRef.current?.redo(),
+        onCopySelected: () => {
+          const count = engineRef.current?.copySelectedEntities() ?? 0;
+          if (count > 0) notifyEditorToast(`📋 ${count} 件コピーしました`);
+        },
+        onPasteEntities: () => {
+          const pasted = engineRef.current?.pasteEntities() ?? [];
+          if (pasted.length > 0) notifyEditorToast(`📥 ${pasted.length} 件貼り付けました`);
+        },
+        onDuplicateSelected: () => engineRef.current?.duplicateSelectedEntities(),
+        onGroupSelected: () => engineRef.current?.groupSelectedEntities(),
+        onSelectAll: () => engineRef.current?.selectAllEntities(),
+        onAlignXCenter: () => engineRef.current?.alignSelectedEntities('x', 'center'),
+        onDistributeX: () => engineRef.current?.distributeSelectedEntities('x'),
+        onCycleGridSnap: () => {
+          const cur = engineRef.current?.getGridSnap() ?? null;
+          const next = cur === null ? 0.5 : cur === 0.5 ? 1.0 : null;
+          engineRef.current?.setGridSnap(next);
+          notifyEditorToast(next === null ? 'グリッドスナップ: OFF' : `グリッドスナップ: ${next}m`);
+        },
+        onSetCameraMode: (mode) => engineRef.current?.setCameraMode(mode),
+        onOpenSampleGallery: () => setShowSampleGallery(true),
+        onOpenMyProjects: () => setShowMyProjectsModal(true),
+        onOpenCharacterStudio: () => handleOpenCharacterStudio(),
+        onOpenObjectStudio: () => setShowObjectStudio(true),
+        onOpenVfxStudio: () => setShowVfxStudio(true),
+        onOpenBackgroundStudio: () => setShowBackgroundStudio(true),
+        onOpenAIStudio: () => setShowAIStudio(true),
+        onSpawnPart: (preset) => handleSpawnPreset(preset),
+      })
+    : [];
+
   return (
     <div style={{ display: 'flex', width: '100%', height: '100%', overflow: 'hidden', position: 'relative' }}>
       {showObjectBrowser && !playOnlyMode && !isMobile && (
@@ -1090,7 +1169,11 @@ export const App: React.FC = () => {
           onRemoveEntity={(id) => {
             engineRef.current?.removeEntity(id);
           }}
+          onRenameEntity={(id, name) => {
+            engineRef.current?.updateEntity(id, { name });
+          }}
           onOpenCharacterStudio={(entityId) => handleOpenCharacterStudio(entityId ?? null)}
+          onOpenScriptModal={handleOpenScriptModal}
           onCloseDock={() => setShowObjectBrowser(false)}
         />
       )}
@@ -1157,6 +1240,11 @@ export const App: React.FC = () => {
           onOpenBackgroundStudio={() => setShowBackgroundStudio(true)}
           onChangeUIMode={handleChangeUIMode}
           onToggleEditorPanel={() => setShowEditorPanel((v) => !v)}
+          canUndo={snapshot.history.canUndo}
+          canRedo={snapshot.history.canRedo}
+          onUndo={() => engineRef.current?.undo()}
+          onRedo={() => engineRef.current?.redo()}
+          onOpenCommandPalette={() => setShowCommandPalette(true)}
           belowLeft={
             !isMobile &&
             (snapshot.xrayEnabled || (uiMode === 'engineer' && snapshot.mode === 'play')) ? (
@@ -1195,6 +1283,13 @@ export const App: React.FC = () => {
             isKartGame={snapshot.entities.some(
               (e) => e.name === 'KartRaceController' || e.tag === 'kart'
             )}
+            isRoyaleGame={snapshot.entities.some(
+              (e) => Boolean(e.components?.buildGrid) || Boolean(e.components?.safeZone)
+            )}
+            isOdysseyGame={snapshot.entities.some((e) => e.id === 'ody_cappy')}
+            royaleBuildMode={String(variables.build_mode ?? 'combat')}
+            royaleWeaponSlot={Number(variables.weapon_slot ?? 1)}
+            onToggleShoulderView={() => engineRef.current?.toggleShoulderView()}
             onVoxelAction={handleVoxelAction}
             bottomOffset={snapshot.uiWidgets.some((w) => w.type === 'hotbar' && w.hotbarMode !== 'build') ? 96 : 16}
           />
@@ -1241,7 +1336,13 @@ export const App: React.FC = () => {
             snapshot.cameraMode === 'fps' &&
             hud.phase === 'playing'
           }
+          fpsPointerLocked={fpsPointerLocked}
+          hasBottomHotbar={snapshot.uiWidgets.some(
+            (w) => w.type === 'hotbar' && w.hotbarMode !== 'build'
+          )}
           mouseSensitivity={userSettings.mouseSensitivity}
+          invertY={userSettings.invertY}
+          fpsFov={userSettings.fpsFov}
           bgmVolume={userSettings.bgmVolume}
           sfxVolume={userSettings.sfxVolume}
           onResumeFps={() => {
@@ -1256,6 +1357,22 @@ export const App: React.FC = () => {
             setUserSettings((prev) => {
               const next = clampUserSettings({ ...prev, mouseSensitivity: scale });
               engineRef.current?.setMouseSensitivity(next.mouseSensitivity);
+              saveUserSettings(next);
+              return next;
+            });
+          }}
+          onChangeInvertY={(invert) => {
+            setUserSettings((prev) => {
+              const next = clampUserSettings({ ...prev, invertY: invert });
+              engineRef.current?.setInvertY(next.invertY);
+              saveUserSettings(next);
+              return next;
+            });
+          }}
+          onChangeFpsFov={(fov) => {
+            setUserSettings((prev) => {
+              const next = clampUserSettings({ ...prev, fpsFov: fov });
+              engineRef.current?.setFpsFov(next.fpsFov);
               saveUserSettings(next);
               return next;
             });
@@ -1331,7 +1448,9 @@ export const App: React.FC = () => {
         onRemoveSelected={() => engineRef.current?.removeSelectedEntities()}
         onGroupSelected={() => engineRef.current?.groupSelectedEntities()}
         onRemoveEntity={(id) => engineRef.current?.removeEntity(id)}
+        onRenameEntity={(id, name) => engineRef.current?.updateEntity(id, { name })}
         onOpenCharacterStudio={handleOpenCharacterStudio}
+        onOpenScriptModal={handleOpenScriptModal}
         onOpenObjectStudio={() => setShowObjectStudio(true)}
         onOpenBackgroundStudio={() => setShowBackgroundStudio(true)}
         onOpenVfxStudio={() => setShowVfxStudio(true)}
@@ -1540,9 +1659,24 @@ export const App: React.FC = () => {
           showObjectBrowser={showObjectBrowser}
           onToggleObjectBrowser={() => setShowObjectBrowser((v) => !v)}
           onOpenCharacterStudio={(entityId) => handleOpenCharacterStudio(entityId ?? null)}
+          onOpenScriptModal={handleOpenScriptModal}
           onSelectEntities={(ids) => engineRef.current?.selectEntities(ids)}
           onFocusEntity={(id) => engineRef.current?.focusEntity(id)}
           onGroupSelected={() => engineRef.current?.groupSelectedEntities()}
+          onCopySelected={() => {
+            const copied = engineRef.current?.copySelectedEntities() ?? 0;
+            if (copied > 0) notifyEditorToast(`📋 ${copied} 件コピーしました`);
+          }}
+          onPasteEntities={() => {
+            const pasted = engineRef.current?.pasteEntities() ?? [];
+            if (pasted.length > 0) notifyEditorToast(`📥 ${pasted.length} 件貼り付けました`);
+          }}
+          onAlignSelected={(axis, mode) => {
+            engineRef.current?.alignSelectedEntities(axis, mode);
+          }}
+          onDistributeSelected={(axis) => {
+            engineRef.current?.distributeSelectedEntities(axis);
+          }}
           onBulkUpdateEntities={(ids, patch) => engineRef.current?.updateEntitiesBulk(ids, patch)}
           onSnapEntitiesToTerrain={(ids) => engineRef.current?.snapEntitiesToTerrain(ids) ?? 0}
           onScatterOnTerrain={handleScatterOnTerrain}
@@ -1558,277 +1692,83 @@ export const App: React.FC = () => {
         })()
       )}
 
-      {characterStudioState.open && (
-        <ModalErrorBoundary
-          title="Character Studio"
-          onClose={() => setCharacterStudioState({ open: false, targetEntityId: null })}
+      <StudioModalsHost
+        isMobile={isMobile}
+        engineRef={engineRef}
+        aiBridgeRef={aiBridgeRef}
+        snapshot={snapshot}
+        characterStudioOpen={characterStudioState.open}
+        studioTargetEntity={studioTargetEntity}
+        onApplyCharacter={handleApplyCharacter}
+        onSpawnCharacter={handleSpawnCharacter}
+        onSaveCharacterPrefab={handleSaveCharacterPrefab}
+        onCloseCharacterStudio={() =>
+          setCharacterStudioState({ open: false, targetEntityId: null })
+        }
+        showVfxStudio={showVfxStudio}
+        onCloseVfxStudio={() => setShowVfxStudio(false)}
+        showObjectStudio={showObjectStudio}
+        onCloseObjectStudio={() => setShowObjectStudio(false)}
+        showBackgroundStudio={showBackgroundStudio}
+        onCloseBackgroundStudio={() => setShowBackgroundStudio(false)}
+        showSampleGallery={showSampleGallery}
+        activeTutorialId={activeTutorial?.id ?? null}
+        onLoadTutorial={handleLoadTutorial}
+        onCloseSampleGallery={() => setShowSampleGallery(false)}
+        showMyProjectsModal={showMyProjectsModal}
+        activeProjectId={activeProjectId}
+        activeProjectName={activeProjectName}
+        onSaveMyProject={handleSaveMyProject}
+        onLoadMyProject={handleLoadMyProject}
+        onCloseMyProjectsModal={() => setShowMyProjectsModal(false)}
+        showAIStudio={showAIStudio}
+        aiBridgeState={aiBridgeState}
+        mcpRequireConfirm={mcpRequireConfirm}
+        onSetMcpRequireConfirm={setMcpRequireConfirm}
+        onLoadWorldPreset={handleLoadWorldPreset}
+        onCloseAIStudio={() => setShowAIStudio(false)}
+        scriptModalEntityId={scriptModalEntityId}
+        onSelectScriptEntity={(id) => setScriptModalEntityId(id)}
+        onCloseScriptModal={() => setScriptModalEntityId(null)}
+        pendingAIConfirm={pendingAIConfirm}
+        onResolveAIConfirm={resolveCurrentAIConfirm}
+      />
+
+      {showCommandPalette && !playOnlyMode && (
+        <CommandPaletteModal
+          entities={snapshot.entities}
+          actions={commandPaletteActions}
+          onSelectAndFocusEntity={(entityId) => {
+            engineRef.current?.selectEntity(entityId, false);
+            engineRef.current?.focusEntity(entityId);
+          }}
+          onClose={() => setShowCommandPalette(false)}
+        />
+      )}
+
+      {editorToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            position: 'fixed',
+            bottom: 20,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 1400,
+            padding: '7px 14px',
+            borderRadius: 8,
+            background: 'rgba(15, 23, 42, 0.94)',
+            border: '1px solid #38bdf8',
+            color: '#f8fafc',
+            fontSize: 12.5,
+            fontWeight: 700,
+            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.45)',
+            pointerEvents: 'none',
+          }}
         >
-        <Suspense fallback={null}>
-          <CharacterStudioModal
-            initialName={studioTargetEntity?.name ?? 'Hero Character'}
-            initialAppearance={
-              studioTargetEntity?.renderable.character
-                ? normalizeCharacterAppearance(studioTargetEntity.renderable.character)
-                : DEFAULT_CHARACTER_APPEARANCE
-            }
-            targetEntityId={studioTargetEntity?.id ?? null}
-            onApplyToEntity={handleApplyCharacter}
-            onSpawnCharacter={handleSpawnCharacter}
-            onSavePrefab={handleSaveCharacterPrefab}
-            onImportGlbModel={(modelName, dataUrl, options) => {
-              const engine = engineRef.current;
-              if (!engine) return;
-              const role = options?.role ?? 'player';
-              const scale = options?.scale ?? 1.0;
-              const player = snapshot.entities.find(
-                (e) => e.tag === 'player' || Boolean(e.components?.playerControl)
-              );
-              const spawnX = role === 'player' ? (player ? player.transform.x + 2.0 : 0) : (player ? player.transform.x + 2.5 : 0);
-              const spawnZ = player ? player.transform.z : 0;
-              const w = Number((1.2 * scale).toFixed(2));
-              const h = Number((2.0 * scale).toFixed(2));
-              const d = Number((1.2 * scale).toFixed(2));
-              const added = engine.addEntity({
-                name: modelName,
-                tag: role,
-                transform: { x: spawnX, y: h * 0.5, z: spawnZ, width: w, height: h, depth: d },
-                renderable: { type: 'model3d', color: '#e2e8f0', modelUrl: dataUrl },
-                isStatic: role === 'prop',
-                gravityScale: role === 'prop' ? 0 : 1,
-                colliderShape: role === 'prop' ? 'box' : 'capsule',
-                components:
-                  role === 'player'
-                    ? { playerControl: createDefaultBehavior('playerControl') }
-                    : undefined,
-              });
-              engine.focusEntity(added.id);
-              setCharacterStudioState({ open: false, targetEntityId: null });
-            }}
-            onClose={() => setCharacterStudioState({ open: false, targetEntityId: null })}
-          />
-        </Suspense>
-        </ModalErrorBoundary>
-      )}
-
-      {showVfxStudio && (
-        <ModalErrorBoundary title="VFX Studio" onClose={() => setShowVfxStudio(false)}>
-        <Suspense fallback={null}>
-          <VfxStudioModal
-            onFireInScene={(layers) => {
-              const engine = engineRef.current;
-              if (!engine) return;
-              const player = snapshot.entities.find(
-                (e) => e.tag === 'player' || Boolean(e.components?.playerControl)
-              );
-              const origin = player
-                ? { x: player.transform.x, y: player.transform.y + 0.8, z: player.transform.z }
-                : { x: 0, y: 1.5, z: 0 };
-              for (const layer of layers) {
-                engine.particles.emit({
-                  ...layer,
-                  x: origin.x,
-                  y: origin.y,
-                  z: origin.z,
-                });
-              }
-              engine.sound.playHit();
-              setShowVfxStudio(false);
-            }}
-            onClose={() => setShowVfxStudio(false)}
-          />
-        </Suspense>
-        </ModalErrorBoundary>
-      )}
-
-      {showObjectStudio && (
-        <ModalErrorBoundary title="Object Studio" onClose={() => setShowObjectStudio(false)}>
-        <Suspense fallback={null}>
-          <ObjectStudioModal
-            onSpawnObject={(options) => {
-              const engine = engineRef.current;
-              if (!engine) return;
-              const player = snapshot.entities.find(
-                (e) => e.tag === 'player' || Boolean(e.components?.playerControl)
-              );
-              const originX = player ? player.transform.x + 2.5 : 0;
-              const originZ = player ? player.transform.z : 0;
-              const added = engine.addEntity({
-                ...options,
-                transform: {
-                  ...options.transform,
-                  x: originX,
-                  z: originZ,
-                },
-              });
-              engine.focusEntity(added.id);
-              setShowObjectStudio(false);
-            }}
-            onClose={() => setShowObjectStudio(false)}
-          />
-        </Suspense>
-        </ModalErrorBoundary>
-      )}
-
-      {showBackgroundStudio && (
-        <ModalErrorBoundary
-          title="Background Studio"
-          onClose={() => setShowBackgroundStudio(false)}
-        >
-        <Suspense fallback={null}>
-          <BackgroundStudioModal
-            currentEnvironment={snapshot.environment}
-            currentGroundColor={
-              snapshot.entities.find(
-                (e) =>
-                  e.tag === 'terrain' ||
-                  e.name === 'Baseplate' ||
-                  e.name.toLowerCase().includes('ground') ||
-                  e.name.toLowerCase().includes('floor')
-              )?.renderable.color ?? '#4ade80'
-            }
-            onApplyEnvironment={(patch, groundColor) => {
-              const engine = engineRef.current;
-              if (!engine) return;
-              engine.updateEnvironment(patch);
-              if (groundColor) {
-                const ground = snapshot.entities.find(
-                  (e) =>
-                    e.tag === 'terrain' ||
-                    e.name === 'Baseplate' ||
-                    e.name.toLowerCase().includes('ground') ||
-                    e.name.toLowerCase().includes('floor')
-                );
-                if (ground) {
-                  engine.updateEntity(ground.id, { renderable: { color: groundColor } });
-                }
-              }
-            }}
-            onLoadWorldPreset={handleLoadWorldPreset}
-            onClose={() => setShowBackgroundStudio(false)}
-          />
-        </Suspense>
-        </ModalErrorBoundary>
-      )}
-
-      {showSampleGallery && (
-        <ModalErrorBoundary
-          title="ゲーム・サンプル一覧"
-          onClose={() => setShowSampleGallery(false)}
-        >
-        <Suspense fallback={null}>
-          <SampleGalleryModal
-            activeTutorialId={activeTutorial?.id ?? null}
-            onLoadTutorial={handleLoadTutorial}
-            onClose={() => setShowSampleGallery(false)}
-          />
-        </Suspense>
-        </ModalErrorBoundary>
-      )}
-
-      {showMyProjectsModal && (
-        <ModalErrorBoundary
-          title="マイプロジェクト"
-          onClose={() => setShowMyProjectsModal(false)}
-        >
-          <Suspense fallback={null}>
-            <MyProjectsModal
-              activeProjectId={activeProjectId}
-              defaultProjectName={activeProjectName}
-              onSaveProject={handleSaveMyProject}
-              onLoadProject={handleLoadMyProject}
-              onClose={() => setShowMyProjectsModal(false)}
-            />
-          </Suspense>
-        </ModalErrorBoundary>
-      )}
-
-      {showAIStudio && (
-        <ModalErrorBoundary
-          title="Clarity AI Studio"
-          onClose={() => setShowAIStudio(false)}
-        >
-        <Suspense fallback={null}>
-          <AIStudioModal
-            isMobile={isMobile}
-            engineRef={engineRef}
-            aiBridgeState={aiBridgeState}
-            mcpRequireConfirm={mcpRequireConfirm}
-            onConnectAIBridge={(url, token, requireConfirm) => {
-              setMcpRequireConfirm(requireConfirm);
-              aiBridgeRef.current?.setRequireConfirm(requireConfirm);
-              try {
-                if (typeof window !== 'undefined') {
-                  window.localStorage.setItem(
-                    'clarity_mcp_require_confirm_v1',
-                    requireConfirm ? '1' : '0'
-                  );
-                  window.sessionStorage.setItem(
-                    'clarity_mcp_session_v1',
-                    JSON.stringify({ url: url.trim(), token: token.trim() })
-                  );
-                }
-              } catch {
-                // ignore storage errors
-              }
-              aiBridgeRef.current?.connect(url, token, { autoReconnect: true });
-            }}
-            onDisconnectAIBridge={() => {
-              try {
-                if (typeof window !== 'undefined') {
-                  window.sessionStorage.removeItem('clarity_mcp_session_v1');
-                }
-              } catch {
-                // ignore storage errors
-              }
-              aiBridgeRef.current?.disconnect();
-            }}
-            onSetAIBridgeConfirm={(requireConfirm) => {
-              setMcpRequireConfirm(requireConfirm);
-              try {
-                if (typeof window !== 'undefined') {
-                  window.localStorage.setItem(
-                    'clarity_mcp_require_confirm_v1',
-                    requireConfirm ? '1' : '0'
-                  );
-                }
-              } catch {
-                // ignore storage errors
-              }
-              aiBridgeRef.current?.setRequireConfirm(requireConfirm);
-            }}
-            onSpawnPresetCharacter={(name, appearance) => {
-              const engine = engineRef.current;
-              if (!engine) return;
-              const isBeast = appearance.proportions === 'beast';
-              const isAnimal = appearance.proportions === 'animal';
-              const jitterX = Number(((Math.random() - 0.5) * 4).toFixed(2));
-              const added = engine.addEntity({
-                name,
-                tag: isAnimal ? 'animal' : isBeast ? 'enemy' : 'npc',
-                transform: isBeast
-                  ? { x: jitterX, y: 1.8, z: 0, width: 1.4, height: 2.5, depth: 1.8 }
-                  : isAnimal
-                    ? { x: jitterX, y: 1.0, z: 0, width: 0.9, height: 1.15, depth: 1.25 }
-                    : { x: jitterX, y: 1.5, z: 0, width: 0.9, height: 1.8, depth: 0.75 },
-                renderable: {
-                  type: 'character3d',
-                  color: appearance.shirtColor,
-                  character: appearance,
-                },
-                gravityScale: 1,
-                components: { patrol: createDefaultBehavior('patrol') },
-              });
-              engine.focusEntity(added.id);
-            }}
-            onLoadWorldPreset={handleLoadWorldPreset}
-            onPlayNow={() => {
-              setShowAIStudio(false);
-              engineRef.current?.play();
-            }}
-            onClose={() => setShowAIStudio(false)}
-          />
-        </Suspense>
-        </ModalErrorBoundary>
+          {editorToast}
+        </div>
       )}
 
       <TutorialStagesHost
@@ -1844,76 +1784,6 @@ export const App: React.FC = () => {
         onOpenVfxStudio={() => setShowVfxStudio(true)}
         onOpenObjectStudio={() => setShowObjectStudio(true)}
       />
-
-      {pendingAIConfirm && (
-        <div
-          role="dialog"
-          aria-modal="false"
-          aria-label="MCP 変更の確認"
-          style={{
-            position: 'fixed',
-            top: 56,
-            right: 16,
-            width: 'min(380px, calc(100vw - 32px))',
-            zIndex: 1200,
-            padding: 14,
-            borderRadius: 10,
-            background: 'rgba(15, 23, 42, 0.96)',
-            border: '1px solid #38bdf8',
-            boxShadow: '0 12px 32px rgba(0, 0, 0, 0.5)',
-            color: '#e2e8f0',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 10,
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-            <span style={{ fontSize: 13, fontWeight: 700, color: '#7dd3fc' }}>
-              🤖 AI (MCP) 変更の確認
-            </span>
-            <span style={{ fontSize: 11, color: '#94a3b8' }}>
-              {pendingAIConfirm.toolName}
-              {pendingAIConfirm.queueLength > 1 ? ` (+${pendingAIConfirm.queueLength - 1})` : ''}
-            </span>
-          </div>
-          <div style={{ fontSize: 12.5, lineHeight: 1.5, color: '#f1f5f9' }}>
-            {pendingAIConfirm.summaryJa}
-          </div>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-            <button
-              type="button"
-              onClick={() => resolveCurrentAIConfirm(false)}
-              style={{
-                padding: '6px 12px',
-                borderRadius: 6,
-                border: '1px solid #475569',
-                background: '#1e293b',
-                color: '#cbd5e1',
-                fontSize: 12,
-                cursor: 'pointer',
-              }}
-            >
-              キャンセル (Esc)
-            </button>
-            <button
-              type="button"
-              onClick={() => resolveCurrentAIConfirm(true)}
-              style={{
-                padding: '6px 12px',
-                borderRadius: 6,
-                border: '1px solid #38bdf8',
-                background: '#0284c7',
-                color: '#f8fafc',
-                fontSize: 12,
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
-            >
-              実行する
-            </button>
-          </div>
-        </div>
-      )}
 
       <HelpTooltipLayer />
     </div>

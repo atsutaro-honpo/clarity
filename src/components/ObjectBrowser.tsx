@@ -101,7 +101,9 @@ export interface ObjectBrowserProps {
   onRemoveSelected: () => void;
   onGroupSelected?: () => void;
   onRemoveEntity: (id: string) => void;
+  onRenameEntity?: (id: string, name: string) => void;
   onOpenCharacterStudio?: (entityId?: string) => void;
+  onOpenScriptModal?: (entityId: string) => void;
   onExpandDock?: () => void;
   onCloseDock?: () => void;
 }
@@ -139,7 +141,9 @@ export const ObjectBrowser: React.FC<ObjectBrowserProps> = React.memo(({
   onRemoveSelected,
   onGroupSelected,
   onRemoveEntity,
+  onRenameEntity,
   onOpenCharacterStudio,
+  onOpenScriptModal,
   onExpandDock,
   onCloseDock,
 }) => {
@@ -149,15 +153,22 @@ export const ObjectBrowser: React.FC<ObjectBrowserProps> = React.memo(({
   const [collapsedTreeIds, setCollapsedTreeIds] = useState<Set<string>>(() => new Set());
   // タグ別フォルダの明示的な開閉上書き（未指定なら >=15 件の大量タグのみ初期折りたたみ）
   const [tagExpandOverride, setTagExpandOverride] = useState<Record<string, boolean>>({});
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState('');
+
+  const commitRename = (id: string): void => {
+    const trimmed = editingName.trim();
+    setEditingId(null);
+    if (trimmed && onRenameEntity) {
+      onRenameEntity(id, trimmed);
+    }
+  };
 
   const filteredEntities = useMemo(() => {
     const q = query.trim().toLowerCase();
     return entities.filter((e) => {
       if (filterKind === 'script') {
-        const hasScript = Boolean(
-          (e.components.script as { enabled?: boolean } | undefined)?.enabled
-        );
-        if (!hasScript) return false;
+        if (!e.components.script) return false;
       } else if (filterKind === 'character') {
         if (e.renderable.type !== 'character3d' && e.renderable.type !== 'model3d') {
           return false;
@@ -307,24 +318,77 @@ export const ObjectBrowser: React.FC<ObjectBrowserProps> = React.memo(({
             />
           )}
 
-          <span
-            style={{
-              whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              color: isSelected ? '#ffffff' : '#e2e8f0',
-              fontSize: 13,
-              fontWeight: isSelected ? 700 : 400,
-            }}
-          >
-            {entity.name}
-          </span>
-          {viewMode === 'tree' && (
+          {editingId === entity.id ? (
+            <input
+              type="text"
+              autoFocus
+              value={editingName}
+              onClick={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              onChange={(e) => setEditingName(e.target.value)}
+              onBlur={() => commitRename(entity.id)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitRename(entity.id);
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setEditingId(null);
+                }
+              }}
+              style={{
+                flex: 1,
+                minWidth: 60,
+                padding: '1px 5px',
+                borderRadius: 4,
+                border: '1px solid #38bdf8',
+                background: '#090e1a',
+                color: '#ffffff',
+                fontSize: 12.5,
+                outline: 'none',
+              }}
+            />
+          ) : (
+            <span
+              style={{
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                color: isSelected ? '#ffffff' : '#e2e8f0',
+                fontSize: 13,
+                fontWeight: isSelected ? 700 : 400,
+              }}
+            >
+              {entity.name}
+            </span>
+          )}
+          {viewMode === 'tree' && editingId !== entity.id && (
             <span style={{ fontSize: 11, color: '#94a3b8', flexShrink: 0 }}>[{entity.tag}]</span>
           )}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
+          {onRenameEntity && editingId !== entity.id && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setEditingId(entity.id);
+                setEditingName(entity.name);
+              }}
+              style={{
+                background: 'transparent',
+                border: 'none',
+                color: '#94a3b8',
+                cursor: 'pointer',
+                fontSize: 12,
+                padding: '0 4px',
+              }}
+              title="名前を変更"
+            >
+              ✎
+            </button>
+          )}
           {entity.renderable.type === 'character3d' && onOpenCharacterStudio && (
             <button
               type="button"
@@ -345,6 +409,40 @@ export const ObjectBrowser: React.FC<ObjectBrowserProps> = React.memo(({
               🎨
             </button>
           )}
+          {(() => {
+            if (!onOpenScriptModal) return null;
+            const scriptComp = entity.components.script as { enabled?: boolean } | undefined;
+            const hasScript = Boolean(scriptComp);
+            if (!hasScript && !isPrimary) return null;
+            const scriptEnabled = scriptComp?.enabled !== false;
+            return (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenScriptModal(entity.id);
+                }}
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  color: hasScript ? (scriptEnabled ? '#38bdf8' : '#94a3b8') : '#7dd3fc',
+                  opacity: hasScript ? (scriptEnabled ? 1 : 0.7) : 0.68,
+                  cursor: 'pointer',
+                  fontSize: 13,
+                  padding: '0 4px',
+                }}
+                title={
+                  hasScript
+                    ? scriptEnabled
+                      ? 'Python Script エディタで編集'
+                      : 'Python Script エディタで編集（現在無効）'
+                    : 'Python Script を追加して編集'
+                }
+              >
+                📜
+              </button>
+            );
+          })()}
           <button
             type="button"
             onClick={(e) => {

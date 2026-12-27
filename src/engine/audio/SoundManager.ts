@@ -6,7 +6,8 @@ export type BgmPreset =
   | 'craft'
   | 'royale'
   | 'kart'
-  | 'highlands';
+  | 'highlands'
+  | 'hyrule_field';
 export type SfxSlot = 'jump' | 'coin' | 'hit' | 'clear' | 'gameover';
 
 export const BGM_PRESET_OPTIONS: ReadonlyArray<{ id: BgmPreset; label: string }> = [
@@ -18,6 +19,7 @@ export const BGM_PRESET_OPTIONS: ReadonlyArray<{ id: BgmPreset; label: string }>
   { id: 'royale', label: 'Blocka Royale (緊迫シンセ・バトル)' },
   { id: 'kart', label: 'Blocka Kart GP (爽快リゾートレース)' },
   { id: 'highlands', label: 'Highlands (壮大オープンワールド)' },
+  { id: 'hyrule_field', label: 'Hyrule Field (ゼルダ風ハイラル冒険オーケストラ)' },
 ];
 
 export const BGM_PRESET_IDS: readonly BgmPreset[] = BGM_PRESET_OPTIONS.map((o) => o.id);
@@ -38,6 +40,8 @@ interface BgmPattern {
   harmonyWave?: OscillatorType;
   kick?: number[];
   hat?: number[];
+  /** オーケストラ風のブラス重ね・ハープ倍音・ティンパニ響きを有効化 */
+  orchestral?: boolean;
 }
 
 const BGM_PATTERNS: Record<Exclude<BgmPreset, 'none'>, BgmPattern> = {
@@ -163,6 +167,76 @@ const BGM_PATTERNS: Record<Exclude<BgmPreset, 'none'>, BgmPattern> = {
       130.81, 0, 196.0, 0, 130.81, 0, 174.61, 0,
     ],
     kick: [1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0],
+  },
+  // Hyrule Field: ゼルダ風の英雄的ファンファーレ（Bb -> Ab -> Gb -> F 進行＋ハープ＋勇壮な行進曲）
+  hyrule_field: {
+    tempoMs: 162,
+    wave: 'triangle',
+    bassWave: 'triangle',
+    harmonyWave: 'sine',
+    orchestral: true,
+    melody: [
+      // Phrase A: Heroic Hyrule Overworld Brass Fanfare (Bb -> Ab -> Gb -> F)
+      349.23, 0, 466.16, 0, 0, 349.23, 466.16, 523.25,
+      587.33, 0, 0, 523.25, 466.16, 0, 415.3, 0,
+      466.16, 0, 349.23, 0, 369.99, 0, 415.3, 0,
+      349.23, 0, 0, 0, 0, 349.23, 392.0, 440.0,
+      // Phrase B: Soaring Meadow Gallop (Bb -> Eb -> Cm -> F -> Bb)
+      466.16, 0, 587.33, 0, 698.46, 0, 0, 587.33,
+      622.25, 0, 783.99, 0, 698.46, 0, 622.25, 587.33,
+      523.25, 0, 622.25, 0, 587.33, 0, 523.25, 0,
+      587.33, 0, 523.25, 0, 466.16, 0, 0, 0,
+      // Phrase C: Sacred Forest & Temple Mystery (Gm -> Dm -> Eb -> F)
+      392.0, 0, 466.16, 0, 587.33, 0, 523.25, 466.16,
+      440.0, 0, 349.23, 0, 587.33, 0, 0, 0,
+      622.25, 0, 587.33, 0, 523.25, 0, 466.16, 0,
+      523.25, 0, 0, 0, 698.46, 0, 622.25, 587.33,
+      // Phrase D: Grand Heroic Climax & Resolve (Gm -> Eb -> Ab -> F7 -> Bb!)
+      783.99, 0, 698.46, 0, 587.33, 0, 466.16, 0,
+      622.25, 0, 587.33, 0, 523.25, 0, 466.16, 0,
+      523.25, 0, 622.25, 0, 698.46, 0, 783.99, 880.0,
+      932.33, 0, 0, 698.46, 587.33, 0, 0, 0,
+    ],
+    harmony: [
+      // Sparkling Zelda-style harp & strings arpeggios
+      233.08, 293.66, 349.23, 293.66, 233.08, 293.66, 349.23, 0,
+      207.65, 261.63, 311.13, 261.63, 207.65, 261.63, 311.13, 0,
+      185.0, 233.08, 277.18, 233.08, 207.65, 261.63, 311.13, 0,
+      174.61, 220.0, 261.63, 349.23, 261.63, 220.0, 261.63, 0,
+      233.08, 293.66, 349.23, 466.16, 349.23, 293.66, 349.23, 0,
+      155.56, 196.0, 233.08, 311.13, 233.08, 196.0, 233.08, 0,
+      130.81, 155.56, 196.0, 261.63, 174.61, 220.0, 261.63, 0,
+      233.08, 293.66, 349.23, 293.66, 233.08, 0, 349.23, 0,
+      196.0, 233.08, 293.66, 392.0, 293.66, 233.08, 293.66, 0,
+      146.83, 174.61, 220.0, 293.66, 220.0, 174.61, 220.0, 0,
+      155.56, 196.0, 233.08, 311.13, 233.08, 196.0, 233.08, 0,
+      174.61, 220.0, 261.63, 349.23, 261.63, 220.0, 261.63, 0,
+      196.0, 233.08, 293.66, 392.0, 174.61, 220.0, 261.63, 0,
+      155.56, 196.0, 233.08, 311.13, 116.54, 146.83, 174.61, 0,
+      207.65, 261.63, 311.13, 415.3, 174.61, 220.0, 261.63, 349.23,
+      233.08, 293.66, 349.23, 466.16, 233.08, 0, 0, 0,
+    ],
+    bass: [
+      116.54, 0, 116.54, 116.54, 174.61, 0, 116.54, 0,
+      103.83, 0, 103.83, 103.83, 155.56, 0, 103.83, 0,
+      92.5, 0, 92.5, 0, 103.83, 0, 103.83, 0,
+      87.31, 0, 130.81, 0, 174.61, 0, 130.81, 0,
+      116.54, 0, 174.61, 0, 116.54, 0, 146.83, 0,
+      155.56, 0, 116.54, 0, 155.56, 0, 116.54, 0,
+      130.81, 0, 196.0, 0, 174.61, 0, 130.81, 0,
+      116.54, 0, 174.61, 0, 116.54, 0, 174.61, 0,
+      98.0, 0, 146.83, 0, 98.0, 0, 146.83, 0,
+      146.83, 0, 110.0, 0, 146.83, 0, 110.0, 0,
+      155.56, 0, 116.54, 0, 155.56, 0, 116.54, 0,
+      174.61, 0, 130.81, 0, 174.61, 0, 130.81, 0,
+      98.0, 0, 146.83, 0, 87.31, 0, 130.81, 0,
+      155.56, 0, 116.54, 0, 116.54, 0, 174.61, 0,
+      103.83, 0, 155.56, 0, 174.61, 0, 130.81, 0,
+      116.54, 0, 174.61, 0, 116.54, 0, 0, 0,
+    ],
+    // Equestrian Hyrule Field timpani & march snare cadence!
+    kick: [1, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 1, 1, 0, 1, 0],
+    hat: [0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 1, 1, 1],
   },
 };
 
@@ -502,10 +576,16 @@ export class SoundManager {
       if (this.muted) return;
       const melFreq = pattern.melody[this.bgmStep % pattern.melody.length] * this.bgmPitchMul;
       const bassFreq = pattern.bass[this.bgmStep % pattern.bass.length] * this.bgmPitchMul;
-      const noteDur = (intervalMs / 1000) * 0.82;
+      const noteDur = (intervalMs / 1000) * (pattern.orchestral ? 1.18 : 0.82);
 
       if (melFreq > 0) {
-        this.playToneInternal(melFreq, melFreq, noteDur, pattern.wave, 0.08 * this.bgmVolume);
+        if (pattern.orchestral) {
+          // Warm heroic French horn + trumpet brass blend
+          this.playToneInternal(melFreq, melFreq * 1.002, noteDur * 1.15, 'triangle', 0.095 * this.bgmVolume);
+          this.playToneInternal(melFreq * 0.998, melFreq, noteDur * 0.9, 'sawtooth', 0.026 * this.bgmVolume);
+        } else {
+          this.playToneInternal(melFreq, melFreq, noteDur, pattern.wave, 0.08 * this.bgmVolume);
+        }
       }
       if (bassFreq > 0) {
         this.playToneInternal(
@@ -513,8 +593,11 @@ export class SoundManager {
           bassFreq,
           noteDur,
           pattern.bassWave ?? 'triangle',
-          0.1 * this.bgmVolume
+          (pattern.orchestral ? 0.115 : 0.1) * this.bgmVolume
         );
+        if (pattern.orchestral) {
+          this.playToneInternal(bassFreq * 0.5, bassFreq * 0.5, noteDur * 1.05, 'sine', 0.065 * this.bgmVolume);
+        }
       }
       if (pattern.harmony && pattern.harmony.length > 0) {
         const harmFreq = pattern.harmony[this.bgmStep % pattern.harmony.length] * this.bgmPitchMul;
@@ -522,17 +605,31 @@ export class SoundManager {
           this.playToneInternal(
             harmFreq,
             harmFreq,
-            noteDur * 0.9,
+            noteDur * (pattern.orchestral ? 1.1 : 0.9),
             pattern.harmonyWave ?? 'sine',
-            0.045 * this.bgmVolume
+            (pattern.orchestral ? 0.052 : 0.045) * this.bgmVolume
           );
+          if (pattern.orchestral) {
+            // Harp overtone shimmer
+            this.playToneInternal(harmFreq * 2.0, harmFreq * 2.0, noteDur * 0.65, 'sine', 0.018 * this.bgmVolume);
+          }
         }
       }
       if (pattern.kick && pattern.kick[this.bgmStep % pattern.kick.length]) {
-        this.playToneInternal(115, 40, 0.085, 'sine', 0.11 * this.bgmVolume);
+        if (pattern.orchestral) {
+          // Resonant orchestral timpani boom
+          this.playToneInternal(98, 48, 0.15, 'sine', 0.13 * this.bgmVolume);
+        } else {
+          this.playToneInternal(115, 40, 0.085, 'sine', 0.11 * this.bgmVolume);
+        }
       }
       if (pattern.hat && pattern.hat[this.bgmStep % pattern.hat.length]) {
-        this.playToneInternal(5200, 2800, 0.024, 'triangle', 0.025 * this.bgmVolume);
+        if (pattern.orchestral) {
+          // Crisp marching snare tap
+          this.playToneInternal(3800, 1400, 0.036, 'triangle', 0.022 * this.bgmVolume);
+        } else {
+          this.playToneInternal(5200, 2800, 0.024, 'triangle', 0.025 * this.bgmVolume);
+        }
       }
       this.bgmStep++;
     }, intervalMs);

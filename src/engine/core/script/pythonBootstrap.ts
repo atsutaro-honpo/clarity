@@ -253,6 +253,13 @@ class _SceneProxy:
         return json.loads(raw_json)
     def set_variable(self, name, value):
         _js_set_variable_json(self._raw, str(name), _safe_json_dumps(value))
+    def get_environment(self):
+        raw_json = _js_scene_get_environment_json(self._raw)
+        if not isinstance(raw_json, str):
+            return {}
+        return json.loads(raw_json)
+    def set_environment(self, patch):
+        _js_scene_set_environment_json(self._raw, _safe_json_dumps(patch))
 
 class _ParticlesProxy:
     def __init__(self, raw):

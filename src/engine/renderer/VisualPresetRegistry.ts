@@ -23,6 +23,36 @@ import {
   buildRelicPedestalRig,
   buildStylizedPineRig,
 } from './AdventureVisuals';
+import {
+  animateOdysseyVisualRig,
+  buildBouncyFrogRig,
+  buildCappyHatRig,
+  buildOdysseyAirshipRig,
+  buildPowerMoonRig,
+  buildPurpleCoinRig,
+  buildQuestionBlockRig,
+  buildWarpPipeRig,
+} from './OdysseyVisuals';
+import {
+  animateOcarinaVisualRig,
+  buildCeramicPotRig,
+  buildForestLanternArchRig,
+  buildGohmaBossRig,
+  buildGossipStoneRig,
+  buildGrassTuftRig,
+  buildGreatDekuTreeRig,
+  buildHeartContainerRig,
+  buildHyruleCastleGateRig,
+  buildHyruleRupeeRig,
+  buildKokiriHouseRig,
+  buildKokiriSignpostRig,
+  buildMasterSwordPedestalRig,
+  buildNaviFairyRig,
+  buildOcarinaChestRig,
+  buildSacredTorchRig,
+  buildTempleOfTimeRig,
+  buildZTargetReticleRig,
+} from './OcarinaVisuals';
 
 export type VisualPresetCategory =
   | 'vehicle'
@@ -371,6 +401,266 @@ export const VISUAL_PRESET_CATALOG: readonly VisualPresetMeta[] = [
     defaultSize: { width: 1.4, height: 1.8, depth: 1.4 },
     cullDistance: 180,
   },
+  {
+    id: 'odyssey_airship',
+    label: 'オデッセイ飛行船',
+    emoji: '🎩',
+    category: 'vehicle',
+    description: '赤いシルクハット型の飛行船。黄金のムーングローブと乗船タラップ付き。',
+    defaultColor: '#dc2626',
+    defaultAccent: '#facc15',
+    defaultSize: { width: 7.2, height: 5.4, depth: 7.2 },
+  },
+  {
+    id: 'power_moon',
+    label: 'パワームーン',
+    emoji: '🌙',
+    category: 'item',
+    description: '黄金に輝く立体の三日月ムーン。オーラ星が周囲を周回します。',
+    defaultColor: '#facc15',
+    defaultAccent: '#fef08a',
+    defaultSize: { width: 1.35, height: 1.5, depth: 0.7 },
+  },
+  {
+    id: 'cappy_hat',
+    label: '冒険ハット (投げ帽子)',
+    emoji: '🧢',
+    category: 'item',
+    description: '目の付いた赤い冒険帽子。投げると高速回転しながら飛んで戻ります。',
+    defaultColor: '#ef4444',
+    defaultAccent: '#fef08a',
+    defaultSize: { width: 1.15, height: 0.65, depth: 1.15 },
+  },
+  {
+    id: 'warp_pipe',
+    label: 'ワープ土管',
+    emoji: '🟩',
+    category: 'gimmick',
+    description: '光沢のあるクラシックな緑の立体土管。ワープや2D壁画入口に最適。',
+    defaultColor: '#16a34a',
+    defaultAccent: '#4ade80',
+    defaultSize: { width: 2.1, height: 2.4, depth: 2.1 },
+    instancingEligible: true,
+    cullDistance: 200,
+  },
+  {
+    id: 'question_block',
+    label: 'ハテナブロック',
+    emoji: '❓',
+    category: 'gimmick',
+    description: '下から叩いたり帽子を当てたりできる黄金の「？」ブロック。',
+    defaultColor: '#f59e0b',
+    defaultAccent: '#ffffff',
+    defaultSize: { width: 1.35, height: 1.35, depth: 1.35 },
+    instancingEligible: true,
+    cullDistance: 190,
+  },
+  {
+    id: 'bouncy_frog',
+    label: 'キャプチャーガエル',
+    emoji: '🐸',
+    category: 'adventure',
+    description: '帽子を当ててキャプチャーすると超高ジャンプできる黄金リング付きのカエル。',
+    defaultColor: '#22c55e',
+    defaultAccent: '#facc15',
+    defaultSize: { width: 1.25, height: 1.25, depth: 1.3 },
+  },
+  {
+    id: 'purple_coin',
+    label: 'ローカルコイン (紫)',
+    emoji: '🟣',
+    category: 'item',
+    description: '王国ごとのやり込み収集に使える六角形の紫コイン。',
+    defaultColor: '#a855f7',
+    defaultAccent: '#e9d5ff',
+    defaultSize: { width: 0.9, height: 0.9, depth: 0.35 },
+    cullDistance: 160,
+  },
+  // --- 時のオカリナ風ファンタジー冒険パーツ ---
+  {
+    id: 'master_sword_pedestal',
+    label: 'マスターソード＆時の台座',
+    emoji: '🗡️',
+    category: 'adventure',
+    description: '黄金の紋章が刻まれた八角形の石台座に刺さる伝説の聖剣と光のオーラ。',
+    defaultColor: '#cbd5e1',
+    defaultAccent: '#38bdf8',
+    defaultSize: { width: 2.4, height: 2.6, depth: 2.4 },
+  },
+  {
+    id: 'temple_of_time',
+    label: '時の神殿',
+    emoji: '⛪',
+    category: 'building',
+    description: '白亜の石柱・双塔・黄金のバラ窓ステンドグラスを備えた荘厳な聖堂。',
+    defaultColor: '#f1f5f9',
+    defaultAccent: '#facc15',
+    defaultSize: { width: 14.0, height: 13.5, depth: 12.0 },
+    cullDistance: 280,
+  },
+  {
+    id: 'ocarina_chest',
+    label: '王家の宝箱',
+    emoji: '🧰',
+    category: 'item',
+    description: '黄金の帯と輝く錠前を備えたダンジョン攻略用の豪華な宝箱。',
+    defaultColor: '#7c2d12',
+    defaultAccent: '#facc15',
+    defaultSize: { width: 1.6, height: 1.2, depth: 1.1 },
+  },
+  {
+    id: 'navi_fairy',
+    label: '導きの妖精',
+    emoji: '🧚',
+    category: 'adventure',
+    description: '蒼く輝く光の玉と羽ばたく4枚の羽を持つ相棒の妖精。',
+    defaultColor: '#e0f2fe',
+    defaultAccent: '#38bdf8',
+    defaultSize: { width: 0.65, height: 0.65, depth: 0.65 },
+  },
+  {
+    id: 'hyrule_rupee',
+    label: 'ルピー結晶',
+    emoji: '💎',
+    category: 'item',
+    description: '六角柱カットの輝く宝石ルピー（色で緑・青・赤・金を自由に表現）。',
+    defaultColor: '#22c55e',
+    defaultAccent: '#bbf7d0',
+    defaultSize: { width: 0.65, height: 0.95, depth: 0.45 },
+    cullDistance: 170,
+  },
+  {
+    id: 'ceramic_pot',
+    label: 'ダンジョンのツボ',
+    emoji: '🏺',
+    category: 'gimmick',
+    description: '剣やローリングで叩き割って中身を出せる素焼きのツボ。',
+    defaultColor: '#b45309',
+    defaultAccent: '#78350f',
+    defaultSize: { width: 0.9, height: 1.0, depth: 0.9 },
+    instancingEligible: true,
+    cullDistance: 160,
+  },
+  {
+    id: 'heart_container',
+    label: 'ハートの器',
+    emoji: '❤️',
+    category: 'item',
+    description: '黄金の縁取りに包まれたルビー色のハートの器。ボス撃破報酬に最適。',
+    defaultColor: '#ef4444',
+    defaultAccent: '#facc15',
+    defaultSize: { width: 1.2, height: 1.2, depth: 0.6 },
+  },
+  {
+    id: 'sacred_torch',
+    label: '神殿の燭台',
+    emoji: '🔥',
+    category: 'gimmick',
+    description: '揺らめく炎が灯る石造りのダンジョン燭台。',
+    defaultColor: '#64748b',
+    defaultAccent: '#f97316',
+    defaultSize: { width: 1.0, height: 2.1, depth: 1.0 },
+    cullDistance: 210,
+  },
+  {
+    id: 'gohma_boss',
+    label: '甲殻魔獣ゴーマ（ボス）',
+    emoji: '🕷️',
+    category: 'adventure',
+    description: '6本の装甲脚と赤く光る巨大な弱点眼を持つダンジョンボス。',
+    defaultColor: '#312e81',
+    defaultAccent: '#ef4444',
+    defaultSize: { width: 4.4, height: 3.0, depth: 4.2 },
+  },
+  {
+    id: 'great_deku_tree',
+    label: 'デクの樹サマ（大樹の守護神）',
+    emoji: '🌳',
+    category: 'nature',
+    description: '巨大な根・賢者の顔・光る瞳・アーチ状の洞窟口を持つ森の守護大樹。',
+    defaultColor: '#15803d',
+    defaultAccent: '#6b4226',
+    defaultSize: { width: 16.0, height: 18.0, depth: 16.0 },
+    cullDistance: 300,
+  },
+  {
+    id: 'kokiri_house',
+    label: 'コキリの家（切り株コテージ）',
+    emoji: '🛖',
+    category: 'building',
+    description: '丸い切り株の壁・暖かく光る丸窓・緑の葉の屋根を備えた森の民家。',
+    defaultColor: '#7c4a24',
+    defaultAccent: '#16a34a',
+    defaultSize: { width: 6.4, height: 6.6, depth: 6.4 },
+    instancingEligible: true,
+    cullDistance: 240,
+  },
+  {
+    id: 'hyrule_castle_gate',
+    label: 'ハイラル城＆城門',
+    emoji: '🏰',
+    category: 'building',
+    description: '白亜の城壁・青い尖塔・金の紋章がそびえる王国の象徴的な城。',
+    defaultColor: '#f1f5f9',
+    defaultAccent: '#1d4ed8',
+    defaultSize: { width: 24.0, height: 26.0, depth: 14.0 },
+    cullDistance: 360,
+  },
+  {
+    id: 'gossip_stone',
+    label: 'シーカーストーン',
+    emoji: '👁️',
+    category: 'gimmick',
+    description: '蒼く輝く紋章が刻まれた雫型の古代石碑。剣で叩くと音色を奏でます。',
+    defaultColor: '#94a3b8',
+    defaultAccent: '#38bdf8',
+    defaultSize: { width: 1.25, height: 1.85, depth: 1.1 },
+    cullDistance: 200,
+  },
+  {
+    id: 'grass_tuft',
+    label: '刈れる草むら',
+    emoji: '🌿',
+    category: 'nature',
+    description: '風に揺れる立体草むら。剣で刈ってルピーやハートを見つける定番ギミックに最適。',
+    defaultColor: '#16a34a',
+    defaultAccent: '#4ade80',
+    defaultSize: { width: 1.15, height: 0.85, depth: 1.15 },
+    cullDistance: 150,
+  },
+  {
+    id: 'kokiri_signpost',
+    label: 'コキリの道しるべ看板＆花',
+    emoji: '🪧',
+    category: 'nature',
+    description: '古代文字が刻まれた木製立て札と、足元に咲く紫の森の野花クラスター。',
+    defaultColor: '#b27d46',
+    defaultAccent: '#9333ea',
+    defaultSize: { width: 1.5, height: 1.75, depth: 1.1 },
+    instancingEligible: true,
+    cullDistance: 180,
+  },
+  {
+    id: 'forest_lantern_arch',
+    label: '森のランタンアーチ',
+    emoji: '🏮',
+    category: 'nature',
+    description: '苔むした大木の枝アーチから暖かな琥珀色のどんぐりランタンが揺れる森の門。',
+    defaultColor: '#5c3a1e',
+    defaultAccent: '#f97316',
+    defaultSize: { width: 8.2, height: 5.2, depth: 2.2 },
+    cullDistance: 220,
+  },
+  {
+    id: 'z_target_reticle',
+    label: 'Z注目ロックオンマーカー',
+    emoji: '🎯',
+    category: 'gimmick',
+    description: 'Z注目した敵の周囲を高速回転する赤金の立体ロックオン三角マーカー。',
+    defaultColor: '#ef4444',
+    defaultAccent: '#fef08a',
+    defaultSize: { width: 2.1, height: 2.4, depth: 2.1 },
+  },
 ];
 
 export const VISUAL_PRESET_IDS: readonly VisualPresetId[] = VISUAL_PRESET_CATALOG.map((m) => m.id);
@@ -395,6 +685,36 @@ const ADVENTURE_BUILDERS: Partial<Record<VisualPresetId, (entity: Entity) => Vis
   stylized_pine: buildStylizedPineRig,
   crystal_cluster: buildCrystalClusterRig,
   relic_pedestal: buildRelicPedestalRig,
+};
+
+const ODYSSEY_BUILDERS: Partial<Record<VisualPresetId, (entity: Entity) => VisualPresetRig>> = {
+  odyssey_airship: buildOdysseyAirshipRig,
+  power_moon: buildPowerMoonRig,
+  cappy_hat: buildCappyHatRig,
+  warp_pipe: buildWarpPipeRig,
+  question_block: buildQuestionBlockRig,
+  bouncy_frog: buildBouncyFrogRig,
+  purple_coin: buildPurpleCoinRig,
+};
+
+const OCARINA_BUILDERS: Partial<Record<VisualPresetId, (entity: Entity) => VisualPresetRig>> = {
+  master_sword_pedestal: buildMasterSwordPedestalRig,
+  temple_of_time: buildTempleOfTimeRig,
+  ocarina_chest: buildOcarinaChestRig,
+  navi_fairy: buildNaviFairyRig,
+  hyrule_rupee: buildHyruleRupeeRig,
+  ceramic_pot: buildCeramicPotRig,
+  heart_container: buildHeartContainerRig,
+  sacred_torch: buildSacredTorchRig,
+  gohma_boss: buildGohmaBossRig,
+  great_deku_tree: buildGreatDekuTreeRig,
+  kokiri_house: buildKokiriHouseRig,
+  hyrule_castle_gate: buildHyruleCastleGateRig,
+  gossip_stone: buildGossipStoneRig,
+  grass_tuft: buildGrassTuftRig,
+  kokiri_signpost: buildKokiriSignpostRig,
+  forest_lantern_arch: buildForestLanternArchRig,
+  z_target_reticle: buildZTargetReticleRig,
 };
 
 export function isVisualPresetId(value: unknown): value is VisualPresetId {
@@ -436,7 +756,17 @@ export function buildVisualPresetRig(
       if (adventureBuilder) {
         rig = adventureBuilder(entity);
       } else {
-        return buildKartVisualRig(entity, options);
+        const odysseyBuilder = ODYSSEY_BUILDERS[preset];
+        if (odysseyBuilder) {
+          rig = odysseyBuilder(entity);
+        } else {
+          const ocarinaBuilder = OCARINA_BUILDERS[preset];
+          if (ocarinaBuilder) {
+            rig = ocarinaBuilder(entity);
+          } else {
+            return buildKartVisualRig(entity, options);
+          }
+        }
       }
     }
   }
@@ -467,6 +797,8 @@ export function animateVisualPresetRig(
   }
   if (animateRoyaleVisualRig(rig, entity, elapsedTime, dt)) return;
   if (animateAdventureVisualRig(rig, entity, elapsedTime, dt)) return;
+  if (animateOdysseyVisualRig(rig, entity, elapsedTime, dt)) return;
+  if (animateOcarinaVisualRig(rig, entity, elapsedTime)) return;
   animateKartVisualRig(rig, entity, elapsedTime, dt);
 }
 

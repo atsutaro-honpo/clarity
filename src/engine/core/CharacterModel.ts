@@ -19,13 +19,15 @@ export type CharacterHatStyle =
   | 'crown'
   | 'ears'
   | 'antenna'
-  | 'wizard';
+  | 'wizard'
+  | 'hero_cap';
 
 export type CharacterAccessoryStyle =
   | 'none'
   | 'cape'
   | 'backpack'
   | 'sword'
+  | 'sword_shield'
   | 'wings';
 
 export type CharacterAnimPreviewMode = 'auto' | 'idle' | 'walk' | 'run' | 'jump';
@@ -36,7 +38,7 @@ export interface CharacterActionPose {
   recoil?: number;
 }
 
-export type CharacterProportions = 'blocky' | 'heroic' | 'beast' | 'animal';
+export type CharacterProportions = 'blocky' | 'heroic' | 'chibi' | 'beast' | 'animal';
 
 export interface CharacterAppearance {
   presetId?: string;
@@ -105,6 +107,29 @@ export const CHARACTER_PRESETS: readonly CharacterPreset[] = [
     emoji: '🦸',
     description: 'キャップ＋マントの王道アクション主人公',
     appearance: { ...DEFAULT_CHARACTER_APPEARANCE },
+  },
+  {
+    id: 'odyssey_plumber',
+    label: '3頭身冒険家',
+    emoji: '🎩',
+    description: '赤い帽子・オーバーオール・白手袋・口ひげの3頭身アクション主人公',
+    appearance: {
+      presetId: 'odyssey_plumber',
+      proportions: 'chibi',
+      skinColor: '#fed7aa',
+      shirtColor: '#dc2626',
+      pantsColor: '#1d4ed8',
+      shoeColor: '#78350f',
+      accentColor: '#facc15',
+      hairColor: '#451a03',
+      eyeColor: '#0284c7',
+      faceStyle: 'smile',
+      hatStyle: 'cap',
+      accessory: 'none',
+      headScale: 1.0,
+      bodyWidth: 1.04,
+      limbLength: 0.96,
+    },
   },
   {
     id: 'robot',
@@ -237,6 +262,52 @@ export const CHARACTER_PRESETS: readonly CharacterPreset[] = [
       headScale: 1.0,
       bodyWidth: 1.0,
       limbLength: 1.0,
+    },
+  },
+  {
+    id: 'time_hero',
+    label: '時の勇者（3頭身）',
+    emoji: '🧝',
+    description: '緑のとんがり帽子・赤い渦紋章のデクの盾・半袖チュニックの可愛い3頭身子ども勇者',
+    appearance: {
+      presetId: 'time_hero',
+      proportions: 'chibi',
+      skinColor: '#fde2c4',
+      shirtColor: '#2d6a2e',
+      pantsColor: '#f5f0e1',
+      shoeColor: '#5c3317',
+      accentColor: '#facc15',
+      hairColor: '#eab308',
+      eyeColor: '#2563eb',
+      faceStyle: 'cute',
+      hatStyle: 'hero_cap',
+      accessory: 'sword_shield',
+      headScale: 1.06,
+      bodyWidth: 0.96,
+      limbLength: 0.98,
+    },
+  },
+  {
+    id: 'deku_goblin',
+    label: '森のデクゴブリン（3頭身）',
+    emoji: '👺',
+    description: '葉っぱの冠・長い尖り耳・光る琥珀色の瞳と木の棍棒を持つ3頭身の森モンスター',
+    appearance: {
+      presetId: 'deku_goblin',
+      proportions: 'chibi',
+      skinColor: '#65a30d',
+      shirtColor: '#4d7c0f',
+      pantsColor: '#78350f',
+      shoeColor: '#451a03',
+      accentColor: '#f59e0b',
+      hairColor: '#15803d',
+      eyeColor: '#f59e0b',
+      faceStyle: 'determined',
+      hatStyle: 'ears',
+      accessory: 'sword',
+      headScale: 1.06,
+      bodyWidth: 1.04,
+      limbLength: 0.95,
     },
   },
   {
@@ -483,11 +554,13 @@ export function normalizeCharacterAppearance(
   const proportions: CharacterProportions =
     input?.proportions === 'heroic'
       ? 'heroic'
-      : input?.proportions === 'beast'
-        ? 'beast'
-        : input?.proportions === 'animal'
-          ? 'animal'
-          : 'blocky';
+      : input?.proportions === 'chibi'
+        ? 'chibi'
+        : input?.proportions === 'beast'
+          ? 'beast'
+          : input?.proportions === 'animal'
+            ? 'animal'
+            : 'blocky';
   return {
     presetId: input?.presetId ?? base.presetId,
     proportions,
@@ -1470,12 +1543,965 @@ function buildAnimalRig(
   };
 }
 
+function buildChibiMarioRig(
+  a: CharacterAppearance,
+  targetHeight: number,
+  options: { entityId?: string; castShadow?: boolean; receiveShadow?: boolean }
+): CharacterRig {
+  const castShadow = options.castShadow ?? true;
+  const receiveShadow = options.receiveShadow ?? true;
+  const entityId = options.entityId;
+  const textures: THREE.Texture[] = [];
+
+  const root = new THREE.Group();
+  if (entityId) root.userData.entityId = entityId;
+
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  // Exact 3-head-tall ratio: head ~0.62, torso ~0.54, legs+boots ~0.56 (total ~1.72m pre-scale)
+  const hs = a.headScale;
+  const bw = a.bodyWidth;
+  const ll = a.limbLength;
+
+  const legLen = 0.56 * ll;
+  const torsoH = 0.54;
+  const torsoW = 0.52 * bw;
+  const torsoD = 0.44 * bw;
+  const headRadius = 0.31 * hs;
+  const headSize = headRadius * 2;
+  const armLen = 0.46 * ll;
+  const hipY = legLen;
+
+  // Varied PBR materials for crisp readability (matte fabric vs glossy buttons/boots)
+  const skinMat = makeMat(a.skinColor, { roughness: 0.52, metalness: 0.02 });
+  const shirtMat = makeMat(a.shirtColor, { roughness: 0.58, metalness: 0.05 });
+  const denimMat = makeMat(a.pantsColor, { roughness: 0.82, metalness: 0.04 });
+  const gloveMat = makeMat('#f8fafc', { roughness: 0.42, metalness: 0.04 });
+  const bootMat = makeMat(a.shoeColor, { roughness: 0.36, metalness: 0.1 });
+  const soleMat = makeMat('#1e293b', { roughness: 0.85, metalness: 0.05 });
+  const buttonMat = makeMat(a.accentColor, {
+    emissive: a.accentColor,
+    emissiveIntensity: 0.25,
+    roughness: 0.22,
+    metalness: 0.65,
+  });
+  const hairMat = makeMat(a.hairColor, { roughness: 0.72, metalness: 0.05 });
+  const badgeWhiteMat = makeMat('#ffffff', { roughness: 0.32, metalness: 0.04 });
+
+  // ==================== 1. PLUMP TORSO & DENIM OVERALLS ====================
+  // Red inner shirt upper chest/shoulders
+  const upperShirt = new THREE.Mesh(
+    new THREE.SphereGeometry(torsoW * 0.52, 20, 16),
+    shirtMat
+  );
+  upperShirt.scale.set(1.0, 0.92, torsoD / Math.max(0.01, torsoW));
+  upperShirt.position.set(0, hipY + torsoH * 0.64, 0);
+  bodyGroup.add(upperShirt);
+
+  // Plump rounded blue overalls belly & pelvis
+  const belly = new THREE.Mesh(
+    new THREE.SphereGeometry(torsoW * 0.55, 22, 16),
+    denimMat
+  );
+  belly.scale.set(1.02, 0.78, (torsoD * 1.12) / Math.max(0.01, torsoW));
+  belly.position.set(0, hipY + torsoH * 0.3, 0.02);
+  bodyGroup.add(belly);
+
+  // Front overall bib
+  const frontBib = new THREE.Mesh(
+    new RoundedBoxGeometry(torsoW * 0.66, torsoH * 0.52, 0.1, 3, 0.04),
+    denimMat
+  );
+  frontBib.position.set(0, hipY + torsoH * 0.58, torsoD * 0.46);
+  bodyGroup.add(frontBib);
+
+  // Back overall bib (clearly visible from behind-the-back camera!)
+  const backBib = new THREE.Mesh(
+    new RoundedBoxGeometry(torsoW * 0.68, torsoH * 0.48, 0.1, 3, 0.04),
+    denimMat
+  );
+  backBib.position.set(0, hipY + torsoH * 0.54, -torsoD * 0.44);
+  bodyGroup.add(backBib);
+
+  // Shoulder overall straps & iconic golden overall buttons
+  for (const side of [-1, 1] as const) {
+    const strap = new THREE.Mesh(
+      new THREE.TorusGeometry(torsoD * 0.46, 0.045, 8, 18, Math.PI * 1.05),
+      denimMat
+    );
+    strap.rotation.y = Math.PI * 0.5;
+    strap.rotation.z = -0.05;
+    strap.position.set(side * torsoW * 0.24, hipY + torsoH * 0.64, 0);
+    bodyGroup.add(strap);
+
+    const btn = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.055, 0.055, 0.036, 16),
+      buttonMat
+    );
+    btn.rotation.x = Math.PI * 0.5;
+    btn.position.set(side * torsoW * 0.23, hipY + torsoH * 0.66, torsoD * 0.53);
+    bodyGroup.add(btn);
+  }
+
+  // ==================== 2. BIG 3-HEAD-TALL EXPRESSIVE HEAD ====================
+  const neckY = hipY + torsoH * 0.96;
+  const headPivot = new THREE.Group();
+  headPivot.rotation.order = 'YXZ';
+  headPivot.position.set(0, neckY, 0);
+  bodyGroup.add(headPivot);
+
+  const headCenterY = headRadius * 0.96;
+
+  // Rounded cheerful head sphere
+  const headGeo = new THREE.SphereGeometry(headRadius, 26, 20);
+  headGeo.scale(1.03, 0.98, 1.02);
+  const headMesh = new THREE.Mesh(headGeo, skinMat);
+  headMesh.position.y = headCenterY;
+  headPivot.add(headMesh);
+
+  // Ears
+  for (const side of [-1, 1] as const) {
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(headRadius * 0.24, 12, 10), skinMat);
+    ear.scale.set(0.55, 0.95, 0.8);
+    ear.position.set(side * headRadius * 0.98, headCenterY - headRadius * 0.04, 0);
+    headPivot.add(ear);
+  }
+
+  // Cheerful cartoon eyes texture patch
+  const faceTex = createCharacterFaceTexture(a);
+  if (faceTex) {
+    textures.push(faceTex);
+    const faceMat = new THREE.MeshStandardMaterial({
+      map: faceTex,
+      transparent: true,
+      depthWrite: false,
+      roughness: 0.45,
+      metalness: 0.02,
+    });
+    const facePatchGeo = new THREE.SphereGeometry(
+      headRadius * 1.035,
+      20,
+      16,
+      Math.PI * 0.24,
+      Math.PI * 0.52,
+      Math.PI * 0.2,
+      Math.PI * 0.46
+    );
+    facePatchGeo.scale(1.03, 0.98, 1.02);
+    const facePatch = new THREE.Mesh(facePatchGeo, faceMat);
+    facePatch.position.y = headCenterY + headRadius * 0.06;
+    facePatch.castShadow = false;
+    headPivot.add(facePatch);
+  }
+
+  // Prominent bulbous cartoon nose!
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(headRadius * 0.27, 16, 12), skinMat);
+  nose.scale.set(1.18, 0.92, 1.05);
+  nose.position.set(0, headCenterY - headRadius * 0.06, headRadius * 1.02);
+  headPivot.add(nose);
+
+  // Iconic sculpted 3D wavy mustache underneath the nose!
+  const mustacheLobes: ReadonlyArray<[number, number, number, number]> = [
+    [-0.42, -0.26, 0.88, 0.14],
+    [-0.22, -0.29, 0.98, 0.16],
+    [-0.07, -0.27, 1.02, 0.15],
+    [0.07, -0.27, 1.02, 0.15],
+    [0.22, -0.29, 0.98, 0.16],
+    [0.42, -0.26, 0.88, 0.14],
+  ];
+  for (const [mx, my, mz, mr] of mustacheLobes) {
+    const lobe = new THREE.Mesh(new THREE.SphereGeometry(headRadius * mr, 10, 8), hairMat);
+    lobe.scale.set(1.15, 0.86, 0.82);
+    lobe.position.set(mx * headRadius, headCenterY + my * headRadius, mz * headRadius);
+    headPivot.add(lobe);
+  }
+
+  // Fluffy back hair & sideburns (iconic view from behind-the-back camera!)
+  const backHair = new THREE.Mesh(
+    new THREE.SphereGeometry(headRadius * 1.01, 20, 14, Math.PI, Math.PI, Math.PI * 0.28, Math.PI * 0.56),
+    hairMat
+  );
+  backHair.scale.set(1.04, 0.95, 1.06);
+  backHair.position.set(0, headCenterY - headRadius * 0.06, -headRadius * 0.06);
+  headPivot.add(backHair);
+
+  // Scalloped nape hair puffs visible right below the red cap
+  for (const hx of [-0.55, -0.2, 0.2, 0.55]) {
+    const tuft = new THREE.Mesh(new THREE.SphereGeometry(headRadius * 0.21, 10, 8), hairMat);
+    tuft.position.set(
+      hx * headRadius,
+      headCenterY - headRadius * 0.42,
+      -headRadius * (0.86 - Math.abs(hx) * 0.25)
+    );
+    headPivot.add(tuft);
+  }
+  for (const side of [-1, 1] as const) {
+    const sideburn = new THREE.Mesh(
+      new THREE.CapsuleGeometry(headRadius * 0.13, headRadius * 0.26, 4, 8),
+      hairMat
+    );
+    sideburn.position.set(side * headRadius * 0.9, headCenterY + headRadius * 0.04, headRadius * 0.34);
+    headPivot.add(sideburn);
+  }
+
+  // Iconic Puffy Red Plumber Cap (or user-selected hat!)
+  if (a.hatStyle === 'cap' || a.hatStyle === 'back_cap') {
+    const isBack = a.hatStyle === 'back_cap';
+    const capDome = new THREE.Mesh(
+      new THREE.SphereGeometry(headRadius * 1.18, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.58),
+      shirtMat
+    );
+    capDome.scale.set(1.08, 0.86, 1.12);
+    capDome.position.set(0, headCenterY + headRadius * 0.24, isBack ? -0.02 : 0.01);
+    headPivot.add(capDome);
+
+    // Puffy front crown bulge
+    const capCrown = new THREE.Mesh(new THREE.SphereGeometry(headRadius * 0.72, 18, 12), shirtMat);
+    capCrown.scale.set(1.18, 0.85, 0.85);
+    capCrown.position.set(0, headCenterY + headRadius * 0.62, isBack ? -headRadius * 0.32 : headRadius * 0.32);
+    headPivot.add(capCrown);
+
+    // Curved visor brim
+    const brim = new THREE.Mesh(
+      new THREE.CylinderGeometry(headRadius * 0.88, headRadius * 0.95, 0.06, 24),
+      shirtMat
+    );
+    brim.scale.set(1.05, 1.0, 0.78);
+    brim.position.set(0, headCenterY + headRadius * 0.34, isBack ? -headRadius * 0.76 : headRadius * 0.76);
+    brim.rotation.x = isBack ? -0.1 : 0.1;
+    headPivot.add(brim);
+
+    // White circular front emblem badge + red emblem dot
+    const badge = new THREE.Mesh(
+      new THREE.CylinderGeometry(headRadius * 0.26, headRadius * 0.26, 0.035, 18),
+      badgeWhiteMat
+    );
+    badge.rotation.x = Math.PI * 0.5;
+    badge.position.set(
+      0,
+      headCenterY + headRadius * 0.68,
+      isBack ? -headRadius * 0.93 : headRadius * 0.93
+    );
+    headPivot.add(badge);
+
+    const badgeDot = new THREE.Mesh(
+      new THREE.CylinderGeometry(headRadius * 0.12, headRadius * 0.12, 0.042, 12),
+      shirtMat
+    );
+    badgeDot.rotation.x = Math.PI * 0.5;
+    badgeDot.position.copy(badge.position);
+    headPivot.add(badgeDot);
+  } else if (a.hatStyle === 'crown') {
+    const crownBand = new THREE.Mesh(
+      new THREE.CylinderGeometry(headRadius * 0.64, headRadius * 0.58, headRadius * 0.36, 12),
+      buttonMat
+    );
+    crownBand.position.set(0, headCenterY + headRadius * 1.05, 0);
+    headPivot.add(crownBand);
+  } else if (a.hatStyle === 'wizard') {
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(headRadius * 0.92, headRadius * 1.6, 16), shirtMat);
+    cone.position.set(0, headCenterY + headRadius * 1.5, 0);
+    headPivot.add(cone);
+  }
+
+  // ==================== 3. CHUBBY ARMS + PUFFY WHITE GLOVES ====================
+  const makeChibiArm = (side: -1 | 1): THREE.Group => {
+    const pivot = new THREE.Group();
+    pivot.position.set(side * (torsoW * 0.54 + 0.04), hipY + torsoH * 0.78, 0);
+
+    const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 10), shirtMat);
+    pivot.add(shoulder);
+
+    const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.095, armLen * 0.52, 6, 12), shirtMat);
+    sleeve.position.set(side * 0.03, -armLen * 0.36, 0);
+    sleeve.rotation.z = side * 0.14;
+    pivot.add(sleeve);
+
+    // Puffy white glove wrist cuff
+    const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.034, 8, 16), gloveMat);
+    cuff.rotation.x = Math.PI * 0.5;
+    cuff.position.set(side * 0.06, -armLen * 0.68, 0.01);
+    pivot.add(cuff);
+
+    // Oversized puffy white cartoon glove hand!
+    const glove = new THREE.Mesh(new THREE.SphereGeometry(0.145, 14, 12), gloveMat);
+    glove.scale.set(1.05, 1.0, 1.12);
+    glove.position.set(side * 0.06, -armLen * 0.86, 0.03);
+    pivot.add(glove);
+
+    const thumb = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), gloveMat);
+    thumb.position.set(side * -0.04, -armLen * 0.82, 0.12);
+    pivot.add(thumb);
+
+    bodyGroup.add(pivot);
+    return pivot;
+  };
+
+  const leftArmPivot = makeChibiArm(-1);
+  const rightArmPivot = makeChibiArm(1);
+
+  // ==================== 4. STURDY LEGS + CHUNKY BROWN BOOTS ====================
+  const makeChibiLeg = (side: -1 | 1): THREE.Group => {
+    const pivot = new THREE.Group();
+    pivot.position.set(side * torsoW * 0.25, hipY + 0.04, 0);
+
+    // Short denim pant leg
+    const pantLeg = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.115, legLen * 0.36, 6, 12),
+      denimMat
+    );
+    pantLeg.position.set(0, -legLen * 0.34, 0);
+    pivot.add(pantLeg);
+
+    // Chunky rounded brown leather boot!
+    const bootUpper = new THREE.Mesh(
+      new THREE.SphereGeometry(0.145, 14, 12),
+      bootMat
+    );
+    bootUpper.scale.set(1.0, 0.88, 1.38);
+    bootUpper.position.set(0, -legLen * 0.82, 0.08);
+    pivot.add(bootUpper);
+
+    const bootToe = new THREE.Mesh(
+      new THREE.SphereGeometry(0.13, 12, 10),
+      bootMat
+    );
+    bootToe.scale.set(1.02, 0.78, 1.05);
+    bootToe.position.set(0, -legLen * 0.84, 0.2);
+    pivot.add(bootToe);
+
+    // Dark boot sole
+    const sole = new THREE.Mesh(
+      new RoundedBoxGeometry(0.28, 0.065, 0.42, 2, 0.02),
+      soleMat
+    );
+    sole.position.set(0, -legLen * 0.96, 0.11);
+    pivot.add(sole);
+
+    bodyGroup.add(pivot);
+    return pivot;
+  };
+
+  const leftLegPivot = makeChibiLeg(-1);
+  const rightLegPivot = makeChibiLeg(1);
+
+  // Optional cape if customized in Character Studio
+  let capePivot: THREE.Group | undefined;
+  if (a.accessory === 'cape') {
+    capePivot = new THREE.Group();
+    capePivot.position.set(0, hipY + torsoH * 0.86, -torsoD * 0.48);
+    const cape = new THREE.Mesh(
+      new RoundedBoxGeometry(torsoW * 0.9, torsoH * 1.1, 0.05, 2, 0.02),
+      buttonMat
+    );
+    cape.position.set(0, -torsoH * 0.52, -0.04);
+    capePivot.add(cape);
+    bodyGroup.add(capePivot);
+  }
+
+  // Fit total height cleanly to targetHeight with boot soles flush at -targetHeight / 2
+  const rawHeight = legLen + torsoH + headSize * 1.08;
+  const scale = Math.max(0.25, targetHeight) / Math.max(0.5, rawHeight);
+  bodyGroup.scale.setScalar(scale);
+  const baseBodyY = -targetHeight * 0.5;
+  bodyGroup.position.y = baseBodyY;
+
+  mergeDirectMeshesByMaterial(bodyGroup);
+  mergeDirectMeshesByMaterial(headPivot);
+  mergeDirectMeshesByMaterial(leftArmPivot);
+  mergeDirectMeshesByMaterial(rightArmPivot);
+  mergeDirectMeshesByMaterial(leftLegPivot);
+  mergeDirectMeshesByMaterial(rightLegPivot);
+
+  tagMesh(root, entityId, castShadow, receiveShadow);
+
+  return {
+    root,
+    bodyGroup,
+    headPivot,
+    leftArmPivot,
+    rightArmPivot,
+    leftLegPivot,
+    rightLegPivot,
+    capePivot,
+    baseBodyY,
+    textures,
+  };
+}
+
+function createDekuShieldTexture(): THREE.Texture | null {
+  if (typeof document === 'undefined') return null;
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  // Warm sculpted Deku tree-bark wood surface
+  const bg = ctx.createRadialGradient(128, 120, 18, 128, 128, 128);
+  bg.addColorStop(0, '#a47548');
+  bg.addColorStop(0.65, '#7c5029');
+  bg.addColorStop(1, '#4c2d14');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, size, size);
+
+  // Organic wood grain rings
+  ctx.strokeStyle = 'rgba(42, 20, 8, 0.34)';
+  ctx.lineWidth = 4;
+  for (let i = 0; i < 8; i++) {
+    ctx.beginPath();
+    ctx.ellipse(128, 128, 22 + i * 14, 28 + i * 16, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Iconic crimson Kokiri spiral crest painted in the center (matches reference photos!)
+  ctx.strokeStyle = '#b91c1c';
+  ctx.lineWidth = 14;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  for (let t = 0; t <= 16.5; t += 0.15) {
+    const r = 6 + t * 3.8;
+    const x = 128 + Math.cos(t * 0.95) * r;
+    const y = 126 + Math.sin(t * 0.95) * r * 1.08;
+    if (t === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+
+  // Inner bright crimson highlight along the swirl
+  ctx.strokeStyle = '#ef4444';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  for (let t = 0; t <= 15.0; t += 0.15) {
+    const r = 6 + t * 3.6;
+    const x = 128 + Math.cos(t * 0.95) * r;
+    const y = 126 + Math.sin(t * 0.95) * r * 1.08;
+    if (t === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+
+  // Three golden Kokiri emblem dots around the crest
+  ctx.fillStyle = '#facc15';
+  for (const [dx, dy] of [
+    [128, 52],
+    [76, 184],
+    [180, 184],
+  ] as const) {
+    ctx.beginPath();
+    ctx.arc(dx, dy, 7, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * 夢をみる島・知恵のかりもの×時のオカリナ子どもリンク風 3頭身勇者リグ
+ * - 丸みのある可愛い3頭身プロポーション（半袖深緑チュニック・革ベルト＆ポーチ・折り返しブーツ）
+ * - 背中へ垂れる長い緑のとんがり帽子＋赤い渦紋章入り木製「デクの盾」＋右手に剣
+ */
+function buildChibiHeroOfTimeRig(
+  a: CharacterAppearance,
+  targetHeight: number,
+  options: { entityId?: string; castShadow?: boolean; receiveShadow?: boolean }
+): CharacterRig {
+  const castShadow = options.castShadow ?? true;
+  const receiveShadow = options.receiveShadow ?? true;
+  const entityId = options.entityId;
+  const textures: THREE.Texture[] = [];
+
+  const root = new THREE.Group();
+  if (entityId) root.userData.entityId = entityId;
+
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  const hs = a.headScale;
+  const bw = a.bodyWidth;
+  const ll = a.limbLength;
+
+  // Authentic 3-head-tall diorama ratio: head ~0.62, torso+tunic ~0.52, legs+boots ~0.54
+  const legLen = 0.54 * ll;
+  const torsoH = 0.52;
+  const torsoW = 0.48 * bw;
+  const torsoD = 0.38 * bw;
+  const headRadius = 0.31 * hs;
+  const headSize = headRadius * 2;
+  const armLen = 0.44 * ll;
+  const hipY = legLen;
+
+  const skinMat = makeMat(a.skinColor, { roughness: 0.48, metalness: 0.02 });
+  const tunicMat = makeMat(a.shirtColor || '#2d6a2e', { roughness: 0.72, metalness: 0.04 });
+  const tunicDarkMat = makeMat('#1f4e22', { roughness: 0.78, metalness: 0.03 });
+  const underMat = makeMat(a.pantsColor || '#f5f0e1', { roughness: 0.76, metalness: 0.02 });
+  const leatherMat = makeMat(a.shoeColor || '#5c3317', { roughness: 0.52, metalness: 0.08 });
+  const bootCuffMat = makeMat('#7c4a24', { roughness: 0.64, metalness: 0.06 });
+  const goldMat = makeMat(a.accentColor || '#facc15', {
+    emissive: '#b45309',
+    emissiveIntensity: 0.25,
+    roughness: 0.22,
+    metalness: 0.82,
+  });
+  const hairMat = makeMat(a.hairColor || '#eab308', { roughness: 0.54, metalness: 0.04 });
+
+  // ==================== 1. CUTE BELL-FLARED MEDIEVAL TUNIC, LEATHER BELT & POUCH ====================
+  const upperTorso = new THREE.Mesh(
+    new THREE.CylinderGeometry(torsoW * 0.44, torsoW * 0.52, torsoH * 0.72, 18),
+    tunicMat
+  );
+  upperTorso.scale.set(1.0, 1.0, torsoD / Math.max(0.1, torsoW));
+  upperTorso.position.set(0, hipY + torsoH * 0.58, 0);
+
+  // Cute flared emerald tunic skirt covering hips
+  const tunicSkirt = new THREE.Mesh(
+    new THREE.CylinderGeometry(torsoW * 0.5, torsoW * 0.74, torsoH * 0.56, 20),
+    tunicMat
+  );
+  tunicSkirt.scale.set(1.02, 1.0, (torsoD / Math.max(0.1, torsoW)) * 1.12);
+  tunicSkirt.position.set(0, hipY + torsoH * 0.14, 0);
+
+  // Cream neckline collar peeking cleanly at top of tunic
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(torsoW * 0.26, 0.045, 8, 16), underMat);
+  collar.rotation.x = Math.PI * 0.5;
+  collar.position.set(0, hipY + torsoH * 0.94, 0.01);
+
+  // Wide brown leather belt + shiny gold square buckle + adventurer side pouch!
+  const belt = new THREE.Mesh(
+    new THREE.CylinderGeometry(torsoW * 0.54, torsoW * 0.56, 0.11, 20),
+    leatherMat
+  );
+  belt.scale.set(1.02, 1.0, (torsoD / Math.max(0.1, torsoW)) * 1.12);
+  belt.position.set(0, hipY + torsoH * 0.34, 0);
+  const buckle = new THREE.Mesh(new RoundedBoxGeometry(0.13, 0.11, 0.05, 2, 0.015), goldMat);
+  buckle.position.set(0, hipY + torsoH * 0.34, torsoD * 0.58);
+  const pouch = new THREE.Mesh(new RoundedBoxGeometry(0.13, 0.14, 0.09, 2, 0.025), bootCuffMat);
+  pouch.position.set(torsoW * 0.52, hipY + torsoH * 0.26, 0.04);
+
+  // Diagonal brown leather shoulder strap across chest
+  const chestStrap = new THREE.Mesh(
+    new THREE.BoxGeometry(0.08, torsoH * 0.96, torsoD * 1.06),
+    leatherMat
+  );
+  chestStrap.position.set(0, hipY + torsoH * 0.56, 0);
+  chestStrap.rotation.z = -0.52;
+
+  bodyGroup.add(upperTorso, tunicSkirt, collar, belt, buckle, pouch, chestStrap);
+
+  // ==================== 2. ICONIC BACK KOKIRI DEKU SHIELD (CRIMSON SWIRL) & SWORD HILT ====================
+  const dekuTex = createDekuShieldTexture();
+  if (dekuTex) textures.push(dekuTex);
+  const dekuFrontMat = new THREE.MeshStandardMaterial({
+    color: '#ffffff',
+    ...(dekuTex ? { map: dekuTex } : { color: '#7c5029' }),
+    roughness: 0.72,
+    metalness: 0.06,
+  });
+  const dekuBarkRimMat = makeMat('#4c2d14', { roughness: 0.86, metalness: 0.04 });
+
+  const backShieldGroup = new THREE.Group();
+  backShieldGroup.position.set(0.02, hipY + torsoH * 0.52, -torsoD * 0.62);
+  backShieldGroup.rotation.y = Math.PI; // Faces backward cleanly toward behind-the-back camera!
+  backShieldGroup.rotation.z = 0.08;
+
+  const shieldRim = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.28, 0.08, 16), dekuBarkRimMat);
+  shieldRim.rotation.x = Math.PI * 0.5;
+  shieldRim.scale.set(0.95, 1.15, 1.0);
+  const shieldFace = new THREE.Mesh(new THREE.CircleGeometry(0.29, 18), dekuFrontMat);
+  shieldFace.scale.set(0.94, 1.14, 1.0);
+  shieldFace.position.z = 0.044;
+  backShieldGroup.add(shieldRim, shieldFace);
+  bodyGroup.add(backShieldGroup);
+
+  // Diagonal sword scabbard peeking out behind shoulder
+  const scabbardMat = makeMat('#3b1f0b', { roughness: 0.65, metalness: 0.12 });
+  const scabbard = new THREE.Mesh(new RoundedBoxGeometry(0.09, 0.66, 0.055, 2, 0.014), scabbardMat);
+  scabbard.position.set(-0.08, hipY + torsoH * 0.62, -torsoD * 0.52);
+  scabbard.rotation.z = -0.52;
+  const scabbardPommel = new THREE.Mesh(new THREE.OctahedronGeometry(0.05, 0), goldMat);
+  scabbardPommel.position.set(-0.24, hipY + torsoH * 0.92, -torsoD * 0.52);
+  bodyGroup.add(scabbard, scabbardPommel);
+
+  // ==================== 3. BIG CUTE 3-HEAD-TALL YOUNG LINK HEAD & LONG DROOPING CAP ====================
+  const neckY = hipY + torsoH * 0.94;
+  const headPivot = new THREE.Group();
+  headPivot.rotation.order = 'YXZ';
+  headPivot.position.set(0, neckY, 0);
+  bodyGroup.add(headPivot);
+
+  const headCenterY = headRadius * 0.96;
+
+  // Soft rounded diorama head sphere
+  const headGeo = new THREE.SphereGeometry(headRadius, 26, 20);
+  headGeo.scale(1.02, 0.98, 1.0);
+  const headMesh = new THREE.Mesh(headGeo, skinMat);
+  headMesh.position.y = headCenterY;
+  headPivot.add(headMesh);
+
+  // Glossy expressive cute face patch (big anime/diorama eyes + warm rosy cheeks!)
+  const faceTex = createCharacterFaceTexture({ ...a, faceStyle: 'cute' });
+  if (faceTex) {
+    textures.push(faceTex);
+    const faceMat = new THREE.MeshStandardMaterial({
+      map: faceTex,
+      transparent: true,
+      depthWrite: false,
+      roughness: 0.35,
+      metalness: 0.02,
+    });
+    const facePatchGeo = new THREE.SphereGeometry(
+      headRadius * 1.035,
+      20,
+      16,
+      Math.PI * 0.24,
+      Math.PI * 0.52,
+      Math.PI * 0.22,
+      Math.PI * 0.46
+    );
+    facePatchGeo.scale(1.02, 0.98, 1.0);
+    const facePatch = new THREE.Mesh(facePatchGeo, faceMat);
+    facePatch.position.y = headCenterY + headRadius * 0.02;
+    facePatch.castShadow = false;
+    headPivot.add(facePatch);
+  }
+
+  // Cute tiny button nose
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(headRadius * 0.095, 10, 8), skinMat);
+  nose.position.set(0, headCenterY - headRadius * 0.08, headRadius * 0.98);
+  headPivot.add(nose);
+
+  // Iconic long drooping Kokiri emerald cap draping down behind head (like Photo 1 & 3!)
+  const capDome = new THREE.Mesh(
+    new THREE.SphereGeometry(headRadius * 1.1, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.58),
+    tunicMat
+  );
+  capDome.position.set(0, headCenterY + headRadius * 0.14, -headRadius * 0.04);
+  const capCuff = new THREE.Mesh(
+    new THREE.TorusGeometry(headRadius * 1.04, headRadius * 0.12, 10, 24),
+    tunicDarkMat
+  );
+  capCuff.rotation.x = Math.PI * 0.52;
+  capCuff.position.set(0, headCenterY + headRadius * 0.24, -headRadius * 0.03);
+  const capTailUpper = new THREE.Mesh(
+    new THREE.ConeGeometry(headRadius * 0.86, headSize * 1.18, 18),
+    tunicMat
+  );
+  capTailUpper.position.set(0, headCenterY + headRadius * 0.45, -headRadius * 1.04);
+  capTailUpper.rotation.x = -Math.PI * 0.72;
+  const capTailTip = new THREE.Mesh(
+    new THREE.ConeGeometry(headRadius * 0.42, headSize * 0.74, 14),
+    tunicMat
+  );
+  capTailTip.position.set(0, headCenterY - headRadius * 0.22, -headRadius * 1.72);
+  capTailTip.rotation.x = -Math.PI * 0.92;
+  headPivot.add(capDome, capCuff, capTailUpper, capTailTip);
+
+  // Golden parted swept bangs, sideburns & cute long pointed Hylian elf ears
+  for (const side of [-1, 1] as const) {
+    const bang = new THREE.Mesh(new THREE.ConeGeometry(headRadius * 0.3, headSize * 0.44, 10), hairMat);
+    bang.position.set(side * headRadius * 0.42, headCenterY + headRadius * 0.24, headRadius * 0.86);
+    bang.rotation.z = side * 0.46;
+    bang.rotation.x = 0.26;
+    const sideburn = new THREE.Mesh(
+      new THREE.CapsuleGeometry(headRadius * 0.15, headSize * 0.32, 4, 8),
+      hairMat
+    );
+    sideburn.position.set(side * headRadius * 0.88, headCenterY - headRadius * 0.08, headRadius * 0.36);
+    sideburn.rotation.z = side * 0.14;
+    const elfEar = new THREE.Mesh(new THREE.ConeGeometry(headRadius * 0.15, headSize * 0.46, 10), skinMat);
+    elfEar.scale.set(0.65, 1.0, 0.75);
+    elfEar.position.set(side * headRadius * 1.16, headCenterY + headRadius * 0.02, -headRadius * 0.02);
+    elfEar.rotation.z = side * -1.32;
+    elfEar.rotation.y = side * -0.22;
+    headPivot.add(bang, sideburn, elfEar);
+  }
+
+  // ==================== 4. SHORT-SLEEVED CUTE ARMS + HERO SWORD IN RIGHT HAND ====================
+  const shoulderY = hipY + torsoH * 0.78;
+  const armOffsetX = torsoW * 0.56;
+  const createArm = (side: -1 | 1): THREE.Group => {
+    const pivot = new THREE.Group();
+    pivot.rotation.order = 'YXZ';
+    pivot.position.set(side * armOffsetX, shoulderY, 0);
+    const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.105, armLen * 0.26, 6, 12), tunicMat);
+    sleeve.position.y = -armLen * 0.18;
+    const bareArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.082, armLen * 0.44, 6, 12), skinMat);
+    bareArm.position.y = -armLen * 0.5;
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.095, 12, 10), skinMat);
+    hand.position.y = -armLen * 0.78;
+    pivot.add(sleeve, bareArm, hand);
+    bodyGroup.add(pivot);
+    return pivot;
+  };
+  const leftArmPivot = createArm(-1);
+  const rightArmPivot = createArm(1);
+
+  // Gleaming Kokiri / Hero Sword held cleanly in right hand
+  const guardMat = makeMat('#1d4ed8', { metalness: 0.62, roughness: 0.28 });
+  const bladeMat = makeMat('#f1f5f9', {
+    emissive: '#38bdf8',
+    emissiveIntensity: 0.25,
+    metalness: 0.88,
+    roughness: 0.14,
+  });
+  const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.22, 10), leatherMat);
+  hilt.rotation.x = Math.PI * 0.5;
+  hilt.position.set(0, -armLen * 0.78, 0.08);
+  const guard = new THREE.Mesh(new RoundedBoxGeometry(0.28, 0.065, 0.065, 2, 0.02), guardMat);
+  guard.position.set(0, -armLen * 0.78, 0.2);
+  const guardGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.04, 0), goldMat);
+  guardGem.position.set(0, -armLen * 0.78, 0.23);
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.022, 0.72), bladeMat);
+  blade.position.set(0, -armLen * 0.78, 0.57);
+  const bladeTip = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.16, 4), bladeMat);
+  bladeTip.rotation.x = Math.PI * 0.5;
+  bladeTip.rotation.z = Math.PI * 0.25;
+  bladeTip.scale.set(1.0, 1.0, 0.35);
+  bladeTip.position.set(0, -armLen * 0.78, 1.01);
+  rightArmPivot.add(hilt, guard, guardGem, blade, bladeTip);
+
+  // ==================== 5. CUTE BARE KNEES & CHUNKY CUFFED LEATHER ANKLE BOOTS ====================
+  const legOffsetX = torsoW * 0.26;
+  const createLeg = (side: -1 | 1): THREE.Group => {
+    const pivot = new THREE.Group();
+    pivot.position.set(side * legOffsetX, hipY, 0);
+    const kneeLeg = new THREE.Mesh(new THREE.CapsuleGeometry(0.088, legLen * 0.42, 6, 12), skinMat);
+    kneeLeg.position.y = -legLen * 0.32;
+    const bootCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.105, 0.12, 14), bootCuffMat);
+    bootCuff.position.y = -legLen * 0.62;
+    const bootBase = new THREE.Mesh(new THREE.SphereGeometry(0.125, 14, 10), leatherMat);
+    bootBase.scale.set(0.95, 0.78, 1.32);
+    bootBase.position.set(0, -legLen + 0.095, 0.04);
+    pivot.add(kneeLeg, bootCuff, bootBase);
+    bodyGroup.add(pivot);
+    return pivot;
+  };
+  const leftLegPivot = createLeg(-1);
+  const rightLegPivot = createLeg(1);
+
+  const rawHeight = legLen + torsoH + headSize * 1.08;
+  const scale = Math.max(0.25, targetHeight) / Math.max(0.5, rawHeight);
+  bodyGroup.scale.setScalar(scale);
+  const baseBodyY = -targetHeight * 0.5;
+  bodyGroup.position.y = baseBodyY;
+
+  mergeDirectMeshesByMaterial(bodyGroup);
+  mergeDirectMeshesByMaterial(headPivot);
+  mergeDirectMeshesByMaterial(leftArmPivot);
+  mergeDirectMeshesByMaterial(rightArmPivot);
+  mergeDirectMeshesByMaterial(leftLegPivot);
+  mergeDirectMeshesByMaterial(rightLegPivot);
+
+  tagMesh(root, entityId, castShadow, receiveShadow);
+
+  return {
+    root,
+    bodyGroup,
+    headPivot,
+    leftArmPivot,
+    rightArmPivot,
+    leftLegPivot,
+    rightLegPivot,
+    baseBodyY,
+    textures,
+  };
+}
+
+/**
+ * 森のゴブリン・デクナッツ風 3頭身モンスターリグ
+ * - ころんとした3頭身シルエット・頭頂部の葉っぱ冠・長い尖り耳・木の実の口吻・光る琥珀色の瞳・木の棍棒
+ */
+function buildChibiDekuGoblinRig(
+  a: CharacterAppearance,
+  targetHeight: number,
+  options: { entityId?: string; castShadow?: boolean; receiveShadow?: boolean }
+): CharacterRig {
+  const castShadow = options.castShadow ?? true;
+  const receiveShadow = options.receiveShadow ?? true;
+  const entityId = options.entityId;
+  const textures: THREE.Texture[] = [];
+
+  const root = new THREE.Group();
+  if (entityId) root.userData.entityId = entityId;
+
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  const hs = a.headScale;
+  const bw = a.bodyWidth;
+  const ll = a.limbLength;
+
+  const legLen = 0.48 * ll;
+  const torsoH = 0.5;
+  const torsoW = 0.52 * bw;
+  const torsoD = 0.44 * bw;
+  const headRadius = 0.32 * hs;
+  const headSize = headRadius * 2;
+  const armLen = 0.44 * ll;
+  const hipY = legLen;
+
+  const barkSkinMat = makeMat(a.skinColor || '#65a30d', { roughness: 0.72, metalness: 0.04 });
+  const woodMaskMat = makeMat('#6b3f1e', { roughness: 0.85, metalness: 0.04 });
+  const leafDarkMat = makeMat('#15803d', { roughness: 0.76, metalness: 0.04 });
+  const leafBrightMat = makeMat('#4ade80', { roughness: 0.68, metalness: 0.04 });
+  const clothMat = makeMat(a.pantsColor || '#78350f', { roughness: 0.82, metalness: 0.04 });
+  const eyeGlowMat = makeMat(a.eyeColor || '#f59e0b', {
+    emissive: a.eyeColor || '#f59e0b',
+    emissiveIntensity: 1.5,
+    roughness: 0.15,
+  });
+
+  // Plump forest goblin body + mossy leaf skirt + wooden shoulder collar
+  const belly = new THREE.Mesh(new THREE.SphereGeometry(torsoW * 0.54, 18, 14), barkSkinMat);
+  belly.scale.set(1.0, 0.96, torsoD / Math.max(0.1, torsoW));
+  belly.position.set(0, hipY + torsoH * 0.52, 0);
+  const leafSkirt = new THREE.Mesh(new THREE.ConeGeometry(torsoW * 0.68, torsoH * 0.48, 8), clothMat);
+  leafSkirt.position.set(0, hipY + torsoH * 0.18, 0);
+  const leafCollar = new THREE.Mesh(new THREE.CylinderGeometry(torsoW * 0.42, torsoW * 0.58, 0.12, 8), leafDarkMat);
+  leafCollar.position.set(0, hipY + torsoH * 0.88, 0);
+  bodyGroup.add(belly, leafSkirt, leafCollar);
+
+  // Expressive 3-head-tall Deku / Goblin Head
+  const neckY = hipY + torsoH * 0.9;
+  const headPivot = new THREE.Group();
+  headPivot.rotation.order = 'YXZ';
+  headPivot.position.set(0, neckY, 0);
+  bodyGroup.add(headPivot);
+
+  const headCenterY = headRadius * 0.94;
+  const headMesh = new THREE.Mesh(new THREE.SphereGeometry(headRadius, 22, 16), woodMaskMat);
+  headMesh.scale.set(1.05, 0.95, 1.0);
+  headMesh.position.y = headCenterY;
+  headPivot.add(headMesh);
+
+  // Signature Deku Scrub tubular wooden snout + glowing mischievous amber eyes!
+  const snout = new THREE.Mesh(new THREE.CylinderGeometry(headRadius * 0.24, headRadius * 0.16, headRadius * 0.56, 12), woodMaskMat);
+  snout.rotation.x = Math.PI * 0.5;
+  snout.position.set(0, headCenterY - headRadius * 0.12, headRadius * 0.98);
+  const snoutHole = new THREE.Mesh(
+    new THREE.CircleGeometry(headRadius * 0.16, 10),
+    makeMat('#1c1917', { roughness: 0.95 })
+  );
+  snoutHole.position.set(0, headCenterY - headRadius * 0.12, headRadius * 1.27);
+  headPivot.add(snout, snoutHole);
+
+  for (const side of [-1, 1] as const) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(headRadius * 0.17, 12, 10), eyeGlowMat);
+    eye.scale.set(1.15, 0.92, 0.6);
+    eye.position.set(side * headRadius * 0.36, headCenterY + headRadius * 0.14, headRadius * 0.88);
+    // Long mischievous pointed forest-goblin ears!
+    const ear = new THREE.Mesh(new THREE.ConeGeometry(headRadius * 0.22, headSize * 0.56, 8), barkSkinMat);
+    ear.scale.set(0.7, 1.0, 0.65);
+    ear.position.set(side * headRadius * 1.2, headCenterY + headRadius * 0.12, -headRadius * 0.04);
+    ear.rotation.z = side * -1.18;
+    headPivot.add(eye, ear);
+  }
+
+  // Lush leafy sprout crown on top of the Deku Goblin's head!
+  for (let i = 0; i < 5; i++) {
+    const ang = (i / 5) * Math.PI * 2;
+    const leaf = new THREE.Mesh(
+      new THREE.ConeGeometry(headRadius * 0.26, headSize * 0.52, 5),
+      i % 2 === 0 ? leafBrightMat : leafDarkMat
+    );
+    leaf.scale.set(1.1, 1.0, 0.35);
+    leaf.position.set(Math.cos(ang) * headRadius * 0.34, headCenterY + headRadius * 1.08, Math.sin(ang) * headRadius * 0.34);
+    leaf.rotation.y = -ang + Math.PI * 0.5;
+    leaf.rotation.z = -0.62;
+    headPivot.add(leaf);
+  }
+
+  // Agile stubby arms + knobby wooden forest club in right hand
+  const shoulderY = hipY + torsoH * 0.74;
+  const armOffsetX = torsoW * 0.54;
+  const createArm = (side: -1 | 1): THREE.Group => {
+    const pivot = new THREE.Group();
+    pivot.rotation.order = 'YXZ';
+    pivot.position.set(side * armOffsetX, shoulderY, 0);
+    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.088, armLen * 0.56, 6, 10), barkSkinMat);
+    arm.position.y = -armLen * 0.38;
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.095, 10, 8), barkSkinMat);
+    hand.position.y = -armLen * 0.74;
+    pivot.add(arm, hand);
+    bodyGroup.add(pivot);
+    return pivot;
+  };
+  const leftArmPivot = createArm(-1);
+  const rightArmPivot = createArm(1);
+
+  // Wooden forest Boko-style club!
+  const clubShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.038, 0.76, 8), woodMaskMat);
+  clubShaft.rotation.x = Math.PI * 0.42;
+  clubShaft.position.set(0, -armLen * 0.72, 0.34);
+  const clubTip = new THREE.Mesh(new THREE.DodecahedronGeometry(0.11, 0), woodMaskMat);
+  clubTip.position.set(0, -armLen * 0.62, 0.7);
+  rightArmPivot.add(clubShaft, clubTip);
+
+  // Stubby forest feet
+  const legOffsetX = torsoW * 0.28;
+  const createLeg = (side: -1 | 1): THREE.Group => {
+    const pivot = new THREE.Group();
+    pivot.position.set(side * legOffsetX, hipY, 0);
+    const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.09, legLen * 0.46, 6, 10), barkSkinMat);
+    leg.position.y = -legLen * 0.42;
+    const foot = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 8), woodMaskMat);
+    foot.scale.set(1.0, 0.68, 1.35);
+    foot.position.set(0, -legLen + 0.08, 0.04);
+    pivot.add(leg, foot);
+    bodyGroup.add(pivot);
+    return pivot;
+  };
+  const leftLegPivot = createLeg(-1);
+  const rightLegPivot = createLeg(1);
+
+  const rawHeight = legLen + torsoH + headSize * 1.12;
+  const scale = Math.max(0.25, targetHeight) / Math.max(0.5, rawHeight);
+  bodyGroup.scale.setScalar(scale);
+  const baseBodyY = -targetHeight * 0.5;
+  bodyGroup.position.y = baseBodyY;
+
+  mergeDirectMeshesByMaterial(bodyGroup);
+  mergeDirectMeshesByMaterial(headPivot);
+  mergeDirectMeshesByMaterial(leftArmPivot);
+  mergeDirectMeshesByMaterial(rightArmPivot);
+  mergeDirectMeshesByMaterial(leftLegPivot);
+  mergeDirectMeshesByMaterial(rightLegPivot);
+
+  tagMesh(root, entityId, castShadow, receiveShadow);
+
+  return {
+    root,
+    bodyGroup,
+    headPivot,
+    leftArmPivot,
+    rightArmPivot,
+    leftLegPivot,
+    rightLegPivot,
+    baseBodyY,
+    textures,
+  };
+}
+
 export function buildCharacterRig(
   input: Partial<CharacterAppearance> | undefined,
   targetHeight = 1.8,
   options: { entityId?: string; castShadow?: boolean; receiveShadow?: boolean } = {}
 ): CharacterRig {
   const a = normalizeCharacterAppearance(input);
+  if (a.proportions === 'chibi') {
+    if (a.hatStyle === 'hero_cap' || a.accessory === 'sword_shield' || a.presetId === 'time_hero') {
+      return buildChibiHeroOfTimeRig(a, targetHeight, options);
+    }
+    if (a.presetId === 'deku_goblin' || a.hatStyle === 'ears') {
+      return buildChibiDekuGoblinRig(a, targetHeight, options);
+    }
+    return buildChibiMarioRig(a, targetHeight, options);
+  }
   if (a.proportions === 'beast') {
     return buildBeastRig(a, targetHeight, options);
   }
@@ -1946,6 +2972,61 @@ export function buildCharacterRig(
     cone.position.set(0, headCenterY + headRadius * 1.58, -0.05);
     cone.rotation.x = -0.14;
     headPivot.add(brim, band, cone);
+  } else if (a.hatStyle === 'hero_cap') {
+    // Iconic Hero of Time long drooping pointed emerald cap + golden swept bangs + pointed Hylian ears
+    const capMat = makeMat(a.shirtColor, { roughness: 0.66, metalness: 0.04 });
+    const capBandMat = makeMat(a.shirtColor, { roughness: 0.78, metalness: 0.02 });
+    const capDome = new THREE.Mesh(
+      new THREE.SphereGeometry(headRadius * 1.1, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.58),
+      capMat
+    );
+    capDome.position.set(0, headCenterY + headRadius * 0.14, -headRadius * 0.04);
+    const capCuff = new THREE.Mesh(
+      new THREE.TorusGeometry(headRadius * 1.05, headRadius * 0.125, 10, 24),
+      capBandMat
+    );
+    capCuff.rotation.x = Math.PI * 0.52;
+    capCuff.position.set(0, headCenterY + headRadius * 0.24, -headRadius * 0.03);
+    // Fuller, unmistakably long drooping pointed tail trailing behind the Hero
+    const capTailUpper = new THREE.Mesh(
+      new THREE.ConeGeometry(headRadius * 0.84, headSize * 1.24, 18),
+      capMat
+    );
+    capTailUpper.position.set(0, headCenterY + headRadius * 0.64, -headRadius * 1.12);
+    capTailUpper.rotation.x = -Math.PI * 0.66;
+    const capTailTip = new THREE.Mesh(
+      new THREE.ConeGeometry(headRadius * 0.4, headSize * 0.78, 14),
+      capMat
+    );
+    capTailTip.position.set(0, headCenterY + headRadius * 0.05, -headRadius * 2.02);
+    capTailTip.rotation.x = -Math.PI * 0.88;
+    headPivot.add(capDome, capCuff, capTailUpper, capTailTip);
+
+    // Parted golden bangs & sideburns + prominent pointed Hylian elf ears
+    for (const side of [-1, 1] as const) {
+      const bang = new THREE.Mesh(
+        new THREE.ConeGeometry(headRadius * 0.28, headSize * 0.42, 10),
+        hairMat
+      );
+      bang.position.set(side * headRadius * 0.44, headCenterY + headRadius * 0.26, headRadius * 0.88);
+      bang.rotation.z = side * 0.45;
+      bang.rotation.x = 0.28;
+      const sideburn = new THREE.Mesh(
+        new THREE.CapsuleGeometry(headRadius * 0.145, headSize * 0.34, 4, 8),
+        hairMat
+      );
+      sideburn.position.set(side * headRadius * 0.9, headCenterY - headRadius * 0.08, headRadius * 0.38);
+      sideburn.rotation.z = side * 0.14;
+      const elfEar = new THREE.Mesh(
+        new THREE.ConeGeometry(headRadius * 0.16, headSize * 0.44, 10),
+        skinMat
+      );
+      elfEar.scale.set(0.65, 1, 0.78);
+      elfEar.position.set(side * headRadius * 1.18, headCenterY + headRadius * 0.04, -headRadius * 0.04);
+      elfEar.rotation.z = side * -1.28;
+      elfEar.rotation.y = side * -0.25;
+      headPivot.add(bang, sideburn, elfEar);
+    }
   }
 
   // 両腕（肩の丸ジョイント＋カプセル腕＋丸い手）
@@ -1978,7 +3059,28 @@ export function buildCharacterRig(
     );
     forearm.position.y = -armLen * 0.56;
     pivot.add(shoulder, sleeve, forearm, hand);
-    if (isHeroic) {
+    const isHeroOfTime = a.hatStyle === 'hero_cap' || a.accessory === 'sword_shield';
+    if (isHeroOfTime) {
+      // Classic Hylian Hero cream undershirt sleeve + warm brown leather gauntlet bracer!
+      const leatherBracerMat = makeMat(a.shoeColor || '#78350f', { roughness: 0.72, metalness: 0.08 });
+      const underSleeve = new THREE.Mesh(
+        new THREE.CylinderGeometry(limbW * 0.43, limbW * 0.42, armLen * 0.28, 12),
+        pantsMat
+      );
+      underSleeve.position.y = -armLen * 0.48;
+      const leatherGauntlet = new THREE.Mesh(
+        new THREE.CylinderGeometry(limbW * 0.5, limbW * 0.46, armLen * 0.22, 12),
+        leatherBracerMat
+      );
+      leatherGauntlet.position.y = -armLen * 0.66;
+      const gauntletCuff = new THREE.Mesh(
+        new THREE.TorusGeometry(limbW * 0.51, 0.016, 8, 14),
+        accentMat
+      );
+      gauntletCuff.rotation.x = Math.PI * 0.5;
+      gauntletCuff.position.y = -armLen * 0.56;
+      pivot.add(underSleeve, leatherGauntlet, gauntletCuff);
+    } else if (isHeroic) {
       // 肩アーマー（ポールドロン）＆アクセントトリム
       const pauldron = new THREE.Mesh(
         new THREE.SphereGeometry(limbW * 0.74, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58),
@@ -2195,6 +3297,105 @@ export function buildCharacterRig(
     blade.scale.set(0.65, 1, 1.35);
     blade.position.set(0, -armLen * 0.84, 0.64);
     rightArmPivot.add(hilt, guard, blade);
+  } else if (a.accessory === 'sword_shield') {
+    // Master / Hero Sword in right hand (royal-blue winged crossguard + polished steel blade)
+    const swordGuardMat = makeMat('#1d4ed8', { metalness: 0.62, roughness: 0.28 });
+    const swordGemMat = makeMat('#facc15', { emissive: '#eab308', emissiveIntensity: 0.45, metalness: 0.75, roughness: 0.2 });
+    const bladeMat = makeMat('#e2e8f0', { emissive: '#38bdf8', emissiveIntensity: 0.24, metalness: 0.88, roughness: 0.16 });
+    const gripMat = makeMat('#3b1f0b', { roughness: 0.78, metalness: 0.08 });
+
+    const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, 0.26, 12), gripMat);
+    hilt.rotation.x = Math.PI * 0.5;
+    hilt.position.set(0, -armLen * 0.84, 0.1);
+    const pommel = new THREE.Mesh(new THREE.OctahedronGeometry(0.048, 0), swordGemMat);
+    pommel.position.set(0, -armLen * 0.84, -0.04);
+    const guardCore = new THREE.Mesh(new RoundedBoxGeometry(0.32, 0.075, 0.075, 2, 0.02), swordGuardMat);
+    guardCore.position.set(0, -armLen * 0.84, 0.24);
+    const guardGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.046, 0), swordGemMat);
+    guardGem.scale.set(1.0, 1.2, 0.6);
+    guardGem.position.set(0, -armLen * 0.84, 0.27);
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.024, 0.86), bladeMat);
+    blade.position.set(0, -armLen * 0.84, 0.69);
+    const bladeTip = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.18, 4), bladeMat);
+    bladeTip.rotation.x = Math.PI * 0.5;
+    bladeTip.rotation.z = Math.PI * 0.25;
+    bladeTip.scale.set(1.0, 1.0, 0.35);
+    bladeTip.position.set(0, -armLen * 0.84, 1.2);
+    rightArmPivot.add(hilt, pommel, guardCore, guardGem, blade, bladeTip);
+
+    // Hylian-style Royal Crest Shield mounted on left forearm
+    const shieldBlueMat = makeMat('#1e3a8a', { metalness: 0.42, roughness: 0.34 });
+    const shieldRimMat = makeMat('#cbd5e1', { metalness: 0.82, roughness: 0.22 });
+    const shieldGoldMat = makeMat('#facc15', { emissive: '#ca8a04', emissiveIntensity: 0.25, metalness: 0.78, roughness: 0.24 });
+    const shieldRedMat = makeMat('#dc2626', { roughness: 0.42, metalness: 0.22 });
+
+    const shieldGroup = new THREE.Group();
+    shieldGroup.position.set(-limbW * 0.58, -armLen * 0.64, 0.14);
+    shieldGroup.rotation.y = -0.32;
+    const shieldBody = new THREE.Mesh(new RoundedBoxGeometry(0.38, 0.5, 0.045, 2, 0.015), shieldBlueMat);
+    const shieldRim = new THREE.Mesh(new RoundedBoxGeometry(0.43, 0.55, 0.032, 2, 0.014), shieldRimMat);
+    shieldRim.position.z = -0.008;
+    const shieldLowerPoint = new THREE.Mesh(new THREE.ConeGeometry(0.21, 0.2, 4), shieldRimMat);
+    shieldLowerPoint.rotation.z = Math.PI;
+    shieldLowerPoint.rotation.y = Math.PI * 0.25;
+    shieldLowerPoint.scale.set(1.0, 1.0, 0.18);
+    shieldLowerPoint.position.set(0, -0.34, -0.002);
+    // Golden triangular emblem + crimson wing motif
+    const triTop = new THREE.Mesh(new THREE.ConeGeometry(0.058, 0.09, 3), shieldGoldMat);
+    triTop.scale.set(1, 1, 0.25);
+    triTop.position.set(0, 0.11, 0.028);
+    const triLeft = triTop.clone();
+    triLeft.position.set(-0.055, 0.02, 0.028);
+    const triRight = triTop.clone();
+    triRight.position.set(0.055, 0.02, 0.028);
+    const birdCrest = new THREE.Mesh(new RoundedBoxGeometry(0.24, 0.075, 0.022, 2, 0.008), shieldRedMat);
+    birdCrest.position.set(0, -0.1, 0.028);
+    shieldGroup.add(shieldBody, shieldRim, shieldLowerPoint, triTop, triLeft, triRight, birdCrest);
+    leftArmPivot.add(shieldGroup);
+
+    // Diagonal leather scabbard, baldric strap, flared medieval emerald tunic skirt, waist belt & white collar!
+    const scabbardMat = makeMat('#1e3a8a', { roughness: 0.48, metalness: 0.3 });
+    const leatherMat = makeMat('#78350f', { roughness: 0.72, metalness: 0.08 });
+    const tunicSkirtMat = makeMat(a.shirtColor, { roughness: 0.72, metalness: 0.04 });
+
+    // Flared emerald medieval tunic skirt covering hips/upper thighs (unmistakable Link silhouette!)
+    const tunicSkirt = new THREE.Mesh(
+      new THREE.CylinderGeometry(torsoW * 0.52, torsoW * 0.72, torsoH * 0.48, 18),
+      tunicSkirtMat
+    );
+    tunicSkirt.scale.set(1.04, 1.0, (torsoD / Math.max(0.2, torsoW)) * 1.18);
+    tunicSkirt.position.set(0, hipY - torsoH * 0.06, 0);
+
+    // Wide brown leather waist belt + gleaming gold buckle
+    const waistBelt = new THREE.Mesh(
+      new THREE.CylinderGeometry(torsoW * 0.54, torsoW * 0.56, torsoH * 0.15, 18),
+      leatherMat
+    );
+    waistBelt.scale.set(1.04, 1.0, (torsoD / Math.max(0.2, torsoW)) * 1.18);
+    waistBelt.position.set(0, hipY + torsoH * 0.14, 0);
+    const beltBuckle = new THREE.Mesh(
+      new RoundedBoxGeometry(0.13, 0.11, 0.04, 2, 0.012),
+      shieldGoldMat
+    );
+    beltBuckle.position.set(0, hipY + torsoH * 0.14, torsoD * 0.62);
+
+    // Cream/white medieval undershirt V-collar peeking at neckline
+    const collar = new THREE.Mesh(
+      new THREE.CylinderGeometry(torsoW * 0.3, torsoW * 0.34, 0.08, 14),
+      pantsMat
+    );
+    collar.position.set(0, hipY + torsoH + 0.01, 0.02);
+
+    const scabbard = new THREE.Mesh(new RoundedBoxGeometry(0.11, 0.78, 0.06, 2, 0.015), scabbardMat);
+    scabbard.position.set(-0.02, torsoCenterY + 0.06, -torsoD * 0.58);
+    scabbard.rotation.z = -0.48;
+    const scabbardTip = new THREE.Mesh(new RoundedBoxGeometry(0.12, 0.11, 0.07, 2, 0.014), shieldGoldMat);
+    scabbardTip.position.set(-0.2, torsoCenterY - 0.27, -torsoD * 0.58);
+    scabbardTip.rotation.z = -0.48;
+    const baldric = new THREE.Mesh(new THREE.BoxGeometry(0.085, torsoH * 1.06, torsoD * 1.14), leatherMat);
+    baldric.position.set(0, torsoCenterY, 0);
+    baldric.rotation.z = -0.48;
+    bodyGroup.add(tunicSkirt, waistBelt, beltBuckle, collar, scabbard, scabbardTip, baldric);
   } else if (a.accessory === 'wings') {
     const wingMat = accentMat;
     const createWing = (side: -1 | 1): THREE.Group => {

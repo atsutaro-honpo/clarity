@@ -245,6 +245,74 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = React.memo(
           </label>
         )}
 
+        {/* Quick Transform Actions */}
+        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            style={{ ...buttonStyle(), flex: 1, minWidth: 52, padding: '3px 6px', fontSize: 11.5 }}
+            title="Y軸を -90° 回転"
+            onClick={() =>
+              onUpdateEntity(entity.id, {
+                transform: {
+                  rotationY: Number((entity.transform.rotationY - Math.PI / 2).toFixed(4)),
+                },
+              })
+            }
+          >
+            ↶ -90°
+          </button>
+          <button
+            type="button"
+            style={{ ...buttonStyle(), flex: 1, minWidth: 52, padding: '3px 6px', fontSize: 11.5 }}
+            title="Y軸を +90° 回転"
+            onClick={() =>
+              onUpdateEntity(entity.id, {
+                transform: {
+                  rotationY: Number((entity.transform.rotationY + Math.PI / 2).toFixed(4)),
+                },
+              })
+            }
+          >
+            ↷ +90°
+          </button>
+          <button
+            type="button"
+            style={{ ...buttonStyle(), flex: 1, minWidth: 52, padding: '3px 6px', fontSize: 11.5 }}
+            title="位置を (0, 0, 0) にリセット"
+            onClick={() =>
+              onUpdateEntity(entity.id, {
+                transform: { x: 0, y: 0, z: 0 },
+              })
+            }
+          >
+            ↺ Pos
+          </button>
+          <button
+            type="button"
+            style={{ ...buttonStyle(), flex: 1, minWidth: 52, padding: '3px 6px', fontSize: 11.5 }}
+            title="回転を (0, 0, 0) にリセット"
+            onClick={() =>
+              onUpdateEntity(entity.id, {
+                transform: { rotationX: 0, rotationY: 0, rotationZ: 0 },
+              })
+            }
+          >
+            ↺ Rot
+          </button>
+          <button
+            type="button"
+            style={{ ...buttonStyle(), flex: 1, minWidth: 52, padding: '3px 6px', fontSize: 11.5 }}
+            title="サイズを (1, 1, 1) にリセット"
+            onClick={() =>
+              onUpdateEntity(entity.id, {
+                transform: { width: 1, height: 1, depth: 1 },
+              })
+            }
+          >
+            ↺ Size
+          </button>
+        </div>
+
         {/* Position */}
         <div style={rowStyle}>
           {(['x', 'y', 'z'] as const).map((axis) => (

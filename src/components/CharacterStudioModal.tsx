@@ -50,6 +50,7 @@ const HAT_OPTIONS: ReadonlyArray<readonly [CharacterHatStyle, string]> = [
   ['ears', 'ケモミミ'],
   ['antenna', 'ロボアンテナ'],
   ['wizard', '魔法使い帽子'],
+  ['hero_cap', '時の勇者帽'],
 ];
 
 const ACCESSORY_OPTIONS: ReadonlyArray<readonly [CharacterAccessoryStyle, string]> = [
@@ -57,6 +58,7 @@ const ACCESSORY_OPTIONS: ReadonlyArray<readonly [CharacterAccessoryStyle, string
   ['cape', 'マント'],
   ['backpack', 'ジェットパック'],
   ['sword', 'エネルギー剣'],
+  ['sword_shield', '勇者の剣＆盾'],
   ['wings', 'つばさ'],
 ];
 
@@ -445,6 +447,7 @@ export const CharacterStudioModal: React.FC<CharacterStudioModalProps> = ({
                 {(
                   [
                     ['blocky', '🧱 ブロック調'],
+                    ['chibi', '🎩 3頭身'],
                     ['heroic', '⚔️ 8頭身'],
                     ['beast', '🦖 怪獣・恐竜'],
                     ['animal', '🐑 動物'],

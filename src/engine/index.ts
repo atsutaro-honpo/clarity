@@ -15,6 +15,21 @@ export {
   type ProjectJSON,
 } from './core/Engine';
 export {
+  type AlignAxis,
+  type AlignMode,
+  type BulkEntityEditPatch,
+  getTopLevelSelectedIds,
+  duplicateEntitiesInScene,
+  cloneEntitiesForClipboard,
+  pasteEntitiesIntoScene,
+  groupEntitiesInScene,
+  bulkUpdateEntitiesInScene,
+  computeTerrainSnapMoves,
+  computeAlignMoves,
+  computeDistributeMoves,
+  applyAxisMoves,
+} from './core/EntityEditingOps';
+export {
   DEFAULT_CHARACTER_APPEARANCE,
   CHARACTER_PRESETS,
   normalizeCharacterAppearance,

@@ -94,7 +94,31 @@ export type VisualPresetId =
   | 'wooden_crate'
   | 'stylized_pine'
   | 'crystal_cluster'
-  | 'relic_pedestal';
+  | 'relic_pedestal'
+  | 'odyssey_airship'
+  | 'power_moon'
+  | 'cappy_hat'
+  | 'warp_pipe'
+  | 'question_block'
+  | 'bouncy_frog'
+  | 'purple_coin'
+  | 'master_sword_pedestal'
+  | 'temple_of_time'
+  | 'ocarina_chest'
+  | 'navi_fairy'
+  | 'hyrule_rupee'
+  | 'ceramic_pot'
+  | 'heart_container'
+  | 'sacred_torch'
+  | 'gohma_boss'
+  | 'great_deku_tree'
+  | 'kokiri_house'
+  | 'hyrule_castle_gate'
+  | 'gossip_stone'
+  | 'grass_tuft'
+  | 'kokiri_signpost'
+  | 'forest_lantern_arch'
+  | 'z_target_reticle';
 
 export interface Transform {
   x: number;

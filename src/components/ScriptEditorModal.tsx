@@ -23,6 +23,7 @@ import {
 } from '../engine';
 import { CodeEditor, type CodeEditorHandle } from './CodeEditor';
 import { validateScriptDetailed } from './codeHighlight';
+import { PythonApiReferencePanel } from './PythonApiReferencePanel';
 
 export type ScriptEditorLayoutMode =
   | 'floating'
@@ -49,70 +50,6 @@ export interface ScriptEditorModalProps {
 }
 
 const LAYOUT_STORAGE_KEY = 'blocka_script_editor_layout_v1';
-
-interface ApiSnippet {
-  label: string;
-  desc: string;
-  snippet: string;
-}
-
-const PYTHON_API_GROUPS: ReadonlyArray<{ title: string; items: readonly ApiSnippet[] }> = [
-  {
-    title: 'ライフサイクルフック',
-    items: [
-      {
-        label: 'def on_start(self, ctx, state):',
-        desc: 'Play 開始時に 1 回実行',
-        snippet: `def on_start(self, ctx, state):\n    state.t = 0.0\n    print("start:", self.name)\n`,
-      },
-      {
-        label: 'def on_update(self, ctx, dt, collisions, state):',
-        desc: '毎フレーム実行（60Hz）',
-        snippet: `def on_update(self, ctx, dt, collisions, state):\n    state.t += dt\n`,
-      },
-      {
-        label: 'def on_collide(self, other, ctx, state):',
-        desc: '他 Entity と接触した時に実行',
-        snippet: `def on_collide(self, other, ctx, state):\n    if other.tag == "player":\n        ctx.sound.play_coin()\n`,
-      },
-    ],
-  },
-  {
-    title: '入力・物理・戦闘',
-    items: [
-      {
-        label: 'ctx.input.is_any_down / was_pressed',
-        desc: 'キー押し続け／瞬間押下を判定',
-        snippet: `if ctx.input.is_any_down(["KeyW", "ArrowUp"]):\n    self.transform.z -= 8.0 * dt\nif ctx.input.was_pressed("Space"):\n    self.vy = 11.0\n    ctx.sound.play_jump()\n`,
-      },
-      {
-        label: 'ctx.raycast + apply_damage',
-        desc: '照準光線と共通ダメージ処理',
-        snippet: `aim = ctx.get_camera_aim_ray()\nif aim is not None:\n    hit = ctx.raycast(aim["origin"], aim["direction"], {"maxDistance": 80.0, "excludeIds": [self.id]})\n    if hit is not None:\n        res = apply_damage(hit.entity, 25, "player", ctx)\n        print("hit:", hit.entity.name, res)\n`,
-      },
-      {
-        label: 'ctx.particles.emit / ctx.set_variable',
-        desc: 'パーティクル放出・UI変数更新',
-        snippet: `ctx.particles.emit({"x": self.transform.x, "y": self.transform.y, "z": self.transform.z, "color": "#fde047", "count": 8})\nctx.set_variable("score", 100)\n`,
-      },
-    ],
-  },
-  {
-    title: '標準 Python 機能・3D 経路',
-    items: [
-      {
-        label: 'class / match / list comprehension',
-        desc: 'CPython 3.14 仕様準拠（全標準ライブラリ利用可）',
-        snippet: `from dataclasses import dataclass\nimport math\n\n@dataclass\nclass Bullet:\n    speed: float\n    life: float = 2.0\n`,
-      },
-      {
-        label: 'SplinePath / basis_to_euler_xyz',
-        desc: '3D スプライン経路・投影・姿勢変換',
-        snippet: `path = SplinePath([{"x": 0, "y": 0, "z": 0}, {"x": 10, "y": 2, "z": -10}], closed=True, segments=64)\nproj = path.projectPosition(self.transform.x, self.transform.y, self.transform.z)\n`,
-      },
-    ],
-  },
-];
 
 function loadInitialLayout(): ScriptEditorLayoutMode {
   try {
@@ -913,8 +850,8 @@ export const ScriptEditorModal: React.FC<ScriptEditorModalProps> = ({
         {showSidebar && (
           <div
             style={{
-              width: isNarrowViewport ? '100%' : 270,
-              maxHeight: isNarrowViewport ? '42%' : undefined,
+              width: isNarrowViewport ? '100%' : sidebarTab === 'api' ? 350 : 280,
+              maxHeight: isNarrowViewport ? '45%' : undefined,
               flexShrink: 0,
               background: '#0f172a',
               borderLeft: isNarrowViewport ? 'none' : '1px solid #1e293b',
@@ -939,37 +876,11 @@ export const ScriptEditorModal: React.FC<ScriptEditorModalProps> = ({
               </button>
             </div>
 
-            {sidebarTab === 'api' &&
-              PYTHON_API_GROUPS.map((group) => (
-                <div key={group.title} style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                  <div style={{ fontSize: 11.5, fontWeight: 700, color: '#94a3b8' }}>
-                    {group.title}
-                  </div>
-                  {group.items.map((item) => (
-                    <button
-                      key={item.label}
-                      type="button"
-                      onClick={() => editorRef.current?.insertAtCursor(item.snippet)}
-                      style={{
-                        textAlign: 'left',
-                        background: '#1e293b',
-                        border: '1px solid #334155',
-                        borderRadius: 6,
-                        padding: '6px 8px',
-                        color: '#e2e8f0',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      <div style={{ fontSize: 11.5, fontWeight: 700, color: '#7dd3fc', fontFamily: 'ui-monospace, Menlo, monospace' }}>
-                        {item.label}
-                      </div>
-                      <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
-                        {item.desc}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              ))}
+            {sidebarTab === 'api' && (
+              <PythonApiReferencePanel
+                onInsertSnippet={(snippet) => editorRef.current?.insertAtCursor(snippet)}
+              />
+            )}
 
             {sidebarTab === 'coach' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

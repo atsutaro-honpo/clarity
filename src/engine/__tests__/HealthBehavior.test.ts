@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { SHOOTING_RANGE_RIFLE_SCRIPT, TUTORIAL_SCENES } from '../../games/TutorialScenes';
+import { SHOOTING_RANGE_RIFLE_SCRIPT } from '../../games/TutorialScenes';
 import { SoundManager } from '../audio/SoundManager';
 import {
   BehaviorSystem,
@@ -384,17 +384,31 @@ describe('Health behavior & applyDamage', () => {
     expect(getComponent<HealthBehavior>(target, 'health')!.hp).toBe(30);
   });
 
-  it('builds br-shooting-range tutorial and destroys a wooden crate via raycast + applyDamage', () => {
-    const tut = TUTORIAL_SCENES.find((t) => t.id === 'br-shooting-range');
-    expect(tut).toBeDefined();
-    expect(tut!.createSceneJSON).toBeDefined();
-
+  it('destroys a wooden crate via raycast + applyDamage and awards wood + score', () => {
     const scene = new Scene();
-    scene.fromJSON(tut!.createSceneJSON!());
+    scene.setVariable('wood', 0);
+    scene.add(
+      createEntity({
+        id: 'sr_crate_2',
+        name: 'Wooden Crate',
+        tag: 'target',
+        transform: { x: -2, y: 1.0, z: 0, width: 2, height: 2, depth: 2 },
+        renderable: { type: 'box3d', color: '#b45309' },
+        isStatic: true,
+        components: {
+          health: {
+            maxHp: 50,
+            hp: 50,
+            team: 'neutral',
+            invincibleTime: 0,
+            destroyOnZero: true,
+            onZeroEvent: 'dropWood:20,score+100',
+            showWorldHpBar: true,
+          },
+        },
+      })
+    );
     const { ctx, getHud } = makeContext(scene);
-
-    const crate = scene.get('sr_crate_2');
-    expect(crate).toBeDefined();
 
     const hit1 = raycastScene(scene, { x: -2, y: 1.0, z: 10 }, { x: 0, y: 0, z: -1 });
     expect(hit1).not.toBeNull();

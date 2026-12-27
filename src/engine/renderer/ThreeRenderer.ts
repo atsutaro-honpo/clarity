@@ -7,16 +7,23 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { FpsWeaponRigView } from './FpsWeaponRigView';
+import {
+  type CachedModel,
+  type EntityMeshRecord,
+  attachClonedModelToRecord,
+  createEntityMeshRecord,
+  disposeEntityMeshResources,
+  disposeThreeObject,
+  syncModelAnimationClip as syncModelAnimationClipHelper,
+} from './EntityMeshFactory';
 import { DebugVisuals } from './DebugVisuals';
 import { SplineHandleEditor } from './SplineHandleEditor';
 import { StaticBatcher } from './StaticBatcher';
 import {
   animateCharacterRig,
-  buildCharacterRig,
   disposeCharacterRig,
   getCharacterSignature,
   type CharacterAppearance,
-  type CharacterRig,
 } from '../core/CharacterModel';
 import { type Entity, type SpriteSheetConfig } from '../core/Entity';
 import type { Scene } from '../core/Scene';
@@ -44,15 +51,11 @@ import {
 import { RendererEnvironmentSync } from './RendererEnvironmentSync';
 import {
   SurfaceTexturePack,
-  type SurfaceKind,
-  computeTileRepeat,
   detectSurfaceKind,
 } from './SurfaceTextures';
 import {
-  buildSplineRoadMesh,
   disposeSplineRoadRig,
   getSplineRoadSignature,
-  type SplineRoadRig,
 } from './SplineRoadMesh';
 import {
   clampCameraAboveTerrain,
@@ -60,11 +63,7 @@ import {
   getTerrainSignature,
   sampleSceneTerrainHeight,
 } from '../core/Terrain';
-import {
-  buildTerrainMesh,
-  disposeTerrainRig,
-  type TerrainRig,
-} from './TerrainMesh';
+import { disposeTerrainRig } from './TerrainMesh';
 import {
   type VoxelBlockPreset,
   type VoxelMaterialPack,
@@ -72,18 +71,13 @@ import {
 } from './VoxelTextures';
 import {
   type WaterEnvironmentState,
-  type WaterRig,
   type WaterShaderLabParams,
-  buildRealisticWaterRig,
   disposeWaterRig,
   isWaterEntity,
   updateWaterUniforms,
 } from './WaterShader';
 import {
-  type VisualPresetRig,
   animateVisualPresetRig,
-  buildVisualPresetRig,
-  disposeVisualPresetRig,
   getVisualPresetMeta,
   getVisualPresetSignature,
 } from './VisualPresetRegistry';
@@ -91,58 +85,6 @@ import {
   VisualPresetInstancer,
   getVisualPresetInstanceKey,
 } from './VisualPresetInstancer';
-
-interface CachedModel {
-  scene: THREE.Group;
-  animations: THREE.AnimationClip[];
-}
-
-interface EntityMeshRecord {
-  object: THREE.Object3D;
-  renderType: Entity['renderable']['type'];
-  modelUrl?: string;
-  textureUrl?: string;
-  blockPreset?: VoxelBlockPreset;
-  roundness?: number;
-  pixelated?: boolean;
-  width: number;
-  height: number;
-  depth: number;
-  // スプライトシート UV アニメーション用
-  clonedTexture?: THREE.Texture;
-  spriteTime: number;
-  lastSpriteFrame: number;
-  // glTF AnimationMixer 用
-  mixer?: THREE.AnimationMixer;
-  activeAction?: THREE.AnimationAction;
-  activeClipName?: string;
-  // character3d プロシージャルキャラ用
-  characterSignature?: string;
-  characterRig?: CharacterRig;
-  characterAnimTime?: number;
-  // splineRoad3d 連続道路用
-  splineRoadSignature?: string;
-  splineRoadRig?: SplineRoadRig;
-  // terrain3d 広大ハイトマップ地形用
-  terrainSignature?: string;
-  terrainRig?: TerrainRig;
-  // water シェーダー用
-  waterRig?: WaterRig;
-  isWaterMesh?: boolean;
-  // プロシージャル高精細ビジュアルプリセット用
-  visualPresetSignature?: string;
-  visualPresetRig?: VisualPresetRig;
-  // プロシージャル地面/自然物質感用
-  surfaceKind?: SurfaceKind | null;
-  // マテリアル差分更新キャッシュ（毎フレームの文字列パース回避）
-  lastColor?: string;
-  lastEmissive?: string;
-  lastEmissiveIntensity?: number;
-  lastRoughness?: number;
-  lastMetalness?: number;
-  lastOpacity?: number;
-  lastTransparent?: boolean;
-}
 
 const MIN_FOV_DEG = 4;
 const MAX_FOV_DEG = 50;
@@ -256,8 +198,11 @@ export class ThreeRenderer implements IRenderer {
   private fpsTouchLastX = 0;
   private fpsTouchLastY = 0;
   private mouseSensitivity = 1.0;
+  private invertY = false;
+  private fpsFov = 75;
   private fpsPointerLocked = false;
   private fpsDragLookActive = false;
+  private fpsDragPointerId: number | null = null;
   private fpsDragLastX = 0;
   private fpsDragLastY = 0;
   onFpsPointerLockChange?: (locked: boolean) => void;
@@ -513,7 +458,11 @@ export class ThreeRenderer implements IRenderer {
     this.renderer.domElement.addEventListener('pointermove', this.handlePointerMove);
     this.renderer.domElement.addEventListener('pointerup', this.handlePointerUp);
     this.renderer.domElement.addEventListener('pointercancel', this.handlePointerCancel);
+    this.renderer.domElement.addEventListener('lostpointercapture', this.handleWindowPointerEnd);
     this.renderer.domElement.addEventListener('contextmenu', this.handleContextMenu);
+    window.addEventListener('pointerup', this.handleWindowPointerEnd, true);
+    window.addEventListener('pointercancel', this.handleWindowPointerEnd, true);
+    window.addEventListener('blur', this.handleWindowPointerEnd);
     window.addEventListener('mousemove', this.handleFpsMouseMove);
     window.addEventListener('keydown', this.handleShoulderKey);
     document.addEventListener('pointerlockchange', this.handlePointerLockChange);
@@ -603,10 +552,17 @@ export class ThreeRenderer implements IRenderer {
     this.fpsPointerLocked = locked;
     if (locked) {
       this.fpsDragLookActive = false;
+      this.fpsDragPointerId = null;
     }
     if (prev !== locked && this.cameraMode === 'fps' && this.fpsActive) {
       this.onFpsPointerLockChange?.(locked);
     }
+  };
+
+  private readonly handleWindowPointerEnd = (): void => {
+    this.fpsDragLookActive = false;
+    this.fpsDragPointerId = null;
+    this.fpsTouchLookId = null;
   };
 
   setMouseSensitivity(scale: number): void {
@@ -616,6 +572,23 @@ export class ThreeRenderer implements IRenderer {
 
   getMouseSensitivity(): number {
     return this.mouseSensitivity;
+  }
+
+  setInvertY(invert: boolean): void {
+    this.invertY = Boolean(invert);
+  }
+
+  isInvertY(): boolean {
+    return this.invertY;
+  }
+
+  setFpsFov(fov: number): void {
+    const safe = Number.isFinite(fov) ? fov : 75;
+    this.fpsFov = Math.round(Math.max(55, Math.min(100, safe)));
+  }
+
+  getFpsFov(): number {
+    return this.fpsFov;
   }
 
   isFpsPointerLocked(): boolean {
@@ -640,10 +613,11 @@ export class ThreeRenderer implements IRenderer {
       return;
     }
     const sensitivity = 0.0022 * this.mouseSensitivity;
+    const pitchSign = this.invertY ? 1 : -1;
     this.fpsYaw -= event.movementX * sensitivity;
     this.fpsPitch = Math.max(
       -Math.PI / 2 + 0.03,
-      Math.min(Math.PI / 2 - 0.03, this.fpsPitch - event.movementY * sensitivity)
+      Math.min(Math.PI / 2 - 0.03, this.fpsPitch + pitchSign * event.movementY * sensitivity)
     );
   };
 
@@ -746,8 +720,14 @@ export class ThreeRenderer implements IRenderer {
           this.requestFpsPointerLock();
         } else if (event.button === 2) {
           this.fpsDragLookActive = true;
+          this.fpsDragPointerId = event.pointerId;
           this.fpsDragLastX = event.clientX;
           this.fpsDragLastY = event.clientY;
+          try {
+            this.renderer.domElement.setPointerCapture?.(event.pointerId);
+          } catch {
+            // Synthetic or unsupported pointer capture can fail safely.
+          }
         }
         return;
       }
@@ -766,15 +746,21 @@ export class ThreeRenderer implements IRenderer {
       return;
     }
     if (this.fpsDragLookActive && event.pointerType !== 'touch') {
+      if (typeof event.buttons === 'number' && (event.buttons & 2) === 0) {
+        this.fpsDragLookActive = false;
+        this.fpsDragPointerId = null;
+        return;
+      }
       const dx = event.clientX - this.fpsDragLastX;
       const dy = event.clientY - this.fpsDragLastY;
       this.fpsDragLastX = event.clientX;
       this.fpsDragLastY = event.clientY;
       const sensitivity = 0.004 * this.mouseSensitivity;
+      const pitchSign = this.invertY ? 1 : -1;
       this.fpsYaw -= dx * sensitivity;
       this.fpsPitch = Math.max(
         -Math.PI / 2 + 0.03,
-        Math.min(Math.PI / 2 - 0.03, this.fpsPitch - dy * sensitivity)
+        Math.min(Math.PI / 2 - 0.03, this.fpsPitch + pitchSign * dy * sensitivity)
       );
       return;
     }
@@ -786,10 +772,11 @@ export class ThreeRenderer implements IRenderer {
     this.fpsTouchLastX = event.clientX;
     this.fpsTouchLastY = event.clientY;
     const sensitivity = 0.0055 * this.mouseSensitivity;
+    const pitchSign = this.invertY ? 1 : -1;
     this.fpsYaw -= dx * sensitivity;
     this.fpsPitch = Math.max(
       -Math.PI / 2 + 0.03,
-      Math.min(Math.PI / 2 - 0.03, this.fpsPitch - dy * sensitivity)
+      Math.min(Math.PI / 2 - 0.03, this.fpsPitch + pitchSign * dy * sensitivity)
     );
   };
 
@@ -798,6 +785,7 @@ export class ThreeRenderer implements IRenderer {
       this.fpsTouchLookId = null;
     }
     this.fpsDragLookActive = false;
+    this.fpsDragPointerId = null;
     this.pointerDownPos = null;
   };
 
@@ -806,7 +794,17 @@ export class ThreeRenderer implements IRenderer {
       this.fpsTouchLookId = null;
     }
     if (this.fpsDragLookActive && (event.button === 2 || event.buttons === 0)) {
+      if (this.fpsDragPointerId !== null && this.renderer) {
+        try {
+          if (this.renderer.domElement.hasPointerCapture?.(this.fpsDragPointerId)) {
+            this.renderer.domElement.releasePointerCapture(this.fpsDragPointerId);
+          }
+        } catch {
+          // Ignore if capture was already released.
+        }
+      }
       this.fpsDragLookActive = false;
+      this.fpsDragPointerId = null;
       this.pointerDownPos = null;
       return;
     }
@@ -1529,7 +1527,8 @@ export class ThreeRenderer implements IRenderer {
       }
 
       const aspect = this.width / Math.max(1, this.height);
-      this.perspCamera.fov = Math.max(70, this.computeResponsiveFov(aspect));
+      const responsiveBoost = Math.max(0, this.computeResponsiveFov(aspect) - 65);
+      this.perspCamera.fov = Math.max(55, Math.min(105, this.fpsFov + responsiveBoost));
       this.perspCamera.far = computeOpenWorldCameraFar(
         scene.getAll(),
         220,
@@ -2368,304 +2367,26 @@ export class ThreeRenderer implements IRenderer {
   }
 
   private syncModelAnimationClip(rec: EntityMeshRecord, entity: Entity): void {
-    if (!rec.mixer || !rec.modelUrl) return;
-    const cached = this.modelCache.get(rec.modelUrl);
-    if (!cached || cached.animations.length === 0) return;
-
-    const requested = entity.renderable.animationClip;
-    if (!requested) {
-      if (rec.activeAction) {
-        rec.activeAction.stop();
-        rec.activeAction = undefined;
-        rec.activeClipName = undefined;
-      }
-      return;
-    }
-
-    if (rec.activeClipName === requested) return;
-
-    const clip =
-      cached.animations.find((c) => c.name === requested) ?? cached.animations[0];
-    if (!clip) return;
-
-    rec.activeAction?.fadeOut(0.15);
-    const nextAction = rec.mixer.clipAction(clip);
-    nextAction.reset().fadeIn(0.15).play();
-    rec.activeAction = nextAction;
-    rec.activeClipName = requested;
+    syncModelAnimationClipHelper(rec, entity, this.modelCache);
   }
 
   private createEntityMesh(entity: Entity): EntityMeshRecord {
-    const { width, height, depth } = entity.transform;
-    const {
-      type,
-      color,
-      emissive,
-      emissiveIntensity,
-      opacity,
-      modelUrl,
-      textureUrl,
-      pixelated,
-      spriteSheet,
-    } = entity.renderable;
-    const castShadow = entity.renderable.castShadow ?? true;
-    const receiveShadow = entity.renderable.receiveShadow ?? true;
-
-    if (type === 'empty') {
-      const group = new THREE.Group();
-      group.userData.entityId = entity.id;
-      const axes = new THREE.AxesHelper(0.9);
-      axes.userData.isEmptyHelper = true;
-      axes.userData.entityId = entity.id;
-      axes.visible = this.selectedEntityIds.has(entity.id);
-      group.add(axes);
-      return {
-        object: group,
-        renderType: type,
-        width,
-        height,
-        depth,
-        spriteTime: 0,
-        lastSpriteFrame: -1,
-      };
-    }
-
-    if (type === 'pointLight') {
-      const group = new THREE.Group();
-      group.userData.entityId = entity.id;
-
-      const light = new THREE.PointLight(
-        color,
-        entity.renderable.lightIntensity ?? 14,
-        entity.renderable.lightDistance ?? 18,
-        1.5
-      );
-      group.add(light);
-
-      const bulbGeo = this.getSharedGeometry('sphere3d', 0.45, 0.45, 0.45);
-      const bulbMat = new THREE.MeshStandardMaterial({
-        color,
-        emissive: color,
-        emissiveIntensity: 2.2,
-      });
-      const bulb = new THREE.Mesh(bulbGeo, bulbMat);
-      bulb.userData.entityId = entity.id;
-      bulb.userData.usesSharedGeometry = true;
-      group.add(bulb);
-
-      return {
-        object: group,
-        renderType: type,
-        width,
-        height,
-        depth,
-        spriteTime: 0,
-        lastSpriteFrame: -1,
-      };
-    }
-
-    if (type === 'character3d') {
-      const rig = buildCharacterRig(entity.renderable.character, height, {
-        entityId: entity.id,
-        castShadow,
-        receiveShadow,
-      });
-      return {
-        object: rig.root,
-        renderType: type,
-        characterSignature: getCharacterSignature(entity.renderable.character),
-        characterRig: rig,
-        characterAnimTime: 0,
-        width,
-        height,
-        depth,
-        spriteTime: 0,
-        lastSpriteFrame: -1,
-      };
-    }
-
-    if (entity.renderable.visualPreset) {
-      const vpRig = buildVisualPresetRig(entity, { castShadow, receiveShadow });
-      if (vpRig) {
-        return {
-          object: vpRig.group,
-          renderType: type,
-          visualPresetSignature: getVisualPresetSignature(entity),
-          visualPresetRig: vpRig,
-          width,
-          height,
-          depth,
-          spriteTime: 0,
-          lastSpriteFrame: -1,
-        };
-      }
-    }
-
-    if (this.realisticWater && isWaterEntity(entity)) {
-      const waterRig = buildRealisticWaterRig(entity);
-      return {
-        object: waterRig.mesh,
-        renderType: type,
-        width,
-        height,
-        depth,
-        spriteTime: 0,
-        lastSpriteFrame: -1,
-        waterRig,
-        isWaterMesh: true,
-      };
-    }
-
-    if (type === 'splineRoad3d' && entity.renderable.splineRoad) {
-      const roadRig = buildSplineRoadMesh(entity.renderable.splineRoad, {
-        entityId: entity.id,
-        receiveShadow,
-      });
-      return {
-        object: roadRig.group,
-        renderType: type,
-        splineRoadSignature: getSplineRoadSignature(entity.renderable.splineRoad),
-        splineRoadRig: roadRig,
-        width,
-        height,
-        depth,
-        spriteTime: 0,
-        lastSpriteFrame: -1,
-      };
-    }
-
-    if (type === 'terrain3d') {
-      const terrainRig = buildTerrainMesh(entity.renderable.terrain, {
-        entityId: entity.id,
-        color,
-        roughness: entity.renderable.roughness,
-        metalness: entity.renderable.metalness,
-        castShadow: entity.renderable.castShadow ?? false,
-        receiveShadow,
-      });
-      return {
-        object: terrainRig.group,
-        renderType: type,
-        terrainSignature: `${getTerrainSignature(entity.renderable.terrain)}|${color}|${entity.renderable.roughness ?? ''}|${entity.renderable.metalness ?? ''}`,
-        terrainRig,
-        width,
-        height,
-        depth,
-        spriteTime: 0,
-        lastSpriteFrame: -1,
-      };
-    }
-
-    if (type === 'model3d' && modelUrl) {
-      const container = new THREE.Group();
-      container.userData.entityId = entity.id;
-
-      const rec: EntityMeshRecord = {
-        object: container,
-        renderType: type,
-        modelUrl,
-        width,
-        height,
-        depth,
-        spriteTime: 0,
-        lastSpriteFrame: -1,
-      };
-
-      const cached = this.modelCache.get(modelUrl);
-      if (cached) {
-        this.attachClonedModel(rec, cached, entity, castShadow, receiveShadow);
-      } else {
-        const placeholderGeo = this.getSharedGeometry('box3d', width, height, depth, 0);
-        const placeholderMat = new THREE.MeshStandardMaterial({
-          color,
-          wireframe: true,
-        });
-        const placeholder = new THREE.Mesh(placeholderGeo, placeholderMat);
-        placeholder.userData.entityId = entity.id;
-        placeholder.userData.isPlaceholder = true;
-        placeholder.userData.usesSharedGeometry = true;
-        container.add(placeholder);
-        this.loadModelAsync(modelUrl, entity, castShadow, receiveShadow);
-      }
-
-      return rec;
-    }
-
-    const blockPreset = entity.renderable.blockPreset;
-    const useVoxelPreset = Boolean(blockPreset && this.voxelPack && type === 'box3d');
-    const surfaceKind =
-      !useVoxelPreset && this.realisticEnvironment && this.surfacePack
-        ? detectSurfaceKind(entity)
-        : null;
-    const surfacePair =
-      surfaceKind && this.surfacePack
-        ? (() => {
-            const rep = computeTileRepeat(surfaceKind, width, depth);
-            return this.surfacePack.getPair(surfaceKind, rep.rx, rep.ry);
-          })()
-        : null;
-    const geometry = this.getSharedGeometry(
-      type,
-      width,
-      height,
-      depth,
-      useVoxelPreset ? 0 : entity.renderable.roundness
-    );
-    const material: THREE.Material | THREE.Material[] = useVoxelPreset
-      ? this.voxelPack!.materials[blockPreset!]
-      : new THREE.MeshStandardMaterial({
-          color,
-          emissive: emissive ?? '#000000',
-          emissiveIntensity: emissiveIntensity ?? 0,
-          roughness: Math.min(
-            1,
-            (entity.renderable.roughness ?? 0.45) + (surfacePair?.roughnessBoost ?? 0)
-          ),
-          metalness: entity.renderable.metalness ?? 0.15,
-          transparent: (opacity ?? 1) < 1 || Boolean(textureUrl),
-          opacity: opacity ?? 1,
-          side: type === 'plane2d' ? THREE.DoubleSide : THREE.FrontSide,
-          ...(surfacePair
-            ? {
-                map: surfacePair.map,
-                bumpMap: surfacePair.bumpMap,
-                bumpScale: surfacePair.bumpScale,
-              }
-            : {}),
-        });
-
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.castShadow = type !== 'plane2d' && castShadow;
-    mesh.receiveShadow = receiveShadow;
-    mesh.userData.entityId = entity.id;
-    mesh.userData.usesSharedGeometry = true;
-    mesh.userData.usesSharedMaterial = useVoxelPreset;
-
-    const rec: EntityMeshRecord = {
-      object: mesh,
-      renderType: type,
-      textureUrl,
-      blockPreset: useVoxelPreset ? blockPreset : undefined,
-      roundness: entity.renderable.roundness,
-      pixelated,
-      surfaceKind,
-      width,
-      height,
-      depth,
-      spriteTime: 0,
-      lastSpriteFrame: -1,
-    };
-
-    if (textureUrl) {
-      const cachedTex = this.textureCache.get(textureUrl);
-      if (cachedTex) {
-        this.applyTextureToRecord(rec, cachedTex, Boolean(pixelated), spriteSheet);
-      } else {
-        this.loadTextureAsync(textureUrl);
-      }
-    }
-
-    return rec;
+    return createEntityMeshRecord(entity, {
+      selectedEntityIds: this.selectedEntityIds,
+      realisticWater: this.realisticWater,
+      realisticEnvironment: this.realisticEnvironment,
+      voxelPack: this.voxelPack,
+      surfacePack: this.surfacePack,
+      modelCache: this.modelCache,
+      textureCache: this.textureCache,
+      getSharedGeometry: (type, width, height, depth, roundness) =>
+        this.getSharedGeometry(type, width, height, depth, roundness),
+      applyTextureToRecord: (rec, baseTex, pixelated, spriteSheet) =>
+        this.applyTextureToRecord(rec, baseTex, pixelated, spriteSheet),
+      loadTextureAsync: (url) => this.loadTextureAsync(url),
+      loadModelAsync: (url, ent, castShadow, receiveShadow) =>
+        this.loadModelAsync(url, ent, castShadow, receiveShadow),
+    });
   }
 
   private attachClonedModel(
@@ -2675,23 +2396,7 @@ export class ThreeRenderer implements IRenderer {
     castShadow: boolean,
     receiveShadow: boolean
   ): void {
-    const cloned = cached.scene.clone(true);
-    cloned.userData.entityId = entity.id;
-    cloned.userData.isClonedModel = true;
-    cloned.traverse((child) => {
-      child.userData.entityId = entity.id;
-      child.userData.isClonedModel = true;
-      if (child instanceof THREE.Mesh) {
-        child.castShadow = castShadow;
-        child.receiveShadow = receiveShadow;
-      }
-    });
-    rec.object.add(cloned);
-
-    if (cached.animations.length > 0) {
-      rec.mixer = new THREE.AnimationMixer(cloned);
-      this.syncModelAnimationClip(rec, entity);
-    }
+    attachClonedModelToRecord(rec, cached, entity, castShadow, receiveShadow, this.modelCache);
   }
 
   private loadModelAsync(
@@ -2750,44 +2455,7 @@ export class ThreeRenderer implements IRenderer {
       this.attachedEntityId = null;
     }
 
-    if (rec.mixer) {
-      rec.mixer.stopAllAction();
-      rec.mixer.uncacheRoot(rec.object);
-      rec.mixer = undefined;
-    }
-
-    if (rec.characterRig) {
-      disposeCharacterRig(rec.characterRig);
-      rec.characterRig = undefined;
-    }
-
-    if (rec.splineRoadRig) {
-      disposeSplineRoadRig(rec.splineRoadRig);
-      rec.splineRoadRig = undefined;
-    }
-
-    if (rec.terrainRig) {
-      disposeTerrainRig(rec.terrainRig);
-      rec.terrainRig = undefined;
-    }
-
-    if (rec.waterRig) {
-      disposeWaterRig(rec.waterRig);
-      rec.waterRig = undefined;
-    }
-
-    if (rec.visualPresetRig) {
-      disposeVisualPresetRig(rec.visualPresetRig);
-      rec.visualPresetRig = undefined;
-    }
-
-    if (rec.clonedTexture) {
-      rec.clonedTexture.dispose();
-      rec.clonedTexture = undefined;
-    }
-
-    this.threeScene.remove(rec.object);
-    this.disposeObject(rec.object);
+    disposeEntityMeshResources(rec, this.threeScene);
     this.entityMeshes.delete(entityId);
   }
 
@@ -2796,23 +2464,7 @@ export class ThreeRenderer implements IRenderer {
    * 誤って破棄しないように保護する。
    */
   private disposeObject(object: THREE.Object3D, forceDisposeShared = false): void {
-    object.traverse((child) => {
-      if (!forceDisposeShared && child.userData?.isClonedModel) {
-        return;
-      }
-      if (child instanceof THREE.Mesh || child instanceof THREE.Line || child instanceof THREE.LineSegments) {
-        if (forceDisposeShared || !child.userData?.usesSharedGeometry) {
-          child.geometry?.dispose();
-        }
-        if (forceDisposeShared || !child.userData?.usesSharedMaterial) {
-          if (Array.isArray(child.material)) {
-            child.material.forEach((m) => m.dispose());
-          } else {
-            child.material?.dispose();
-          }
-        }
-      }
-    });
+    disposeThreeObject(object, forceDisposeShared);
   }
 
   private syncParticles(particles: readonly Particle[]): void {
@@ -2893,8 +2545,12 @@ export class ThreeRenderer implements IRenderer {
       this.renderer.domElement.removeEventListener('pointermove', this.handlePointerMove);
       this.renderer.domElement.removeEventListener('pointerup', this.handlePointerUp);
       this.renderer.domElement.removeEventListener('pointercancel', this.handlePointerCancel);
+      this.renderer.domElement.removeEventListener('lostpointercapture', this.handleWindowPointerEnd);
       this.renderer.domElement.removeEventListener('contextmenu', this.handleContextMenu);
     }
+    window.removeEventListener('pointerup', this.handleWindowPointerEnd, true);
+    window.removeEventListener('pointercancel', this.handleWindowPointerEnd, true);
+    window.removeEventListener('blur', this.handleWindowPointerEnd);
     window.removeEventListener('mousemove', this.handleFpsMouseMove);
     window.removeEventListener('keydown', this.handleShoulderKey);
     document.removeEventListener('pointerlockchange', this.handlePointerLockChange);

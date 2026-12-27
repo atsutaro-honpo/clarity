@@ -30,12 +30,18 @@ export interface ViewportOverlaysProps {
   pythonLoadingError?: string | null;
   fpsPauseOpen?: boolean;
   fpsModeActive?: boolean;
+  fpsPointerLocked?: boolean;
+  hasBottomHotbar?: boolean;
   mouseSensitivity?: number;
+  invertY?: boolean;
+  fpsFov?: number;
   bgmVolume?: number;
   sfxVolume?: number;
   onResumeFps?: () => void;
   onResumeFpsWithoutLock?: () => void;
   onChangeMouseSensitivity?: (scale: number) => void;
+  onChangeInvertY?: (invert: boolean) => void;
+  onChangeFpsFov?: (fov: number) => void;
   onChangeBgmVolume?: (vol: number) => void;
   onChangeSfxVolume?: (vol: number) => void;
 }
@@ -64,12 +70,18 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
   pythonLoadingError = null,
   fpsPauseOpen = false,
   fpsModeActive = false,
+  fpsPointerLocked = false,
+  hasBottomHotbar = false,
   mouseSensitivity = 1.0,
+  invertY = false,
+  fpsFov = 75,
   bgmVolume = 0.35,
   sfxVolume = 1.0,
   onResumeFps,
   onResumeFpsWithoutLock,
   onChangeMouseSensitivity,
+  onChangeInvertY,
+  onChangeFpsFov,
   onChangeBgmVolume,
   onChangeSfxVolume,
 }) => (
@@ -520,29 +532,35 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
       </div>
     )}
 
-    {/* FPS 視点ロック未取得時の控えめ操作ヒント（PC・非ポーズ時） */}
-    {fpsModeActive && !fpsPauseOpen && !isMobile && mode === 'play' && hud.phase === 'playing' && (
-      <div
-        style={{
-          position: 'absolute',
-          bottom: 14,
-          left: '50%',
-          transform: 'translateX(-50%)',
-          padding: '4px 12px',
-          borderRadius: 999,
-          background: 'rgba(15, 23, 42, 0.72)',
-          border: '1px solid rgba(148, 163, 184, 0.35)',
-          color: '#cbd5e1',
-          fontSize: 11.5,
-          fontWeight: 600,
-          pointerEvents: 'none',
-          whiteSpace: 'nowrap',
-          zIndex: 7,
-        }}
-      >
-        画面クリック: 視点ロック · 右ドラッグ: 視点回転 · Esc: 一時停止/設定
-      </div>
-    )}
+    {/* FPS 視点ロック未取得時の控えめ操作ヒント（PC・未ロック・非ポーズ時のみ表示し、ホットバーと重ならない位置に配置） */}
+    {fpsModeActive &&
+      !fpsPointerLocked &&
+      !fpsPauseOpen &&
+      !isMobile &&
+      mode === 'play' &&
+      hud.phase === 'playing' && (
+        <div
+          data-testid="fps-unlock-hint"
+          style={{
+            position: 'absolute',
+            bottom: hasBottomHotbar ? 96 : 14,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            padding: '4px 12px',
+            borderRadius: 999,
+            background: 'rgba(15, 23, 42, 0.78)',
+            border: '1px solid rgba(148, 163, 184, 0.35)',
+            color: '#cbd5e1',
+            fontSize: 11.5,
+            fontWeight: 600,
+            pointerEvents: 'none',
+            whiteSpace: 'nowrap',
+            zIndex: 7,
+          }}
+        >
+          画面クリック: 視点ロック · 右ドラッグ: 視点回転 · Esc: 一時停止/設定
+        </div>
+      )}
 
     {/* FPS 自動ポーズメニュー（Esc で視点ロック解除時） */}
     {fpsPauseOpen && mode === 'play' && hud.phase === 'playing' && (
@@ -645,6 +663,41 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
                 onChange={(e) => onChangeMouseSensitivity?.(Number(e.target.value))}
               />
             </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span style={{ display: 'flex', justifyContent: 'space-between', color: '#cbd5e1' }}>
+                <span>視野角 (FOV)</span>
+                <strong style={{ color: '#7dd3fc' }}>{Math.round(fpsFov)}°</strong>
+              </span>
+              <input
+                type="range"
+                min={55}
+                max={100}
+                step={1}
+                value={fpsFov}
+                onChange={(e) => onChangeFpsFov?.(Number(e.target.value))}
+              />
+            </label>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span style={{ color: '#cbd5e1' }}>視点 Y 軸反転（上下反転）</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={invertY}
+                onClick={() => onChangeInvertY?.(!invertY)}
+                style={{
+                  padding: '4px 12px',
+                  borderRadius: 999,
+                  border: `1px solid ${invertY ? '#38bdf8' : '#475569'}`,
+                  background: invertY ? 'rgba(2, 132, 199, 0.72)' : '#1e293b',
+                  color: invertY ? '#e0f2fe' : '#94a3b8',
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                {invertY ? 'ON' : 'OFF'}
+              </button>
+            </div>
             <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
               <span style={{ display: 'flex', justifyContent: 'space-between', color: '#cbd5e1' }}>
                 <span>BGM 音量</span>

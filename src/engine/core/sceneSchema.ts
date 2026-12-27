@@ -69,6 +69,7 @@ const VALID_RENDERABLE_TYPES = new Set<RenderableType>([
 export const VALID_CHARACTER_PROPORTIONS = new Set<CharacterProportions>([
   'blocky',
   'heroic',
+  'chibi',
   'beast',
   'animal',
 ]);
@@ -90,12 +91,14 @@ export const VALID_CHARACTER_HAT_STYLES = new Set([
   'ears',
   'antenna',
   'wizard',
+  'hero_cap',
 ]);
 export const VALID_CHARACTER_ACCESSORIES = new Set([
   'none',
   'cape',
   'backpack',
   'sword',
+  'sword_shield',
   'wings',
 ]);
 const KNOWN_CHARACTER_PRESET_IDS = new Set(CHARACTER_PRESETS.map((p) => p.id));

@@ -1,4 +1,17 @@
 import { SoundManager } from '../audio/SoundManager';
+import {
+  type AlignAxis,
+  type AlignMode,
+  applyAxisMoves,
+  bulkUpdateEntitiesInScene,
+  cloneEntitiesForClipboard,
+  computeAlignMoves,
+  computeDistributeMoves,
+  computeTerrainSnapMoves,
+  duplicateEntitiesInScene,
+  groupEntitiesInScene,
+  pasteEntitiesIntoScene,
+} from './EntityEditingOps';
 import { ProjectLevelManager } from './ProjectLevelManager';
 import { ParticleSystem } from '../fx/ParticleSystem';
 import type { CollisionEvent } from '../physics/Collision';
@@ -199,6 +212,7 @@ export class GameEngine {
   private hud: HudState = { ...DEFAULT_HUD };
   private selectedEntityId: string | null = null;
   private selectedEntityIds = new Set<string>();
+  private clipboardEntities: Entity[] = [];
   private isPaused = false;
   private timeScale = 1.0;
   private xrayEnabled = false;
@@ -1190,6 +1204,12 @@ export class GameEngine {
     this.notifySnapshot();
   }
 
+  selectAllEntities(): number {
+    const allIds = this.scene.getAll().map((e) => e.id);
+    this.selectEntities(allIds);
+    return allIds.length;
+  }
+
   removeSelectedEntities(): number {
     const ids = Array.from(this.selectedEntityIds).filter((id) => this.scene.has(id));
     if (ids.length === 0) return 0;
@@ -1213,17 +1233,34 @@ export class GameEngine {
     if (ids.length === 0) return [];
 
     this.pushHistory();
-    const created: Entity[] = [];
-    for (const id of ids) {
-      const original = this.scene.get(id);
-      if (!original) continue;
-      const copy = cloneEntity(original);
-      copy.id = generateEntityId();
-      copy.name = `${original.name} (Copy)`;
-      copy.transform.x += 1;
-      copy.physicsDirty = true;
-      created.push(this.scene.add(copy));
-    }
+    const created = duplicateEntitiesInScene(this.scene, ids);
+    this.selectedEntityIds = new Set(created.map((e) => e.id));
+    this.selectedEntityId = created[0]?.id ?? null;
+    this.renderer.setSelectedEntityIds?.(Array.from(this.selectedEntityIds));
+    this.renderer.attachGizmo(this.selectedEntityId);
+    this.physics.syncBodies?.(this.scene);
+    this.lastEntitySignature = this.computeEntitySignature();
+    this.notifySnapshot();
+    return created;
+  }
+
+  copySelectedEntities(): number {
+    const ids = Array.from(this.selectedEntityIds).filter((id) => this.scene.has(id));
+    if (ids.length === 0) return 0;
+    this.clipboardEntities = cloneEntitiesForClipboard(this.scene, ids);
+    return this.clipboardEntities.length;
+  }
+
+  hasClipboardEntities(): boolean {
+    return this.clipboardEntities.length > 0;
+  }
+
+  pasteEntities(offset?: { x?: number; y?: number; z?: number }): Entity[] {
+    if (this.clipboardEntities.length === 0) return [];
+
+    this.pushHistory();
+    const created = pasteEntitiesIntoScene(this.scene, this.clipboardEntities, offset);
+    if (created.length === 0) return [];
 
     this.selectedEntityIds = new Set(created.map((e) => e.id));
     this.selectedEntityId = created[0]?.id ?? null;
@@ -1240,51 +1277,12 @@ export class GameEngine {
    * トップレベル選択要素をまとめて子要素にする（ネスト階層を破壊しない）。
    */
   groupSelectedEntities(groupName?: string): Entity | null {
-    const selectedSet = new Set(
-      Array.from(this.selectedEntityIds).filter((id) => this.scene.has(id))
-    );
-    if (selectedSet.size === 0) return null;
-
-    const topLevelIds: string[] = [];
-    let sumX = 0;
-    let sumY = 0;
-    let sumZ = 0;
-    for (const id of selectedSet) {
-      const ent = this.scene.get(id);
-      if (!ent) continue;
-      sumX += ent.transform.x;
-      sumY += ent.transform.y;
-      sumZ += ent.transform.z;
-      // 親も選択集合に含まれる子は既存の親子関係を維持
-      if (!ent.parentId || !selectedSet.has(ent.parentId)) {
-        topLevelIds.push(id);
-      }
-    }
+    const ids = Array.from(this.selectedEntityIds).filter((id) => this.scene.has(id));
+    if (ids.length === 0) return null;
 
     this.pushHistory();
-    const n = selectedSet.size;
-    const count = this.scene.getAll().filter((e) => e.renderable.type === 'empty').length + 1;
-    const groupEntity = this.scene.add(
-      createEntity({
-        name: groupName?.trim() || `Group ${count}`,
-        tag: 'group',
-        transform: {
-          x: Number((sumX / n).toFixed(2)),
-          y: Number((sumY / n).toFixed(2)),
-          z: Number((sumZ / n).toFixed(2)),
-          width: 1,
-          height: 1,
-          depth: 1,
-        },
-        renderable: { type: 'empty', color: '#94a3b8' },
-        isStatic: true,
-        isTrigger: true,
-      })
-    );
-
-    for (const id of topLevelIds) {
-      this.scene.setParent(id, groupEntity.id);
-    }
+    const groupEntity = groupEntitiesInScene(this.scene, ids, groupName);
+    if (!groupEntity) return null;
 
     this.selectedEntityIds = new Set([groupEntity.id]);
     this.selectedEntityId = groupEntity.id;
@@ -1303,40 +1301,43 @@ export class GameEngine {
     if (validIds.length === 0) return 0;
 
     this.pushHistory();
-    const validSet = new Set(validIds);
-    const dx = patch.deltaX ?? 0;
-    const dy = patch.deltaY ?? 0;
-    const dz = patch.deltaZ ?? 0;
-    const hasDelta = dx !== 0 || dy !== 0 || dz !== 0;
-    const moved = new Set<string>();
-
-    for (const id of validIds) {
-      const ent = this.scene.get(id);
-      if (!ent) continue;
-
-      if (hasDelta && (!ent.parentId || !validSet.has(ent.parentId))) {
-        const moveTargets = [ent, ...this.scene.getDescendants(id)];
-        for (const t of moveTargets) {
-          if (moved.has(t.id)) continue;
-          t.transform.x += dx;
-          t.transform.y += dy;
-          t.transform.z += dz;
-          t.physicsDirty = true;
-          moved.add(t.id);
-        }
-      }
-      if (patch.tag !== undefined) ent.tag = patch.tag;
-      if (patch.color !== undefined) ent.renderable.color = patch.color;
-      if (patch.visible !== undefined) ent.renderable.visible = patch.visible;
-      if (patch.isStatic !== undefined) ent.isStatic = patch.isStatic;
-      if (patch.isTrigger !== undefined) ent.isTrigger = patch.isTrigger;
-      ent.physicsDirty = true;
-    }
-
+    const updated = bulkUpdateEntitiesInScene(this.scene, validIds, patch);
     this.physics.syncBodies?.(this.scene);
     this.lastEntitySignature = this.computeEntitySignature();
     this.notifySnapshot();
-    return validIds.length;
+    return updated;
+  }
+
+  /**
+   * 選択中の 2 個以上の Entity（子階層含む）を指定軸（X/Y/Z）の最小・中央・最大へ整列する。
+   */
+  alignSelectedEntities(axis: AlignAxis, mode: AlignMode): number {
+    const ids = Array.from(this.selectedEntityIds);
+    const moves = computeAlignMoves(this.scene, ids, axis, mode);
+    if (moves.length === 0) return 0;
+
+    this.pushHistory();
+    const count = applyAxisMoves(moves, axis);
+    this.physics.syncBodies?.(this.scene);
+    this.lastEntitySignature = this.computeEntitySignature();
+    this.notifySnapshot();
+    return count;
+  }
+
+  /**
+   * 選択中の 3 個以上の Entity（子階層含む）を指定軸（X/Y/Z）に沿って等間隔配置する。
+   */
+  distributeSelectedEntities(axis: AlignAxis): number {
+    const ids = Array.from(this.selectedEntityIds);
+    const moves = computeDistributeMoves(this.scene, ids, axis);
+    if (moves.length === 0) return 0;
+
+    this.pushHistory();
+    const count = applyAxisMoves(moves, axis);
+    this.physics.syncBodies?.(this.scene);
+    this.lastEntitySignature = this.computeEntitySignature();
+    this.notifySnapshot();
+    return count;
   }
 
   /**
@@ -1344,56 +1345,7 @@ export class GameEngine {
    * in a single Undo step.
    */
   snapEntitiesToTerrain(ids: readonly string[], terrainEntityId?: string): number {
-    const validIds = Array.from(new Set(ids)).filter((id) => {
-      const ent = this.scene.get(id);
-      return Boolean(ent && ent.renderable.type !== 'terrain3d');
-    });
-    if (validIds.length === 0) return 0;
-
-    const allEntities = this.scene.getAll();
-    const hasTerrain = allEntities.some(
-      (e) => e.renderable.type === 'terrain3d' && (!terrainEntityId || e.id === terrainEntityId),
-    );
-    if (!hasTerrain) return 0;
-
-    const validSet = new Set(validIds);
-    const moves: Array<{ targets: Entity[]; deltaY: number }> = [];
-
-    for (const id of validIds) {
-      const ent = this.scene.get(id);
-      if (!ent) continue;
-      // Skip descendants whose ancestor is already being snapped as part of the same selection
-      let ancestorId = ent.parentId;
-      let ancestorSelected = false;
-      while (ancestorId) {
-        if (validSet.has(ancestorId)) {
-          ancestorSelected = true;
-          break;
-        }
-        ancestorId = this.scene.get(ancestorId)?.parentId ?? null;
-      }
-      if (ancestorSelected) continue;
-
-      const sample = sampleSceneTerrainHeight(
-        allEntities,
-        ent.transform.x,
-        ent.transform.z,
-        terrainEntityId,
-      );
-      if (!sample) continue;
-
-      const targets = [ent, ...this.scene.getDescendants(id)];
-      let lowestBottomY = Infinity;
-      for (const t of targets) {
-        const bottomY = t.transform.y - Math.max(0, t.transform.height) * 0.5;
-        if (bottomY < lowestBottomY) lowestBottomY = bottomY;
-      }
-      if (!Number.isFinite(lowestBottomY)) continue;
-
-      const deltaY = sample.y - lowestBottomY;
-      moves.push({ targets, deltaY });
-    }
-
+    const moves = computeTerrainSnapMoves(this.scene, ids, terrainEntityId);
     if (moves.length === 0) return 0;
 
     this.pushHistory();
@@ -1688,6 +1640,26 @@ export class GameEngine {
 
   getMouseSensitivity(): number {
     return this.renderer.getMouseSensitivity?.() ?? 1.0;
+  }
+
+  setInvertY(invert: boolean): void {
+    this.renderer.setInvertY?.(invert);
+  }
+
+  isInvertY(): boolean {
+    return this.renderer.isInvertY?.() ?? false;
+  }
+
+  setFpsFov(fov: number): void {
+    this.renderer.setFpsFov?.(fov);
+  }
+
+  getFpsFov(): number {
+    return this.renderer.getFpsFov?.() ?? 75;
+  }
+
+  toggleShoulderView(force?: boolean): boolean {
+    return this.renderer.toggleShoulderView?.(force) ?? false;
   }
 
   onFpsPointerLockChange(listener: (locked: boolean) => void): () => void {

@@ -8,6 +8,11 @@ export interface MobileTouchControlsProps {
   cameraMode?: CameraMode;
   hasVoxelBuilder?: boolean;
   isKartGame?: boolean;
+  isRoyaleGame?: boolean;
+  isOdysseyGame?: boolean;
+  royaleBuildMode?: string;
+  royaleWeaponSlot?: number;
+  onToggleShoulderView?: () => void;
   onVoxelAction?: (action: 'break' | 'place') => void;
   bottomOffset?: number;
 }
@@ -387,6 +392,11 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = React.mem
     cameraMode = '3d',
     hasVoxelBuilder = false,
     isKartGame = false,
+    isRoyaleGame = false,
+    isOdysseyGame = false,
+    royaleBuildMode = 'combat',
+    royaleWeaponSlot = 1,
+    onToggleShoulderView,
     onVoxelAction,
     bottomOffset = 14,
   }) => {
@@ -400,7 +410,20 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = React.mem
     const prevDirRef = useRef<PadDir>(ZERO_DIR);
     const prevFallbackSteerRef = useRef<-1 | 0 | 1>(0);
 
-    const isFpsVoxel = !isKartGame && (cameraMode === 'fps' || hasVoxelBuilder);
+    const isRoyaleLayout = !isKartGame && isRoyaleGame;
+    const isOdysseyLayout = !isKartGame && !isRoyaleLayout && isOdysseyGame;
+    const isRoyaleBuilding =
+      royaleBuildMode === 'wall' || royaleBuildMode === 'floor' || royaleBuildMode === 'ramp';
+    const isFpsVoxel =
+      !isKartGame && !isRoyaleLayout && !isOdysseyLayout && (cameraMode === 'fps' || hasVoxelBuilder);
+
+    const tapVirtualKey = useCallback(
+      (code: string): void => {
+        onVirtualKey(code, true);
+        window.setTimeout(() => onVirtualKey(code, false), 60);
+      },
+      [onVirtualKey]
+    );
 
     const applyDir = useCallback(
       (next: PadDir): void => {
@@ -883,12 +906,266 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = React.mem
                 />
               </div>
             </>
+          ) : isRoyaleLayout ? (
+            <>
+              {/* Weapon Switch (1/2/3) + View (V) + Build Mode (Q) */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                {(
+                  [
+                    { slot: 1, label: '1 AR', code: 'Digit1' },
+                    { slot: 2, label: '2 SG', code: 'Digit2' },
+                    { slot: 3, label: '3 SMG', code: 'Digit3' },
+                  ] as const
+                ).map((w) => {
+                  const active = !isRoyaleBuilding && royaleWeaponSlot === w.slot;
+                  return (
+                    <button
+                      key={w.code}
+                      type="button"
+                      aria-label={`武器 ${w.label}`}
+                      onClick={() => tapVirtualKey(w.code)}
+                      style={{
+                        height: 32,
+                        padding: '0 8px',
+                        borderRadius: 8,
+                        border: `1.5px solid ${active ? '#facc15' : 'rgba(148,163,184,0.45)'}`,
+                        background: active ? 'rgba(202, 138, 4, 0.72)' : 'rgba(15, 23, 42, 0.65)',
+                        color: active ? '#fef9c3' : '#e2e8f0',
+                        fontSize: 10.5,
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        backdropFilter: 'blur(4px)',
+                      }}
+                    >
+                      {w.label}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  aria-label="視点切替 (V)"
+                  onClick={() => {
+                    if (onToggleShoulderView) onToggleShoulderView();
+                    else tapVirtualKey('KeyV');
+                  }}
+                  style={{
+                    height: 32,
+                    padding: '0 8px',
+                    borderRadius: 8,
+                    border: '1px solid rgba(148,163,184,0.5)',
+                    background: 'rgba(15, 23, 42, 0.65)',
+                    color: '#e2e8f0',
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    backdropFilter: 'blur(4px)',
+                  }}
+                >
+                  V 視点
+                </button>
+                <button
+                  type="button"
+                  aria-label="建築切替 (Q)"
+                  onClick={() => tapVirtualKey('KeyQ')}
+                  style={{
+                    height: 32,
+                    padding: '0 9px',
+                    borderRadius: 8,
+                    border: `1.5px solid ${isRoyaleBuilding ? '#38bdf8' : 'rgba(148,163,184,0.5)'}`,
+                    background: isRoyaleBuilding
+                      ? 'rgba(2, 132, 199, 0.78)'
+                      : 'rgba(15, 23, 42, 0.65)',
+                    color: isRoyaleBuilding ? '#e0f2fe' : '#e2e8f0',
+                    fontSize: 10.5,
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    backdropFilter: 'blur(4px)',
+                  }}
+                >
+                  {isRoyaleBuilding ? '⚔ 戦闘' : '🧱 建築'}
+                </button>
+              </div>
+
+              {isRoyaleBuilding ? (
+                <>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                    {(
+                      [
+                        { mode: 'wall', label: 'Z 壁', code: 'KeyZ' },
+                        { mode: 'floor', label: 'X 床', code: 'KeyX' },
+                        { mode: 'ramp', label: 'C 階段', code: 'KeyC' },
+                      ] as const
+                    ).map((p) => {
+                      const active = royaleBuildMode === p.mode;
+                      return (
+                        <button
+                          key={p.code}
+                          type="button"
+                          onClick={() => tapVirtualKey(p.code)}
+                          style={{
+                            height: 34,
+                            padding: '0 9px',
+                            borderRadius: 8,
+                            border: `1.5px solid ${active ? '#38bdf8' : 'rgba(148,163,184,0.45)'}`,
+                            background: active
+                              ? 'rgba(14, 165, 233, 0.68)'
+                              : 'rgba(15, 23, 42, 0.65)',
+                            color: '#f8fafc',
+                            fontSize: 11,
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {p.label}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      aria-label="回転 (R)"
+                      onClick={() => tapVirtualKey('KeyR')}
+                      style={{
+                        height: 34,
+                        padding: '0 9px',
+                        borderRadius: 8,
+                        border: '1px solid rgba(251, 191, 36, 0.7)',
+                        background: 'rgba(180, 83, 9, 0.55)',
+                        color: '#fef3c7',
+                        fontSize: 11,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      ↻ R
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <HoldKeyButton
+                      label="🧱 建てる"
+                      ariaLabel="建築物を配置 (右クリック)"
+                      onDown={() => onVirtualKey('MouseRight', true)}
+                      onUp={() => onVirtualKey('MouseRight', false)}
+                      style={{
+                        height: 52,
+                        padding: '0 16px',
+                        borderRadius: 26,
+                        border: '2px solid rgba(56, 189, 248, 0.9)',
+                        background: 'rgba(2, 132, 199, 0.58)',
+                        fontSize: 13,
+                        fontWeight: 800,
+                      }}
+                      activeStyle={{
+                        borderColor: '#bae6fd',
+                        background: 'rgba(2, 132, 199, 0.9)',
+                      }}
+                    />
+                    <HoldKeyButton
+                      label="JUMP"
+                      ariaLabel="ジャンプ (Space)"
+                      onDown={() => onVirtualKey('Space', true)}
+                      onUp={() => onVirtualKey('Space', false)}
+                      style={{
+                        width: 60,
+                        height: 60,
+                        borderRadius: '50%',
+                        border: '2px solid rgba(56, 189, 248, 0.8)',
+                        background: 'rgba(2, 132, 199, 0.45)',
+                        fontSize: 12,
+                        fontWeight: 800,
+                      }}
+                      activeStyle={{
+                        borderColor: '#34d399',
+                        background: 'rgba(16, 185, 129, 0.7)',
+                      }}
+                    />
+                  </div>
+                </>
+              ) : (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <HoldKeyButton
+                    label="R"
+                    ariaLabel="リロード (R)"
+                    onDown={() => onVirtualKey('KeyR', true)}
+                    onUp={() => onVirtualKey('KeyR', false)}
+                    style={{
+                      width: 46,
+                      height: 46,
+                      borderRadius: '50%',
+                      borderColor: 'rgba(251, 191, 36, 0.78)',
+                      background: 'rgba(180, 83, 9, 0.48)',
+                      fontSize: 13,
+                      fontWeight: 800,
+                    }}
+                    activeStyle={{
+                      borderColor: '#fde68a',
+                      background: 'rgba(217, 119, 6, 0.82)',
+                    }}
+                  />
+                  <HoldKeyButton
+                    label="🔫 撃つ"
+                    ariaLabel="射撃 (左クリック)"
+                    onDown={() => onVirtualKey('MouseLeft', true)}
+                    onUp={() => onVirtualKey('MouseLeft', false)}
+                    style={{
+                      width: 64,
+                      height: 64,
+                      borderRadius: '50%',
+                      border: '2px solid rgba(251, 146, 60, 0.9)',
+                      background: 'rgba(194, 65, 12, 0.58)',
+                      fontSize: 12.5,
+                      fontWeight: 800,
+                    }}
+                    activeStyle={{
+                      borderColor: '#fed7aa',
+                      background: 'rgba(234, 88, 12, 0.9)',
+                    }}
+                  />
+                  <HoldKeyButton
+                    label="JUMP"
+                    ariaLabel="ジャンプ (Space)"
+                    onDown={() => onVirtualKey('Space', true)}
+                    onUp={() => onVirtualKey('Space', false)}
+                    style={{
+                      width: 60,
+                      height: 60,
+                      borderRadius: '50%',
+                      border: '2px solid rgba(56, 189, 248, 0.8)',
+                      background: 'rgba(2, 132, 199, 0.45)',
+                      fontSize: 12,
+                      fontWeight: 800,
+                    }}
+                    activeStyle={{
+                      borderColor: '#34d399',
+                      background: 'rgba(16, 185, 129, 0.7)',
+                    }}
+                  />
+                </div>
+              )}
+            </>
           ) : isFpsVoxel ? (
             <>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <HoldKeyButton
+                  label="⚔ 剣"
+                  ariaLabel="剣攻撃 (E)"
+                  onDown={() => onVirtualKey('KeyE', true)}
+                  onUp={() => onVirtualKey('KeyE', false)}
+                  style={{
+                    height: 42,
+                    padding: '0 10px',
+                    borderRadius: 21,
+                    borderColor: 'rgba(244, 63, 94, 0.85)',
+                    background: 'rgba(190, 18, 60, 0.52)',
+                    fontSize: 12,
+                  }}
+                  activeStyle={{
+                    borderColor: '#fda4af',
+                    background: 'rgba(225, 29, 72, 0.88)',
+                  }}
+                />
                 <HoldKeyButton
                   label="F"
-                  ariaLabel="アクション (F)"
+                  ariaLabel="飛行切替 (F)"
                   onDown={() => onVirtualKey('KeyF', true)}
                   onUp={() => onVirtualKey('KeyF', false)}
                   style={{ width: 42, height: 42, borderRadius: '50%' }}
@@ -954,6 +1231,76 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = React.mem
                 activeStyle={{
                   borderColor: '#34d399',
                   background: 'rgba(16, 185, 129, 0.7)',
+                }}
+              />
+            </>
+          ) : isOdysseyLayout ? (
+            <>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <HoldKeyButton
+                  label="解除"
+                  ariaLabel="キャプチャー解除 (Q)"
+                  onDown={() => onVirtualKey('KeyQ', true)}
+                  onUp={() => onVirtualKey('KeyQ', false)}
+                  style={{
+                    width: 44,
+                    height: 44,
+                    borderRadius: '50%',
+                    borderColor: 'rgba(148, 163, 184, 0.75)',
+                    background: 'rgba(30, 41, 59, 0.65)',
+                    fontSize: 11,
+                  }}
+                  activeStyle={{ borderColor: '#cbd5e1', background: 'rgba(71, 85, 105, 0.85)' }}
+                />
+                <HoldKeyButton
+                  label="⬇ ヒップ"
+                  ariaLabel="ヒップドロップ / しゃがみ (Shift)"
+                  onDown={() => onVirtualKey('ShiftLeft', true)}
+                  onUp={() => onVirtualKey('ShiftLeft', false)}
+                  style={{
+                    height: 46,
+                    padding: '0 12px',
+                    borderRadius: 23,
+                    borderColor: 'rgba(167, 139, 250, 0.85)',
+                    background: 'rgba(109, 40, 217, 0.56)',
+                    fontSize: 11.5,
+                  }}
+                  activeStyle={{ borderColor: '#ddd6fe', background: 'rgba(124, 58, 237, 0.88)' }}
+                />
+                <HoldKeyButton
+                  label="🎩 帽子"
+                  ariaLabel="帽子投げ / キャプチャー (E)"
+                  onDown={() => onVirtualKey('KeyE', true)}
+                  onUp={() => onVirtualKey('KeyE', false)}
+                  style={{
+                    width: 58,
+                    height: 58,
+                    borderRadius: '50%',
+                    border: '2px solid rgba(248, 113, 113, 0.92)',
+                    background: 'rgba(220, 38, 38, 0.62)',
+                    fontSize: 12,
+                    fontWeight: 800,
+                  }}
+                  activeStyle={{ borderColor: '#fde047', background: 'rgba(239, 68, 68, 0.92)' }}
+                />
+              </div>
+              <HoldKeyButton
+                label="JUMP"
+                ariaLabel="ジャンプ (Space)"
+                onDown={() => onVirtualKey('Space', true)}
+                onUp={() => onVirtualKey('Space', false)}
+                style={{
+                  width: 70,
+                  height: 70,
+                  borderRadius: '50%',
+                  border: '2px solid rgba(250, 204, 21, 0.9)',
+                  background: 'rgba(2, 132, 199, 0.52)',
+                  fontSize: 13,
+                  fontWeight: 800,
+                }}
+                activeStyle={{
+                  borderColor: '#fef08a',
+                  background: 'rgba(16, 185, 129, 0.8)',
                 }}
               />
             </>

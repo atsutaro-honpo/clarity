@@ -5,6 +5,10 @@ export const USER_SETTINGS_STORAGE_KEY = 'clarity_user_settings_v1';
 export interface UserSettings {
   /** マウス／タッチ視点感度倍率（0.25 .. 2.5、既定 1.0） */
   mouseSensitivity: number;
+  /** FPS 視点の Y 軸反転（既定 false） */
+  invertY: boolean;
+  /** FPS 視野角 FOV（55 .. 100 度、既定 75） */
+  fpsFov: number;
   /** マスター音量（0.0 .. 1.0、既定 0.8） */
   masterVolume: number;
   /** BGM 音量倍率（0.0 .. 1.0、既定 0.35） */
@@ -15,6 +19,8 @@ export interface UserSettings {
 
 export const DEFAULT_USER_SETTINGS: Readonly<UserSettings> = {
   mouseSensitivity: 1.0,
+  invertY: false,
+  fpsFov: 75,
   masterVolume: 0.8,
   bgmVolume: 0.35,
   sfxVolume: 1.0,
@@ -34,6 +40,8 @@ export function clampUserSettings(partial: Partial<UserSettings>): UserSettings 
       2.5,
       DEFAULT_USER_SETTINGS.mouseSensitivity
     ),
+    invertY: typeof partial.invertY === 'boolean' ? partial.invertY : DEFAULT_USER_SETTINGS.invertY,
+    fpsFov: Math.round(clampFinite(partial.fpsFov, 55, 100, DEFAULT_USER_SETTINGS.fpsFov)),
     masterVolume: clampFinite(partial.masterVolume, 0, 1, DEFAULT_USER_SETTINGS.masterVolume),
     bgmVolume: clampFinite(partial.bgmVolume, 0, 1, DEFAULT_USER_SETTINGS.bgmVolume),
     sfxVolume: clampFinite(partial.sfxVolume, 0, 1, DEFAULT_USER_SETTINGS.sfxVolume),

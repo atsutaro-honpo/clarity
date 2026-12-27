@@ -14,8 +14,8 @@ describe('TUTORIAL_SCENES integrity', () => {
     await preloadPythonRuntime();
   });
 
-  it('validates all 25 tutorials follow STEP 1-4 roadmap and build valid scenes with valid Python scripts', () => {
-    expect(TUTORIAL_SCENES).toHaveLength(25);
+  it('validates all 11 curated tutorials follow STEP 1-3 roadmap and build valid scenes with valid Python scripts', () => {
+    expect(TUTORIAL_SCENES).toHaveLength(11);
     expect(TUTORIAL_SCENES[0].id).toBe('open-world-first-game');
 
     const validCategories = new Set(TUTORIAL_CATEGORIES.map((c) => c.key));
@@ -38,11 +38,31 @@ describe('TUTORIAL_SCENES integrity', () => {
           expect(scene.findByTag('coin').length).toBeGreaterThanOrEqual(3);
           expect(scene.findOneByTag('goal')).toBeDefined();
         }
-        if (tut.id === 'br-shooting-range') {
-          expect(scene.findOneByTag('player')).toBeDefined();
-          const targets = scene.findByTag('target');
-          expect(targets.length).toBeGreaterThanOrEqual(5);
-          expect(targets.every((t) => Boolean(t.components.health))).toBe(true);
+        if (tut.id === 'blocka-ocarina') {
+          expect(scene.get('oca_hero')).toBeDefined();
+          expect(scene.get('oca_navi')).toBeDefined();
+          expect(scene.get('oca_temple_of_time')).toBeDefined();
+          expect(scene.get('oca_door_of_time')).toBeDefined();
+          expect(scene.get('oca_master_pedestal')).toBeDefined();
+          expect(scene.get('oca_chest_bow')).toBeDefined();
+          expect(scene.get('oca_boss_gohma')).toBeDefined();
+          expect(scene.findByTag('rupee').length).toBeGreaterThanOrEqual(6);
+          expect(
+            scene.getUIWidgets().some((w) => w.type === 'minimap' && w.minimapMode === 'radar')
+          ).toBe(true);
+        }
+        if (tut.id === 'blocka-odyssey') {
+          expect(scene.get('ody_ship')).toBeDefined();
+          expect(scene.get('ody_player')).toBeDefined();
+          expect(scene.get('ody_cappy')).toBeDefined();
+          expect(scene.get('ody_frog')).toBeDefined();
+          expect(scene.get('ody_pipe_2d_in')).toBeDefined();
+          expect(scene.get('ody_pipe_2d_out')).toBeDefined();
+          expect(scene.findByTag('moon')).toHaveLength(6);
+          expect(scene.findByTag('purple_coin').length).toBeGreaterThanOrEqual(8);
+          expect(
+            scene.getUIWidgets().some((w) => w.type === 'minimap' && w.minimapMode === 'radar')
+          ).toBe(true);
         }
         if (tut.id === 'native-blockacraft') {
           const voxels = scene.findByTag('voxel');
