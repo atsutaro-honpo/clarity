@@ -1,4 +1,7 @@
-# BlockaGameEngine 用 マリオカート風サンプル実装指示書
+# BlockaGameEngine 用 マリオカート風サンプル実装指示書（初期設計メモ）
+
+> [!NOTE]
+> 本ファイルは初期設計時の実装指示書（履歴ドキュメント）です。現在の **Blocka Kart GP** は汎用 `Script`（Pyodide Python 3.14）+ `SplinePath` + `VisualPresetRegistry`（`KartVisuals.ts`）による **2 層ハイブリッド構成** へ移行済みです。現行実装は [`src/games/KartSampleGame.ts`](../src/games/KartSampleGame.ts)、[`src/engine/renderer/KartVisuals.ts`](../src/engine/renderer/KartVisuals.ts)、[`src/utils/kartBestTimes.ts`](../src/utils/kartBestTimes.ts)、[`src/engine/__tests__/KartScriptGame.test.ts`](../src/engine/__tests__/KartScriptGame.test.ts) を参照してください。
 
 `@PROJECT_OVERVIEW.md` の構成と規約に従い、`src/engine/` の既存テスト（7ファイル/25件）と `npm run typecheck` を壊さずに、Switch版マリオカート水準のルール・操作感を備えた 3D カートレースサンプルを実装してください。
 

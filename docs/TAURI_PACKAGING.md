@@ -83,7 +83,7 @@ npm run build:player -- --project path\to\my-game.json --title "My Clarity Game"
 
 ---
 
-## 5. オフライン Pyodide & セキュリティ注意点
+## 6. オフライン Pyodide & セキュリティ注意点
 
 - `public/pyodide/` に配置された `pyodide.asm.wasm`・`python_stdlib.zip` 等を `dist-app/pyodide/` にそのままコピーすれば、**完全オフライン環境**で Python 3.14 スクリプトが動作します。
 - `localStorage` を使う自動保存は、Play 専用モード（`#blocka-project` 注入時）では無効化されるため、プレイヤー環境を汚しません。

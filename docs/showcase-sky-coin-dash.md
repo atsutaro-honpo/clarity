@@ -1,6 +1,6 @@
 # Showcase: Sky Coin Dash（1 プロンプト → MCP 自動制作 & 自己修復）
 
-Clarity Engine の **24 MCP ツール** を使って、AI がゼロから 3D ジャンプアクションゲームを **設計 → 一括構築 → 静的診断 → 仮想入力プレイ検証 → 視点キャプチャ → バグ自己修復 → エクスポート＆ヘッドレス検証** した再現可能なショーケースです。
+Clarity Engine の **27 MCP ツール** を使って、AI がゼロから 3D ジャンプアクションゲームを **設計 → 一括構築 → 静的診断 → 仮想入力プレイ検証 → 視点キャプチャ → バグ自己修復 → エクスポート＆ヘッドレス検証** した再現可能なショーケースです。
 
 ## 完成シーン概要
 - **アセット**: 浮島 3 枚＋木橋＋コイン 6 枚＋ジャンプ台＋発光ゴール＋Python HUD コントローラ＋内蔵 `AssetCatalog`（`tree_oak` / `tree_pine` / `streetlamp`）、計 **43 Entity・2 UIWidget**
@@ -9,7 +9,7 @@ Clarity Engine の **24 MCP ツール** を使って、AI がゼロから 3D ジ
   - [sky-coin-dash.inputs.json](../e2e/fixtures/sky-coin-dash.inputs.json)
 
 ## 実際に回した MCP ワークフロー
-1. `get_ai_spec({ includePacks: ["core"] })` / `list_assets()` で最新仕様と 25 種のアセットを確認
+1. `get_ai_spec({ includePacks: ["core"] })` / `list_assets()` で最新仕様とアセットを確認（収録当時は 25 種、現在は 42 種）
 2. `clear_scene({ all: true })` でまっさらな状態へリセット
 3. `apply_batch`（13 操作・1 Undo 単位）で環境・浮島・橋・コイン・ジャンプ台・ゴール・`AssetCatalog` 装飾・Python HUD スクリプト・UI を一括構築（AST 安全チェック通過）
 4. `validate_scene({ checkPythonSafety: true })` でスキーマ・AST・空間配置を診断（`valid: true`, `errors: []`, `warnings: []`）

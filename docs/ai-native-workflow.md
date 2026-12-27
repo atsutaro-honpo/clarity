@@ -2,29 +2,32 @@
 
 Clarity Engine は、外部 AI（MCP クライアント）が **仕様取得 → シーン構築 → 静的診断 → 仮想入力プレイ検証 → 視点キャプチャ → 自己修復** を 1 ループで回せる AI-Native 3D ゲームエンジンです。
 
-## 1. MCP ツール一覧（24 ツール）
+## 1. MCP ツール一覧（27 ツール）
 
 | カテゴリ | ツール | 概要 |
 |---|---|---|
-| 仕様・資産 | `get_ai_spec` | Core / Genre パック別の最新仕様書をコード生成（最小例・Python 戻り値型・15キャラ/6地形/シェーダー/Level管理含む） |
-| 仕様・資産 | `list_assets` | 内蔵 `AssetCatalog` をカテゴリ / キーワード検索 |
-| 仕様・資産 | `list_character_presets` | Character Studio の全 15 プリセット（`blocky`/`heroic`/`beast`/`animal`）を検索 |
+| 仕様・資産 | `get_ai_spec` | Core / Genre パック別の最新仕様書をコード生成（最小例・Python 戻り値型・20キャラ/51ビジュアル/9地形/シェーダー/Level管理含む） |
+| 仕様・資産 | `list_assets` | 内蔵 `AssetCatalog`（全 42 種）をカテゴリ / キーワード検索 |
+| 仕様・資産 | `list_character_presets` | Character Studio の全 20 プリセット（`blocky`/`heroic`/`chibi`/`beast`/`animal`）を検索 |
+| 仕様・資産 | `list_visual_presets` | 高品質プロシージャル 3D モデル（`renderable.visualPreset` 全 51 種）をカテゴリ検索 |
 | 取得・診断 | `get_scene_summary` | 軽量なシーン構造サマリー（`characterPreset` / `characterProportions` 含む） |
 | 取得・診断 | `validate_scene` | スキーマ + Python AST + 空間/ゲームプレイ診断（浮遊アイテム・重複配置・未接続トリガー・未初期化変数） |
 | 取得・診断 | `export_scene` | `SceneJSON (version: 2)` をそのまま取得 |
 | 取得・診断 | `get_entity` | 単一 Entity の詳細と Python スクリプト全文 |
+| 取得・診断 | `sample_terrain_height` | シーン内 `terrain3d` ハイトマップ地形から指定座標 `(x, z)` の地表高さ `y` と法線を取得（読み取り専用） |
 | 編集 | `spawn_entities` | `assetId` または Entity 配列（`characterPreset` ショートカット対応）の一括配置 |
 | 編集 | `update_entity` | Transform / Renderable / `characterPreset` / 物理設定の更新（スキーマ検証付き） |
 | 編集 | `delete_entity` | ID / IDs 削除（`includeChildren` 対応） |
 | 編集 | `set_entity_script` | Python 3.14 スクリプト設定（AST 安全・構文検証付き） |
 | 編集 | `set_variables` | シーンのグローバル変数（UI `bindVariable` 初期値等）を一括設定・削除 |
 | 編集 | `set_ui_widget` / `delete_ui_widget` | HUD・ミニマップ等の追加/更新/削除（スキーマ検証付き） |
-| 編集 | `set_environment` | 空・霧・BGM・環境光・`visuals`（Bloom / 水面 / 空シェーダー）の設定 |
+| 編集 | `set_environment` | 空・霧・BGM（全 9 種）・環境光・`visuals`（Bloom / 水面 / 空シェーダー）の設定 |
+| 編集 | `scatter_on_terrain` | `terrain3d` 斜面に沿って木・岩・コイン・任意テンプレートを決定的に自動配置（1 Undo 記録付き） |
 | 編集 | `manage_levels` | 複数ステージの `list` / `add` / `switch` / `rename` / `delete`（`list` は確認不要） |
 | 編集 | `apply_batch` | `clear` / `set_variables` 含む最大 50 操作を 1 Undo 単位・失敗時自動ロールバックでアトミック実行 |
 | 編集 | `clear_scene` | Entity 一括消去（`all: true` で UI/変数/環境も初期化） |
-| 編集 | `load_sample` | 内蔵サンプル（例: `kart-grand-prix`, `br-battle-royale`）を直接読込 |
-| 編集 | `load_world_preset` | 内蔵 6 バイオーム × 4 時間帯のワールド地形プリセットを読込 |
+| 編集 | `load_sample` | 内蔵サンプル（例: `blocka-ocarina`, `blocka-odyssey`, `kart-grand-prix`, `br-battle-royale`）を直接読込 |
+| 編集 | `load_world_preset` | 内蔵 9 バイオーム × 4 時間帯のワールド地形プリセットを読込 |
 | 検証 | `play_and_inspect` | 仮想キー/軸注入、`traceEvery` 軌道、`collisionSummary`、HUD/変数/エラー取得 |
 | 検証 | `stop_play` | Edit モード（Play 前スナップショット）へ戻す |
 | 検証 | `capture_viewport` | 任意 `cameraPose` から 3D ビューポート撮影 |
@@ -35,17 +38,17 @@ Clarity Engine は、外部 AI（MCP クライアント）が **仕様取得 →
 ローカル MCP サーバーを起動できないブラウザ環境（GitHub Pages / モバイル / 教育現場）でも、上部ツールバーの **`🤖 AIで作る`**（モバイルは **`🤖`**）から 3 タブの Clarity AI Studio を開いて AI 制作を体験できます。
 
 1. **✨ Web AI ビルダー**:
-   - 3 種の実行可能ブループリント（🦖 恐竜サバイバル遺跡 / 🐑 もこもこ牧場ダッシュ / ⚡ ネオン怪獣アリーナ）を 1 クリックで読込＆即プレイ。
+   - 4 種の実行可能ブループリント（🦖 恐竜サバイバル遺跡 / 🐑 もこもこ牧場ダッシュ / ⚡ ネオン怪獣アリーナ / ⛰️ 広大ハイランド恐竜探索）を 1 クリックで読込＆即プレイ。
    - 作りたいアイデアを入力して「新規ゲーム生成」または「現在のシーンを改造」プロンプトをコピーし、ChatGPT / Claude / Gemini へ貼り付け。
    - 返ってきた `SceneJSON (version: 2)` または `{ "ops": [...] }`（Markdown ```` ```json ```` 付き回答のまま可）を貼り付け、「🔍 検証・診断」「🚀 検証してシーンへ反映」で Pyodide AST 安全ゲートと日本語 Diff を確認して反映。
    - エラーや診断警告がある場合は「📋 修正依頼プロンプトをコピー」で 1 ターン自己修復ループが可能。
-2. **🔌 ローカル MCP**: `npm run mcp` コマンドコピー・Claude Desktop / Cursor / Antigravity 用設定 JSON コピー・接続・確認ゲート ON/OFF・全 24 ツール一覧・操作ログ。
-3. **📖 仕様書 & プリセット**: Core / 全パック+Assets の最新 Markdown 仕様書プレビュー、15 キャラプリセット即時配置、6 バイオーム × 4 時間帯ワールド読込。
+2. **🔌 ローカル MCP**: `npm run mcp` コマンドコピー・Claude Desktop / Cursor / Antigravity 用設定 JSON コピー・接続・確認ゲート ON/OFF・MCP ツール一覧・操作ログ。
+3. **📖 仕様書 & プリセット**: Core / 全パック+Assets の最新 Markdown 仕様書プレビュー、20 キャラプリセット即時配置、9 バイオーム × 4 時間帯ワールド読込。
 
 ## 3. 接続の安全性と開発体験
 
 - **127.0.0.1 / localhost 限定 WebSocket** + セッショントークン認証（Opt-in 接続。localhost 環境では `?mcpPort=4175&mcpToken=...` でのワンクリック接続にも対応し、トークンは即座に URL から除去）
-- **非ブロッキング確認モーダル**：確認待ち中も `get_scene_summary` / `validate_scene` / `capture_viewport` / `manage_levels(list)` 等の読み取りツールをブロックしません（確認 ON/OFF は `localStorage` に保存）
+- **非ブロッキング確認モーダル**：確認待ち中も `get_scene_summary` / `validate_scene` / `capture_viewport` / `sample_terrain_height` / `list_visual_presets` / `manage_levels(list)` 等の読み取りツールをブロックしません（確認 ON/OFF は `localStorage` に保存）
 - **HMR / リロード自動再接続**：同一タブの `sessionStorage` に接続情報を保持し、サーバー再起動や HMR リロード時に指数バックオフ（最大 12 回）で自動再接続します（「切断する」で即時破棄）
 
 ## 4. ヘッドレス CLI 検証（ブラウザ不要）
@@ -62,8 +65,8 @@ npm run verify:scene -- e2e/fixtures/verify-sample.scene.json --frames 40 --trac
 
 ## 5. 推奨 AI 制作ループ（1 プロンプト例）
 
-1. `get_ai_spec({ includePacks: ["core"] })` と `list_assets` / `list_character_presets` で仕様とアセットを確認
-2. `load_world_preset` または `apply_batch` で地形・キャラ（`characterPreset`）・UI・Python スクリプトを一括構築
+1. `get_ai_spec({ includePacks: ["core"] })` と `list_assets` / `list_character_presets` / `list_visual_presets` で仕様とアセットを確認
+2. `load_world_preset` / `scatter_on_terrain` または `apply_batch` で地形・キャラ（`characterPreset`）・UI・Python スクリプトを一括構築
 3. `validate_scene` で浮遊・重複・未接続トリガーを事前検出して修正
 4. `play_and_inspect`（`traceEvery` + `collisionSummary` + `inputs`）で実挙動を検証
 5. `capture_viewport` で俯瞰・横視点を確認し、問題があれば修正して `stop_play` で Edit へ戻す
