@@ -221,12 +221,137 @@ async function main() {
     const capRes = await waitForRpcId(4);
     assert.equal(capRes.result.content[0].type, 'image');
     assert.equal(capRes.result.content[0].data.length, 180000);
-    wsSock.destroy();
 
-    console.log('MCP bridge smoke test PASSED (27 tools, 401 token check, 403 origin check, 101 WS relay, fragmented PNG).');
+    // 6. MCP Resources & Prompts
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'resources/list' })}\n`);
+    const resList = await waitForRpcId(5);
+    assert.deepEqual(
+      resList.result.resources.map((r) => r.uri),
+      ['clarity://spec/core', 'clarity://spec/full', 'clarity://scene/summary']
+    );
+
+    child.stdin.write(
+      `${JSON.stringify({ jsonrpc: '2.0', id: 6, method: 'resources/read', params: { uri: 'clarity://spec/core' } })}\n`
+    );
+    const specRead = await waitForRpcId(6);
+    assert.match(specRead.result.contents[0].text, /Clarity Engine/);
+    assert.match(specRead.result.contents[0].text, /hyrule_field/);
+
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'prompts/list' })}\n`);
+    const promptList = await waitForRpcId(7);
+    assert.deepEqual(
+      promptList.result.prompts.map((p) => p.name),
+      ['build-3d-game', 'remix-current-scene', 'debug-and-repair-scene']
+    );
+
+    child.stdin.write(
+      `${JSON.stringify({
+        jsonrpc: '2.0',
+        id: 8,
+        method: 'prompts/get',
+        params: { name: 'build-3d-game', arguments: { goal: '恐竜アスレチック' } },
+      })}\n`
+    );
+    const promptGet = await waitForRpcId(8);
+    assert.match(promptGet.result.messages[0].content.text, /恐竜アスレチック/);
+    assert.match(promptGet.result.messages[0].content.text, /assertions/);
+
+    wsSock.destroy();
   } finally {
     child.stdin.end();
     child.kill();
+  }
+
+  // 7. Headless direct mode (--headless --scene) without browser/WebSocket
+  const headlessChild = spawn(
+    process.execPath,
+    [serverScript, '--headless', '--scene', 'e2e/fixtures/verify-sample.scene.json'],
+    { stdio: ['pipe', 'pipe', 'pipe'] }
+  );
+  const headlessLines = [];
+  let headlessBuf = '';
+  headlessChild.stdout.on('data', (chunk) => {
+    headlessBuf += String(chunk);
+    const parts = headlessBuf.split('\n');
+    headlessBuf = parts.pop() ?? '';
+    for (const p of parts) {
+      if (p.trim()) headlessLines.push(p.trim());
+    }
+  });
+  const waitHeadlessRpc = (targetId) =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`Headless RPC ${targetId} timeout`)), 15000);
+      const poll = setInterval(() => {
+        const hit = headlessLines.find((l) => {
+          try {
+            return JSON.parse(l).id === targetId;
+          } catch {
+            return false;
+          }
+        });
+        if (hit) {
+          clearInterval(poll);
+          clearTimeout(timer);
+          resolve(JSON.parse(hit));
+        }
+      }, 20);
+    });
+
+  try {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Headless MCP startup timeout')), 5000);
+      headlessChild.stderr.on('data', (chunk) => {
+        if (String(chunk).includes('Headless direct mode ready')) {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+      headlessChild.on('error', reject);
+    });
+
+    headlessChild.stdin.write(
+      `${JSON.stringify({ jsonrpc: '2.0', id: 101, method: 'resources/read', params: { uri: 'clarity://scene/summary' } })}\n`
+    );
+    const hSum = await waitHeadlessRpc(101);
+    assert.equal(JSON.parse(hSum.result.contents[0].text).entityCount, 3);
+
+    headlessChild.stdin.write(
+      `${JSON.stringify({
+        jsonrpc: '2.0',
+        id: 102,
+        method: 'tools/call',
+        params: {
+          name: 'play_and_inspect',
+          arguments: {
+            frames: 30,
+            stopAfter: true,
+            assertions: [
+              { target: 'var.booted', op: '==', expected: true },
+              { target: 'var.ticks', op: '==', expected: 30 },
+              { target: 'scriptErrors', op: '==', expected: 0 },
+            ],
+          },
+        },
+      })}\n`
+    );
+    const hPlay = await waitHeadlessRpc(102);
+    assert.equal(hPlay.result.isError, undefined);
+    const hPlayData = JSON.parse(hPlay.result.content[0].text);
+    assert.equal(hPlayData.assertionsPassed, true);
+    assert.equal(hPlayData.variables.ticks, 30);
+
+    headlessChild.stdin.write(
+      `${JSON.stringify({ jsonrpc: '2.0', id: 103, method: 'tools/call', params: { name: 'export_scene', arguments: {} } })}\n`
+    );
+    const hExp = await waitHeadlessRpc(103);
+    assert.equal(JSON.parse(hExp.result.content[0].text).scene.version, 2);
+
+    console.log(
+      'MCP bridge smoke test PASSED (27 tools, Resources/Prompts, 401/403/101 WS relay, fragmented PNG, headless direct mode).'
+    );
+  } finally {
+    headlessChild.stdin.end();
+    headlessChild.kill();
   }
 }
 

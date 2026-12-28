@@ -11,7 +11,7 @@ Clarity Engine は、外部 AI（MCP クライアント）が **仕様取得 →
 | 仕様・資産 | `list_character_presets` | Character Studio の全 20 プリセット（`blocky`/`heroic`/`chibi`/`beast`/`animal`）を検索 |
 | 仕様・資産 | `list_visual_presets` | 高品質プロシージャル 3D モデル（`renderable.visualPreset` 全 51 種）をカテゴリ検索 |
 | 取得・診断 | `get_scene_summary` | 軽量なシーン構造サマリー（`characterPreset` / `characterProportions` 含む） |
-| 取得・診断 | `validate_scene` | スキーマ + Python AST + 空間/ゲームプレイ診断（浮遊アイテム・重複配置・未接続トリガー・未初期化変数） |
+| 取得・診断 | `validate_scene` | スキーマ + Python AST 安全検証 + Python API 誤用（dict 属性アクセス・camelCase・未存在 ID/変数）+ 空間/地形めり込み/浮遊/到達可能性診断 |
 | 取得・診断 | `export_scene` | `SceneJSON (version: 2)` をそのまま取得 |
 | 取得・診断 | `get_entity` | 単一 Entity の詳細と Python スクリプト全文 |
 | 取得・診断 | `sample_terrain_height` | シーン内 `terrain3d` ハイトマップ地形から指定座標 `(x, z)` の地表高さ `y` と法線を取得（読み取り専用） |
@@ -28,10 +28,18 @@ Clarity Engine は、外部 AI（MCP クライアント）が **仕様取得 →
 | 編集 | `clear_scene` | Entity 一括消去（`all: true` で UI/変数/環境も初期化） |
 | 編集 | `load_sample` | 内蔵サンプル（例: `blocka-ocarina`, `blocka-odyssey`, `kart-grand-prix`, `br-battle-royale`）を直接読込 |
 | 編集 | `load_world_preset` | 内蔵 9 バイオーム × 4 時間帯のワールド地形プリセットを読込 |
-| 検証 | `play_and_inspect` | 仮想キー/軸注入、`traceEvery` 軌道、`collisionSummary`、HUD/変数/エラー取得 |
+| 検証 | `play_and_inspect` | 仮想キー/軸注入、`traceEvery` 軌道、`collisionSummary`、Goal Contract `assertions` 自動合否判定、HUD/変数/エラー取得 |
 | 検証 | `stop_play` | Edit モード（Play 前スナップショット）へ戻す |
 | 検証 | `capture_viewport` | 任意 `cameraPose` から 3D ビューポート撮影 |
 | 履歴 | `undo_last_action` | 直前操作を Undo |
+
+### MCP Resources & Prompts
+- **Resources**（`resources/list`, `resources/read`）:
+  - `clarity://spec/core`（最新 Core AI 仕様書 Markdown）
+  - `clarity://spec/full`（全パック AI 仕様書 Markdown）
+  - `clarity://scene/summary`（現在シーンの軽量サマリー JSON）
+- **Prompts**（`prompts/list`, `prompts/get`）:
+  - `build-3d-game` / `remix-current-scene` / `debug-and-repair-scene`
 
 ## 2. Web 版 AI 制作導線（`🤖 AIで作る` / Clarity AI Studio）
 
@@ -42,31 +50,33 @@ Clarity Engine は、外部 AI（MCP クライアント）が **仕様取得 →
    - 作りたいアイデアを入力して「新規ゲーム生成」または「現在のシーンを改造」プロンプトをコピーし、ChatGPT / Claude / Gemini へ貼り付け。
    - 返ってきた `SceneJSON (version: 2)` または `{ "ops": [...] }`（Markdown ```` ```json ```` 付き回答のまま可）を貼り付け、「🔍 検証・診断」「🚀 検証してシーンへ反映」で Pyodide AST 安全ゲートと日本語 Diff を確認して反映。
    - エラーや診断警告がある場合は「📋 修正依頼プロンプトをコピー」で 1 ターン自己修復ループが可能。
-2. **🔌 ローカル MCP**: `npm run mcp` コマンドコピー・Claude Desktop / Cursor / Antigravity 用設定 JSON コピー・接続・確認ゲート ON/OFF・MCP ツール一覧・操作ログ。
+2. **🔌 ローカル MCP**: `npm run mcp` コマンドコピー・Claude Desktop / Cursor / Antigravity 用設定 JSON コピー・接続・確認ゲート ON/OFF・全 27 ツール一覧（単一情報源 `AI_MCP_TOOL_CATALOG`）・操作ログ。
 3. **📖 仕様書 & プリセット**: Core / 全パック+Assets の最新 Markdown 仕様書プレビュー、20 キャラプリセット即時配置、9 バイオーム × 4 時間帯ワールド読込。
 
-## 3. 接続の安全性と開発体験
+## 3. 接続の安全性とヘッドレス直結モード
 
 - **127.0.0.1 / localhost 限定 WebSocket** + セッショントークン認証（Opt-in 接続。localhost 環境では `?mcpPort=4175&mcpToken=...` でのワンクリック接続にも対応し、トークンは即座に URL から除去）
+- **ヘッドレス直結モード（ブラウザ不要）**: `npm run mcp:headless`（または `--headless --scene <file.json>` / `CLARITY_MCP_HEADLESS=1`）で起動すると、WebSocket ポートを使わずに Node 上のヘッドレス `GameEngine` へ 27 ツールを直結実行でき、CLI エージェントや並列 CI からそのまま編集・Goal Contract 検証・`export_scene` が完結します（事前に `npm run build` が必要）。
 - **非ブロッキング確認モーダル**：確認待ち中も `get_scene_summary` / `validate_scene` / `capture_viewport` / `sample_terrain_height` / `list_visual_presets` / `manage_levels(list)` 等の読み取りツールをブロックしません（確認 ON/OFF は `localStorage` に保存）
 - **HMR / リロード自動再接続**：同一タブの `sessionStorage` に接続情報を保持し、サーバー再起動や HMR リロード時に指数バックオフ（最大 12 回）で自動再接続します（「切断する」で即時破棄）
 
-## 4. ヘッドレス CLI 検証（ブラウザ不要）
+## 4. ヘッドレス CLI 検証（ブラウザ不要・Goal Contract 対応）
 
 ```bash
 npm run build
-npm run verify:scene -- e2e/fixtures/verify-sample.scene.json --frames 40 --trace-every 10
+npm run verify:scene -- e2e/fixtures/sky-coin-dash.scene.json --frames 180 --trace-every 30 --inputs e2e/fixtures/sky-coin-dash.inputs.json
 ```
 
-- `--inputs <file.json>`：仮想キー/軸スケジュールを注入
-- `--skip-play`：スキーマ + AST + 空間診断のみ実行
+- `--inputs <file.json>`：仮想キー/軸スケジュール（および任意の `assertions` 配列）を注入
+- `--assertions <file.json>`：別ファイルから Goal Contract アサーション配列を追加注入
+- `--skip-play`：スキーマ + AST + Python API 誤用 + 空間/地形/到達可能性診断のみ実行
 - `--json`：機械可読 JSON で結果を出力
-- 終了コード：`0`（`valid && scriptErrors.length === 0`）/ `1`（検証失敗）
+- 終了コード：`0`（`valid && scriptErrors.length === 0 && assertionsPassed`）/ `1`（検証失敗）
 
 ## 5. 推奨 AI 制作ループ（1 プロンプト例）
 
-1. `get_ai_spec({ includePacks: ["core"] })` と `list_assets` / `list_character_presets` / `list_visual_presets` で仕様とアセットを確認
+1. `clarity://spec/core` リソースまたは `get_ai_spec({ includePacks: ["core"] })` と `list_assets` / `list_character_presets` / `list_visual_presets` で仕様とアセットを確認
 2. `load_world_preset` / `scatter_on_terrain` または `apply_batch` で地形・キャラ（`characterPreset`）・UI・Python スクリプトを一括構築
-3. `validate_scene` で浮遊・重複・未接続トリガーを事前検出して修正
-4. `play_and_inspect`（`traceEvery` + `collisionSummary` + `inputs`）で実挙動を検証
-5. `capture_viewport` で俯瞰・横視点を確認し、問題があれば修正して `stop_play` で Edit へ戻す
+3. `validate_scene` で Python API 誤用・浮遊・地形めり込み・到達不能ゴール・未接続トリガーを事前検出して修正
+4. `play_and_inspect`（`traceEvery` + `collisionSummary` + `inputs` + Goal Contract `assertions`）で実挙動と達成条件を自動検証
+5. ブラウザ接続時は `capture_viewport` で俯瞰・横視点を確認し、問題があれば修正して `stop_play` で Edit へ戻す

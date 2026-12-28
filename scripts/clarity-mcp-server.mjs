@@ -6,15 +6,20 @@
  * - Clarity Studio（ブラウザ / 将来の Tauri 版）とは 127.0.0.1 限定 WebSocket + ワンタイムトークンで通信
  *
  * 起動例:
- *   npm run mcp
+ *   npm run mcp                                         # ブラウザ/Tauri ブリッジモード (127.0.0.1:4175)
+ *   npm run mcp:headless                                # ブラウザ不要のヘッドレス直結モード
+ *   node scripts/clarity-mcp-server.mjs --headless --scene e2e/fixtures/verify-sample.scene.json
  *   node scripts/clarity-mcp-server.mjs --port 4175
  *
  * 環境変数:
- *   CLARITY_MCP_PORT  (デフォルト: 4175)
- *   CLARITY_MCP_TOKEN (未指定時は起動ごとにランダム生成し stderr へ出力)
+ *   CLARITY_MCP_PORT     (デフォルト: 4175)
+ *   CLARITY_MCP_TOKEN    (未指定時は起動ごとにランダム生成し stderr へ出力)
+ *   CLARITY_MCP_HEADLESS ("1" または "true" でヘッドレス直結モード)
  */
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 import readline from 'node:readline';
 
 const args = process.argv.slice(2);
@@ -23,7 +28,15 @@ function getArg(flag, fallback) {
   if (idx !== -1 && idx + 1 < args.length) return args[idx + 1];
   return fallback;
 }
+function hasFlag(flag) {
+  return args.includes(flag);
+}
 
+const HEADLESS =
+  hasFlag('--headless') ||
+  process.env.CLARITY_MCP_HEADLESS === '1' ||
+  process.env.CLARITY_MCP_HEADLESS === 'true';
+const INITIAL_SCENE_PATH = getArg('--scene', null);
 const PORT = Number(getArg('--port', process.env.CLARITY_MCP_PORT ?? '4175'));
 const HOST = '127.0.0.1';
 const TOKEN = String(
@@ -919,6 +932,268 @@ function writeRpc(payload) {
   process.stdout.write(`${JSON.stringify(payload)}\n`);
 }
 
+const MCP_RESOURCES = [
+  {
+    uri: 'clarity://spec/core',
+    name: 'Clarity AI Spec (Core)',
+    description:
+      'Clarity Engine の最新 Core AI 仕様書（SceneJSON v2・Core Behavior・20キャラ・51ビジュアル・9地形・Python 3.14 API・Goal Contract）。',
+    mimeType: 'text/markdown',
+  },
+  {
+    uri: 'clarity://spec/full',
+    name: 'Clarity AI Spec (All Packs)',
+    description: 'Core + Voxel + Royale 全パックを含む完全 AI 仕様書。',
+    mimeType: 'text/markdown',
+  },
+  {
+    uri: 'clarity://scene/summary',
+    name: 'Current Scene Summary',
+    description: '現在のシーンの軽量構造サマリー（JSON）。',
+    mimeType: 'application/json',
+  },
+];
+
+const MCP_PROMPTS = [
+  {
+    name: 'build-3d-game',
+    description:
+      'ゼロから 3D ゲームを構築し、静的診断・Goal Contract 付きプレイ検証・自己修復まで完結させるプロンプト。',
+    arguments: [
+      {
+        name: 'goal',
+        description: '作りたいゲームの内容（例: 夕焼け遺跡で恐竜から逃げながらコインを5枚集める3Dアクション）',
+        required: true,
+      },
+      {
+        name: 'genre',
+        description: '任意ジャンル補助（core / voxel / royale / openworld）',
+        required: false,
+      },
+    ],
+  },
+  {
+    name: 'remix-current-scene',
+    description: '現在のシーン要約を取得し、最小限の差分 apply_batch で安全に改造・検証するプロンプト。',
+    arguments: [
+      {
+        name: 'instruction',
+        description: '改造したい内容（例: 夜モードにして光るボス敵とHPバーを追加）',
+        required: true,
+      },
+    ],
+  },
+  {
+    name: 'debug-and-repair-scene',
+    description: '現在のシーンを validate_scene と play_and_inspect で自動診断し、エラーや不備を自己修復するプロンプト。',
+    arguments: [
+      {
+        name: 'symptom',
+        description: '気になっている症状（任意）',
+        required: false,
+      },
+    ],
+  },
+];
+
+let cachedEngineModule = null;
+let headlessEngine = null;
+
+async function getEngineModule() {
+  if (cachedEngineModule) return cachedEngineModule;
+  const distPath = path.resolve(process.cwd(), 'dist/index.mjs');
+  if (!fs.existsSync(distPath)) {
+    throw new Error(
+      'dist/index.mjs が見つかりません。先に "npm run build" を実行してください。'
+    );
+  }
+  cachedEngineModule = await import(distPath);
+  return cachedEngineModule;
+}
+
+function createHeadlessRenderer() {
+  return {
+    init: () => {},
+    render: () => {},
+    resize: () => {},
+    setCameraMode: () => {},
+    getCameraMode: () => '3d',
+    setCameraTarget: () => {},
+    setCameraPose: () => {},
+    getCameraYaw: () => 0,
+    setFpsActive: () => {},
+    focusOnEntity: () => {},
+    shakeCamera: () => {},
+    setBloomEnabled: () => {},
+    isBloomEnabled: () => false,
+    setDebugCollidersVisible: () => {},
+    isDebugCollidersVisible: () => false,
+    getRenderStats: () => ({ fps: 60, drawCalls: 0, triangles: 0, geometries: 0 }),
+    captureViewport: () => null,
+    setGizmoMode: () => {},
+    getGizmoMode: () => 'translate',
+    setSnap: () => {},
+    getSnap: () => null,
+    attachGizmo: () => {},
+    setSelectedEntityId: () => {},
+    setSelectedEntityIds: () => {},
+    dispose: () => {},
+  };
+}
+
+async function getHeadlessEngine() {
+  if (headlessEngine) return headlessEngine;
+  const mod = await getEngineModule();
+  class HeadlessMcpGame {
+    name = 'HeadlessMcpGame';
+    behaviors = new mod.BehaviorSystem();
+    init() {
+      this.behaviors.reset();
+    }
+    onRestart() {
+      this.behaviors.reset();
+    }
+    update(ctx, dt, collisions) {
+      this.behaviors.update(ctx, dt, collisions);
+    }
+  }
+  const engine = new mod.GameEngine({
+    container: {},
+    renderer: createHeadlessRenderer(),
+    physics: new mod.SimpleAABBPhysics(),
+    game: new HeadlessMcpGame(),
+  });
+  if (INITIAL_SCENE_PATH) {
+    const fullPath = path.resolve(process.cwd(), INITIAL_SCENE_PATH);
+    const raw = fs.readFileSync(fullPath, 'utf8');
+    engine.importSceneJSON(raw);
+    process.stderr.write(`[Clarity MCP] Headless initial scene loaded: ${INITIAL_SCENE_PATH}\n`);
+  }
+  headlessEngine = engine;
+  return headlessEngine;
+}
+
+async function executeHeadlessTool(toolName, toolArgs) {
+  const mod = await getEngineModule();
+  const engine = await getHeadlessEngine();
+  if (
+    toolName === 'set_entity_script' ||
+    toolName === 'apply_batch' ||
+    toolName === 'validate_scene' ||
+    toolName === 'play_and_inspect'
+  ) {
+    await mod.preloadPythonRuntime();
+  }
+  return mod.executeAIBridgeTool(engine, toolName, toolArgs ?? {});
+}
+
+async function dispatchToolCall(toolName, toolArgs) {
+  if (HEADLESS) {
+    return executeHeadlessTool(toolName, toolArgs);
+  }
+  return sendToolCallToEditor(toolName, toolArgs);
+}
+
+async function readResource(uri) {
+  if (uri === 'clarity://spec/core' || uri === 'clarity://spec/full') {
+    const includePacks = uri === 'clarity://spec/core' ? ['core'] : undefined;
+    try {
+      const mod = await getEngineModule();
+      const markdown = mod.generateAISpecMarkdown(includePacks ? { includePacks } : undefined);
+      return { uri, mimeType: 'text/markdown', text: markdown };
+    } catch (localErr) {
+      if (activeSocket && !activeSocket.destroyed && !HEADLESS) {
+        const res = await sendToolCallToEditor('get_ai_spec', includePacks ? { includePacks } : {});
+        if (res?.ok && res.data?.markdown) {
+          return { uri, mimeType: 'text/markdown', text: String(res.data.markdown) };
+        }
+      }
+      throw localErr;
+    }
+  }
+  if (uri === 'clarity://scene/summary') {
+    const res = await dispatchToolCall('get_scene_summary', {});
+    if (!res?.ok) {
+      throw new Error(res?.error ?? 'Failed to fetch scene summary.');
+    }
+    return {
+      uri,
+      mimeType: 'application/json',
+      text: JSON.stringify(res.data ?? {}, null, 2),
+    };
+  }
+  throw new Error(`Unknown resource URI: ${uri}`);
+}
+
+function buildPromptResult(name, promptArgs) {
+  const a = promptArgs ?? {};
+  if (name === 'build-3d-game') {
+    const goal = String(a.goal ?? 'コインを集めてゴールする3Dアクションゲーム');
+    const genre = a.genre ? `（ジャンル補助: ${String(a.genre)}）` : '';
+    const packs = a.genre === 'voxel' || a.genre === 'royale' ? `["core", "${String(a.genre)}"]` : '["core"]';
+    return {
+      description: 'ゼロから 3D ゲームを構築・検証・自己修復する標準ワークフロー',
+      messages: [
+        {
+          role: 'user',
+          content: {
+            type: 'text',
+            text:
+              `Clarity Engine の MCP ツールを使って、次の 3D ゲームを作成してください: ${goal}${genre}\n\n` +
+              `手順:\n` +
+              `1. get_ai_spec({ includePacks: ${packs} }) と list_character_presets / list_visual_presets で仕様とプリセットを確認する。\n` +
+              `2. clear_scene({ all: true }) または load_world_preset 後、apply_batch で地形・プレイヤー・ギミック・UI・Python 3.14 スクリプトを一括構築する（参照する Entity には明示 id を付与）。\n` +
+              `3. validate_scene({ checkPythonSafety: true }) を実行し、errors や diagnostics（Python API 誤用・浮遊・地形めり込み・到達不能ゴール等）が 0 件になるまで修正する。\n` +
+              `4. play_and_inspect に仮想入力 inputs と Goal Contract の assertions（score / var / entity 移動 / scriptErrors == 0 等）を渡して実プレイ検証し、assertionsPassed: true を確認する。\n` +
+              `5. ブラウザ接続時は capture_viewport で見た目を確認し、最後に stop_play で Edit モードへ戻す。`,
+          },
+        },
+      ],
+    };
+  }
+  if (name === 'remix-current-scene') {
+    const instruction = String(a.instruction ?? '現在のシーンを拡張してください');
+    return {
+      description: '既存シーンを最小差分で改造・検証するワークフロー',
+      messages: [
+        {
+          role: 'user',
+          content: {
+            type: 'text',
+            text:
+              `現在の Clarity シーンに対して次の改造を行ってください: ${instruction}\n\n` +
+              `手順:\n` +
+              `1. get_scene_summary で現在の構造を確認し、必要な Entity のみ get_entity で詳細を読む。\n` +
+              `2. 既存構造を壊さない最小限の apply_batch（1 Undo 単位）で変更を適用する。\n` +
+              `3. validate_scene({ checkPythonSafety: true }) と play_and_inspect（assertions 付き）で回帰がないことを確認する。`,
+          },
+        },
+      ],
+    };
+  }
+  if (name === 'debug-and-repair-scene') {
+    const symptom = a.symptom ? `\n報告されている症状: ${String(a.symptom)}` : '';
+    return {
+      description: '現在のシーンを診断・自己修復するワークフロー',
+      messages: [
+        {
+          role: 'user',
+          content: {
+            type: 'text',
+            text:
+              `現在の Clarity シーンの問題を診断し、自己修復してください。${symptom}\n\n` +
+              `手順:\n` +
+              `1. validate_scene({ checkPythonSafety: true }) でスキーマ・Python AST・API 誤用・空間/地形/到達可能性の診断を実行する。\n` +
+              `2. play_and_inspect({ frames: 60, traceEvery: 15, stopAfter: true }) で実行時エラー（scriptErrors / teacherAdvice）や挙動異常を確認する。\n` +
+              `3. 検出された問題を update_entity / set_entity_script / apply_batch で修正し、再度 validate_scene と play_and_inspect でエラー 0 件を確認する。`,
+          },
+        },
+      ],
+    };
+  }
+  return null;
+}
+
 async function handleRpcMessage(line) {
   const trimmed = line.trim();
   if (!trimmed) return;
@@ -938,7 +1213,7 @@ async function handleRpcMessage(line) {
       id,
       result: {
         protocolVersion: '2024-11-05',
-        capabilities: { tools: {} },
+        capabilities: { tools: {}, resources: {}, prompts: {} },
         serverInfo: { name: 'clarity-engine-mcp', version: '0.1.0' },
       },
     });
@@ -955,11 +1230,50 @@ async function handleRpcMessage(line) {
     return;
   }
 
+  if (method === 'resources/list') {
+    writeRpc({ jsonrpc: '2.0', id, result: { resources: MCP_RESOURCES } });
+    return;
+  }
+
+  if (method === 'resources/read') {
+    const uri = params?.uri;
+    try {
+      const content = await readResource(uri);
+      writeRpc({ jsonrpc: '2.0', id, result: { contents: [content] } });
+    } catch (err) {
+      writeRpc({
+        jsonrpc: '2.0',
+        id,
+        error: { code: -32602, message: err instanceof Error ? err.message : String(err) },
+      });
+    }
+    return;
+  }
+
+  if (method === 'prompts/list') {
+    writeRpc({ jsonrpc: '2.0', id, result: { prompts: MCP_PROMPTS } });
+    return;
+  }
+
+  if (method === 'prompts/get') {
+    const promptRes = buildPromptResult(params?.name, params?.arguments);
+    if (!promptRes) {
+      writeRpc({
+        jsonrpc: '2.0',
+        id,
+        error: { code: -32602, message: `Unknown prompt: ${String(params?.name ?? '')}` },
+      });
+      return;
+    }
+    writeRpc({ jsonrpc: '2.0', id, result: promptRes });
+    return;
+  }
+
   if (method === 'tools/call') {
     const toolName = params?.name;
     const toolArgs = params?.arguments ?? {};
     try {
-      const res = await sendToolCallToEditor(toolName, toolArgs);
+      const res = await dispatchToolCall(toolName, toolArgs);
       if (!res?.ok) {
         writeRpc({
           jsonrpc: '2.0',
@@ -1018,27 +1332,48 @@ server.on('error', (err) => {
   process.exit(1);
 });
 
-server.listen(PORT, HOST, () => {
-  const addr = server.address();
-  serverPort = typeof addr === 'object' && addr ? addr.port : PORT;
+if (HEADLESS) {
   process.stderr.write(
-    `[Clarity MCP] Listening on ws://${HOST}:${serverPort} (127.0.0.1 only)\n`
+    '[Clarity MCP] Headless direct mode ready (no browser required).\n'
   );
-  process.stderr.write(`[Clarity MCP] Session Token: ${TOKEN}\n`);
-  process.stderr.write(
-    `[Clarity MCP] Quick Connect Query (localhost only): ?mcpPort=${serverPort}&mcpToken=${TOKEN}\n`
-  );
-});
+} else {
+  server.listen(PORT, HOST, () => {
+    const addr = server.address();
+    serverPort = typeof addr === 'object' && addr ? addr.port : PORT;
+    process.stderr.write(
+      `[Clarity MCP] Listening on ws://${HOST}:${serverPort} (127.0.0.1 only)\n`
+    );
+    process.stderr.write(`[Clarity MCP] Session Token: ${TOKEN}\n`);
+    process.stderr.write(
+      `[Clarity MCP] Quick Connect Query (localhost only): ?mcpPort=${serverPort}&mcpToken=${TOKEN}\n`
+    );
+  });
+}
+
+function shutdown(reason) {
+  rejectAllPending(reason);
+  if (headlessEngine) {
+    try {
+      headlessEngine.dispose();
+    } catch {
+      // ignore
+    }
+    headlessEngine = null;
+  }
+  if (server.listening) {
+    server.close(() => process.exit(0));
+  } else {
+    process.exit(0);
+  }
+}
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 rl.on('line', (line) => {
   void handleRpcMessage(line);
 });
 rl.on('close', () => {
-  rejectAllPending('MCP stdin closed.');
-  server.close(() => process.exit(0));
+  shutdown('MCP stdin closed.');
 });
 process.on('SIGINT', () => {
-  rejectAllPending('SIGINT');
-  server.close(() => process.exit(0));
+  shutdown('SIGINT');
 });
