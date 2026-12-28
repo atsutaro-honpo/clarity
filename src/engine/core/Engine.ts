@@ -113,6 +113,7 @@ export interface EntityUpdatePatch {
   friction?: number;
   restitution?: number;
   lockRotations?: boolean;
+  components?: Record<string, EntityComponentData | null>;
 }
 
 export interface BulkEntityPatch {
@@ -1492,6 +1493,15 @@ export class GameEngine {
     if (patch.friction !== undefined) entity.friction = patch.friction;
     if (patch.restitution !== undefined) entity.restitution = patch.restitution;
     if (patch.lockRotations !== undefined) entity.lockRotations = patch.lockRotations;
+    if (patch.components && typeof patch.components === 'object') {
+      for (const [compKey, compVal] of Object.entries(patch.components)) {
+        if (compVal === null || compVal === undefined) {
+          delete entity.components[compKey];
+        } else {
+          entity.components[compKey] = structuredClone(compVal);
+        }
+      }
+    }
 
     entity.physicsDirty = true;
     this.physics.syncBodies?.(this.scene);

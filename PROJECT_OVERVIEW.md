@@ -171,7 +171,7 @@ src/
 │   │   ├── VisualPresetRegistry.ts       # 高精細 3D モデル基盤の汎用レジストリ（全 51 種・冒険/オカリナ/オデッセイ/レース/バトロワ共通）
 │   │   ├── VoxelTextures.ts              # プロシージャル 16×16 ピクセルアートのボクセル材質パックとホットバーアイコン生成
 │   │   └── WaterShader.ts                # GLSL リアル水面・滝シェーダー
-│   └── __tests__/                        # Vitest 39 ファイル / 213 テスト（コア・物理・描画・Pyodide・AI MCP・FPS/設定・編集操作・Ocarina/Odyssey・全11厳選サンプル検証）
+│   └── __tests__/                        # Vitest 40 ファイル / 218 テスト（コア・物理・描画・Pyodide/WebWorker・AI MCP・FPS/設定・編集操作・Ocarina/Odyssey・全11厳選サンプル検証）
 ├── games/                                # アプリ固有のゲームロジック & 体験コンテンツ
 │   ├── AssetCatalog.ts                   # 自然・建築・キャラ/敵・ギミック・レース・オカリナ/オデッセイ等の内蔵アセットカタログ（全 42 種）
 │   ├── BreakoutSampleGame.ts             # Custom Script + BehaviorSystem で構築した 3D ブロック崩し実装例
@@ -225,7 +225,7 @@ src/
 ### 3-2. 主要クラス・モジュールの責務
 - **`GameEngine`（`Engine.ts` + `EntityEditingOps.ts` + `ProjectLevelManager.ts`）**: 60Hz 固定ステップループ、Edit/Play 自動ロールバック、Undo/Redo（50件）、階層複製・クリップボード（レベル跨ぎ貼付対応）・グループ化・整列・均等配置・地形スナップ、マルチステージ、Prefab、変数、JSON v2/v1 入出力。
 - **`ThreeRenderer`（`ThreeRenderer.ts` + `EntityMeshFactory.ts` + `FpsWeaponRigView.ts` + `RendererEnvironmentSync.ts` + `VisualPresetInstancer.ts` + `StaticBatcher.ts`）**: 2D/3D/FPS カメラ、PointerLock＆右ドラッグ視点操作（感度・Y軸反転・FOV・肩越し視点）、高精細ビジュアルプリセット＆GPU インスタンシング、GLSL 空・水面・地形メッシュ、Gizmo/OrbitControls。
-- **`ScriptRuntime`（`ScriptRuntime.ts` + `script/pythonBootstrap.ts`）**: Pyodide（CPython 3.14 Wasm）遅延＆事前ロード実行基盤、コード単位 LRU キャッシュ、`clarity` 仮想モジュール、`sys.settrace` ラインデバッガ。
+- **`ScriptRuntime`（`ScriptRuntime.ts` + `script/pythonBootstrap.ts` + `script/PythonWorkerClient.ts` + `script/pyodideWorkerHandler.ts`）**: Pyodide（CPython 3.14 Wasm）遅延＆事前ロード実行基盤、コード単位 LRU キャッシュ、`clarity` 仮想モジュール、`sys.settrace` ラインデバッガ、および **Pyodide WebWorker 分離実行**（AST 検証オフロード＋Play モード任意 Worker 分離＋Watchdog タイムアウト強制終了＆自動再起動）。
 - **`SoundManager`（`SoundManager.ts`）**: Web Audio API プロシージャル効果音・3D 空間オーディオ・BGM シーケンサー（マスター / BGM / SE 独立音量制御）。
 
 ---
@@ -233,11 +233,11 @@ src/
 ## 4. 実装済み機能と、残っている今後の拡張余地
 
 ### 実装済み機能
-- **汎用コア＆パフォーマンス基盤**: 60Hz 固定ステップループ、Edit / Play 自動ロールバック、Undo/Redo（50件）、マルチステージ、Prefab、変数、`raycastScene`、`SplinePath`、`terrain3d` ハイトマップ地形、`VisualPresetRegistry`（全 51 種）＋`VisualPresetInstancer`（GPU インスタンシング）、静的ボクセル `InstancedMesh` 自動バッチング、`CharacterModel`（20 プリセット・5 体型）、`ScriptRuntime`（Pyodide CPython 3.14・事前ロード対応・全 23 種 Behavior プラグイン）。
-- **エディタ制作体験**: `Ctrl/Cmd+K` コマンドパレット＆オブジェクト高速検索、`Ctrl/Cmd+S` クイック保存、`Ctrl/Cmd+C/V` クリップボード（レベル跨ぎ＆親子構造維持）、`Ctrl/Cmd+G` グループ化、`Ctrl/Cmd+A` 全選択、`Q` スナップ切替、複数選択の **整列（Align X/Y/Z）＆均等配置（Distribute X/Y/Z）**、Inspector の **±90°回転／位置・回転・サイズ一発リセット**、ObjectBrowser の **インライン名前変更**、3 段階 UI モード、マイプロジェクト保存（サムネイル付き）、4 種専門スタジオ（Character / Object / VFX / Background）＋ AI Studio（Web AI ビルダー・4 種ブループリント・27 MCP ツール連携）。
+- **汎用コア＆パフォーマンス基盤**: 60Hz 固定ステップループ、Edit / Play 自動ロールバック、Undo/Redo（50件）、マルチステージ、Prefab、変数、`raycastScene`、`SplinePath`、`terrain3d` ハイトマップ地形、`VisualPresetRegistry`（全 51 種）＋`VisualPresetInstancer`（GPU インスタンシング）、静的ボクセル `InstancedMesh` 自動バッチング、`CharacterModel`（20 プリセット・5 体型）、`ScriptRuntime`（Pyodide CPython 3.14・WebWorker 分離＆Watchdog 保護対応・全 23 種 Behavior プラグイン）。
+- **エディタ制作体験**: `Ctrl/Cmd+K` コマンドパレット＆オブジェクト高速検索、`Ctrl/Cmd+S` クイック保存、`Ctrl/Cmd+C/V` クリップボード（レベル跨ぎ＆親子構造維持）、`Ctrl/Cmd+G` グループ化、`Ctrl/Cmd+A` 全選択、`Q` スナップ切替、複数選択の **整列（Align X/Y/Z）＆均等配置（Distribute X/Y/Z）**、Inspector の **±90°回転／位置・回転・サイズ一発リセット**、ObjectBrowser の **インライン名前変更**、3 段階 UI モード、マイプロジェクト保存（サムネイル付き）、4 種専門スタジオ（Character / Object / VFX / Background）＋ AI Studio（Web AI ビルダー・選択エンティティ限定リミックスガード・4 種ブループリント・27 MCP ツール連携・Pyodide WebWorker 切替）。
 - **操作性＆マルチデバイス対応**: FPS ポーズメニュー＆設定永続化（マウス感度・Y軸反転・FOV・BGM/SE 音量）、PointerLock 中ヒント自動非表示＆ホットバー回避、右ドラッグ視点の解除漏れガード、フォーカス喪失時のキー張り付き防止、モバイル／タブレット向け専用タッチ UI（Kart / BlockaCraft 剣対応 / Blocka Royale 武器・視点・建築モード対応）。
 - **ゲーム・サンプル（7 大ハイライト＋全 11 厳選サンプル）**: `Blocka Ocarina`（時のオカリナ風：Z注目・オカリナ演奏・時の扉・マスターソード・ゴーマ戦＆万魔殿）、`Blocka Odyssey`（オデッセイ風：3段ジャンプ・帽子投げ・カエル変身・2D 壁土管・パワームーン 6 個）、`BlockaCraft`（52×52 広大ボクセル谷・町・洞窟・要塞）、`Blocka Royale`（バトルバス降下・3武器・建築・ストーム・Bot 3体・肩越し視点）、`Blocka Kart GP`（12台・3周レース・ベストラップ記録）、`広大ハイランド恐竜探索`（360m `terrain3d` オープンワールド）、3D ブロック崩し、ほか全 11 サンプル（STEP 1〜3）。
-- **品質保証＆CI**: `npm run typecheck`（エラー 0 件）、`npm run lint`（`eslint src --max-warnings 0` 警告 0 件）、Vitest **39 ファイル / 213 テスト** 全 Pass、`npm run test:mcp`（27 ツール検証）、`npm run verify:scene`、`npm run build` / `npm run build:app`、GitHub Actions CI & Tauri v2 EXE ビルドワークフロー。
+- **品質保証＆CI**: `npm run typecheck`（エラー 0 件）、`npm run lint`（`eslint src --max-warnings 0` 警告 0 件）、Vitest **40 ファイル / 218 テスト** 全 Pass、`npm run test:mcp`（27 ツール・Resources/Prompts・ヘッドレス直結検証）、`npm run verify:scene`、`npm run eval:ai`（AI 生成ベンチマーク 6 ケース / 29 Goal Contracts）、`npm run build` / `npm run build:app`、GitHub Actions CI & Tauri v2 EXE ビルドワークフロー。
 
 ### 今後の拡張余地
 1. **単体 HTML 書き出し（`src/utils/exportHtml.ts`）のフル機能化**
@@ -246,5 +246,3 @@ src/
    - `ThreeRenderer.ts`（`EntityMeshFactory` / `FpsWeaponRigView` / `RendererEnvironmentSync` / `DebugVisuals` / `StaticBatcher` 分離済み）、`Engine.ts`（`EntityEditingOps` / `ProjectLevelManager` 分離済み）、`App.tsx`（`StudioModalsHost` 分離済み）に続き、`CharacterModel.ts`・`InspectorPanel.tsx`・`ScriptEditorModal.tsx`・`KartVisuals.ts` には今後の分割余地があります。
 3. **大容量アセットの外部ストレージ／クラウド同期**
    - 現在は IndexedDB / localStorage と Data URL によるローカル完結構成のため、大容量 `.glb` モデルやプロジェクトのクラウド共有には外部オブジェクトストレージ連携が拡張候補となります。
-4. **スクリプト実行の WebWorker サンドボックス隔離**
-   - 現在は Pyodide AST 安全チェックによる誤操作防止を実装済みですが、不特定多数のコードを完全隔離実行したい場合は WebWorker 化が今後の拡張候補となります。

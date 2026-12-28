@@ -4,7 +4,7 @@ import {
   normalizeCharacterAppearance,
   type CharacterAppearance,
 } from './CharacterModel';
-import type { SceneJSON } from './Scene';
+import type { SceneJSON, SerializedEntityV2 } from './Scene';
 import {
   generateAISpecMarkdown,
   type AISpecAssetEntry,
@@ -286,14 +286,175 @@ export function extractAIJsonPayload(
   };
 }
 
+export interface ScopedBatchViolation {
+  index: number;
+  op: string;
+  targetId?: string;
+  reason: string;
+}
+
+export interface ScopedBatchValidationOptions {
+  /** 変更を許可する Entity ID のリスト */
+  allowedEntityIds: readonly string[];
+  /** true のとき spawn_entities / scatter_on_terrain による新規 Entity 追加も許可 */
+  allowSpawn?: boolean;
+  /** true のとき delete_entity を許可（ただし allowedEntityIds 内に限る） */
+  allowDelete?: boolean;
+  /** true のとき set_environment / set_variables / set_ui_widget も許可 */
+  allowGlobals?: boolean;
+}
+
+export interface ScopedBatchValidationResult {
+  allowed: boolean;
+  violations: ScopedBatchViolation[];
+  touchedEntityIds: string[];
+}
+
+/**
+ * 選択エンティティ限定リミックス用ガード。
+ * AI が返した `{ "ops": [...] }` が指定 ID の範囲外やシーン全体破壊操作を含まないか検証する。
+ */
+export function validateScopedBatchOps(
+  ops: ReadonlyArray<Record<string, unknown>>,
+  options: ScopedBatchValidationOptions
+): ScopedBatchValidationResult {
+  const allowedSet = new Set(
+    options.allowedEntityIds
+      .map((id) => (typeof id === 'string' ? id.trim() : ''))
+      .filter((id) => id.length > 0)
+  );
+  const violations: ScopedBatchViolation[] = [];
+  const touched = new Set<string>();
+
+  if (ops.length === 0) {
+    violations.push({
+      index: 0,
+      op: '',
+      reason: 'ops 配列が空です。1 件以上のパッチ操作を指定してください。',
+    });
+    return { allowed: false, violations, touchedEntityIds: [] };
+  }
+
+  for (let i = 0; i < ops.length; i++) {
+    const entry = ops[i];
+    const op = typeof entry?.op === 'string' ? entry.op.trim() : '';
+
+    if (!op) {
+      violations.push({ index: i, op: '', reason: 'op フィールドが未指定です。' });
+      continue;
+    }
+
+    if (op === 'update' || op === 'update_entity' || op === 'set_script' || op === 'set_entity_script') {
+      const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+      if (!id) {
+        violations.push({
+          index: i,
+          op,
+          reason: `${op} に対象 id が指定されていません。`,
+        });
+        continue;
+      }
+      if (!allowedSet.has(id)) {
+        violations.push({
+          index: i,
+          op,
+          targetId: id,
+          reason: `選択範囲外の Entity "${id}" を変更しようとしています（許可対象: ${Array.from(allowedSet).join(', ') || 'なし'}）。`,
+        });
+        continue;
+      }
+      touched.add(id);
+      continue;
+    }
+
+    if (op === 'spawn' || op === 'spawn_entities' || op === 'scatter_on_terrain') {
+      if (!options.allowSpawn) {
+        violations.push({
+          index: i,
+          op,
+          reason: `「新規エンティティ追加を許可」が OFF のため ${op} はブロックされました。`,
+        });
+      }
+      continue;
+    }
+
+    if (op === 'delete' || op === 'delete_entity') {
+      if (!options.allowDelete) {
+        violations.push({
+          index: i,
+          op,
+          reason: '選択エンティティ限定モードでは delete / delete_entity は禁止されています。',
+        });
+        continue;
+      }
+      const ids: string[] = [];
+      if (typeof entry.id === 'string' && entry.id.trim()) ids.push(entry.id.trim());
+      if (Array.isArray(entry.ids)) {
+        for (const rawId of entry.ids) {
+          if (typeof rawId === 'string' && rawId.trim()) ids.push(rawId.trim());
+        }
+      }
+      const outOfScope = ids.filter((id) => !allowedSet.has(id));
+      if (ids.length === 0 || outOfScope.length > 0) {
+        violations.push({
+          index: i,
+          op,
+          targetId: outOfScope[0],
+          reason:
+            ids.length === 0
+              ? 'delete の対象 id が未指定です。'
+              : `選択範囲外の Entity "${outOfScope.join(', ')}" を削除しようとしています。`,
+        });
+      } else {
+        for (const id of ids) touched.add(id);
+      }
+      continue;
+    }
+
+    if (
+      op === 'set_environment' ||
+      op === 'set_variables' ||
+      op === 'set_ui' ||
+      op === 'set_ui_widget' ||
+      op === 'delete_ui' ||
+      op === 'delete_ui_widget'
+    ) {
+      if (!options.allowGlobals) {
+        violations.push({
+          index: i,
+          op,
+          reason: `シーン全体に影響する操作 "${op}" は選択エンティティ限定モードでは許可されていません。`,
+        });
+      }
+      continue;
+    }
+
+    violations.push({
+      index: i,
+      op,
+      reason: `シーン全体を変更する操作 "${op}" は選択エンティティ限定モードでは使用できません。`,
+    });
+  }
+
+  return {
+    allowed: violations.length === 0,
+    violations,
+    touchedEntityIds: Array.from(touched),
+  };
+}
+
 export interface WebAIBuilderPromptOptions {
   goalJa: string;
-  mode: 'new' | 'remix';
+  mode: 'new' | 'remix' | 'scoped_remix';
   includePacks: readonly BehaviorPackId[];
   includeAssets?: boolean;
   assets?: readonly AISpecAssetEntry[];
   worldPresets?: readonly AISpecWorldPresetEntry[];
   currentSummary?: SceneSummary;
+  /** scoped_remix モード時の対象エンティティ完全定義（選択エンティティ＋任意で子パーツ） */
+  targetEntities?: readonly SerializedEntityV2[];
+  /** scoped_remix モードで spawn / spawn_entities を許可するか */
+  allowSpawn?: boolean;
 }
 
 /**
@@ -307,6 +468,44 @@ export function buildWebAIBuilderPrompt(options: WebAIBuilderPromptOptions): str
     ...(options.includeAssets && options.assets ? { assets: options.assets } : {}),
     ...(options.worldPresets ? { worldPresets: options.worldPresets } : {}),
   });
+
+  if (options.mode === 'scoped_remix') {
+    const targets = options.targetEntities ?? [];
+    const allowedIds = targets.map((e) => e.id);
+    const allowedOpsText = options.allowSpawn
+      ? '`update` / `set_script`（対象 ID のみ）および必要に応じて `spawn`'
+      : '`update` および `set_script`（対象 ID のみ）';
+
+    const targetContext =
+      targets.length > 0
+        ? `\n## 改修対象エンティティ（厳密スコープ: ${allowedIds.map((id) => `\`${id}\``).join(', ')}）\n\`\`\`json\n${JSON.stringify(targets, null, 2)}\n\`\`\`\n`
+        : '';
+
+    const summaryContext = options.currentSummary
+      ? `\n## 周辺シーン要約（参照専用・これら他エンティティは変更禁止）\n\`\`\`json\n${JSON.stringify(options.currentSummary, null, 2)}\n\`\`\`\n`
+      : '';
+
+    return `あなたは Clarity Engine（Web 3D ゲームエンジン / Python 3.14 Pyodide 対応）の熟練ゲーム開発 AI です。
+既存シーンを壊さずに **選択エンティティ限定の部分リミックス** を行ってください。
+
+## 出力形式（厳守）
+- 必ず **\`{ "ops": [...] }\`（MCP apply_batch 互換の差分パッチ形式）だけ** を **1 つの \`\`\`json コードブロック** で出力してください。説明文や完全な SceneJSON は出力しないでください。
+- 許可される操作: ${allowedOpsText}
+- 許可される変更対象 ID: ${allowedIds.length > 0 ? allowedIds.map((id) => `\`${id}\``).join(', ') : '（選択中エンティティ）'}
+- \`clear\` / \`delete\` / \`load_world_preset\` / 他エンティティ ID の変更は禁止です（適用前にスコープガードでブロックされます）。
+
+## 改修リクエスト
+${goal}
+
+## 品質チェックポイント
+- 既存エンティティの座標・サイズ・他コンポーネントを不用意に壊さず、必要な差分だけを \`{"op":"update","id":"...","patch":{...}}\` または \`{"op":"set_script","id":"...","code":"..."}\` で記述する。
+- \`components.script\` を書く場合は Python 3.14（\`snake_case\` API・禁止 import なし・\`ctx.get_hud().get("phase")\` のように dict アクセスを使用）にする。
+- 見た目をキャラプリセットに変更する場合は \`patch.characterPreset\`（例: \`"heroic_knight"\`, \`"trex"\`, \`"kaiju_neon"\`）も利用可能。
+${targetContext}${summaryContext}
+---
+
+${spec}`;
+  }
 
   const formatInstruction =
     options.mode === 'remix'
@@ -342,17 +541,35 @@ export interface AISelfRepairPromptOptions {
     error: string;
     teacherAdvice?: { summaryJa: string; fixHintJa: string } | null;
   }>;
+  scopedViolations?: readonly ScopedBatchViolation[];
+  scopedTargetIds?: readonly string[];
+  allowSpawn?: boolean;
   currentSummary?: SceneSummary;
 }
 
 /**
- * 検証エラー・空間診断警告・Python 実行時エラーから、AI へそのまま貼って
+ * 検証エラー・空間診断警告・Python 実行時エラー・スコープ違反から、AI へそのまま貼って
  * 1 ターンで自己修復させるための修正依頼プロンプトを生成する。
  */
 export function buildAISelfRepairPrompt(options: AISelfRepairPromptOptions): string {
+  const isScoped = Boolean(options.scopedTargetIds && options.scopedTargetIds.length > 0);
   const lines: string[] = [
-    '以下の Clarity Engine シーン検証 / 実行エラーを修正した完全な `SceneJSON (version: 2)`（または `{ "ops": [...] }`）を **1 つの ```json コードブロックだけ** で出力してください。',
+    isScoped
+      ? `以下のエラー・スコープ違反を修正し、対象 ID（${options.scopedTargetIds!.map((id) => `\`${id}\``).join(', ')}）だけを変更する \`{ "ops": [...] }\` を **1 つの \`\`\`json コードブロックだけ** で出力してください。`
+      : '以下の Clarity Engine シーン検証 / 実行エラーを修正した完全な `SceneJSON (version: 2)`（または `{ "ops": [...] }`）を **1 つの ```json コードブロックだけ** で出力してください。',
   ];
+
+  if (options.scopedViolations && options.scopedViolations.length > 0) {
+    lines.push('\n## 選択エンティティ限定スコープ違反（必須修正）');
+    for (const v of options.scopedViolations) {
+      lines.push(`- \`ops[${v.index}]\` (${v.op || 'unknown'}${v.targetId ? ` -> ${v.targetId}` : ''}): ${v.reason}`);
+    }
+    if (isScoped) {
+      lines.push(
+        `- 許可された操作: \`update_entity\` / \`set_entity_script\`（対象 ID: ${options.scopedTargetIds!.join(', ')} のみ）${options.allowSpawn ? ' および `spawn_entities`' : ''}`
+      );
+    }
+  }
 
   const diag = options.diagnostics;
   if (diag && diag.errors.length > 0) {

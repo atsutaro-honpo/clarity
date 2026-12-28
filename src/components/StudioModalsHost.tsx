@@ -345,6 +345,8 @@ export const StudioModalsHost: React.FC<StudioModalsHostProps> = ({
             <AIStudioModal
               isMobile={isMobile}
               engineRef={engineRef}
+              selectedEntityId={snapshot.selectedEntityId}
+              selectedEntityIds={snapshot.selectedEntityIds}
               aiBridgeState={aiBridgeState}
               mcpRequireConfirm={mcpRequireConfirm}
               onConnectAIBridge={(url, token, requireConfirm) => {

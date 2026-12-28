@@ -1,0 +1,149 @@
+{
+  "version": 2,
+  "environment": {
+    "backgroundColor": "#020617",
+    "skyPreset": "night",
+    "bgmPreset": "dungeon",
+    "fogEnabled": true,
+    "fogColor": "#0f172a",
+    "fogNear": 35,
+    "fogFar": 130,
+    "ambientIntensity": 0.52
+  },
+  "entities": [
+    {
+      "id": "arena_floor",
+      "name": "Neon Arena Deck",
+      "tag": "terrain",
+      "transform": {
+        "x": 0,
+        "y": -0.5,
+        "z": 0,
+        "rotationX": 0,
+        "rotationY": 0,
+        "rotationZ": 0,
+        "scaleX": 1,
+        "scaleY": 1,
+        "scaleZ": 1,
+        "width": 56,
+        "height": 1,
+        "depth": 56
+      },
+      "renderable": {
+        "type": "box3d",
+        "color": "#1e293b",
+        "metalness": 0.35,
+        "roughness": 0.65
+      },
+      "vx": 0,
+      "vy": 0,
+      "vz": 0,
+      "gravityScale": 0,
+      "isStatic": true,
+      "isTrigger": false
+    },
+    {
+      "id": "beam_knight",
+      "name": "Beam Knight",
+      "tag": "player",
+      "characterPreset": "heroic_knight",
+      "transform": {
+        "x": 0,
+        "y": 0.9,
+        "z": 12,
+        "rotationX": 0,
+        "rotationY": 3.14159,
+        "rotationZ": 0,
+        "scaleX": 1,
+        "scaleY": 1,
+        "scaleZ": 1,
+        "width": 0.9,
+        "height": 1.8,
+        "depth": 0.75
+      },
+      "vx": 0,
+      "vy": 0,
+      "vz": 0,
+      "gravityScale": 1,
+      "isStatic": false,
+      "isTrigger": false,
+      "components": {
+        "playerControl": {
+          "mode": "3d",
+          "moveSpeed": 9.0,
+          "jumpForce": 12.6,
+          "flyMode": false
+        },
+        "script": {
+          "enabled": true,
+          "language": "python",
+          "code": "import math\nfrom clarity import apply_damage\n\ndef on_start(self, ctx, state):\n    state[\"cooldown\"] = 0.0\n    state[\"won\"] = False\n    ctx.set_variable(\"boss_hp\", 60)\n    ctx.set_variable(\"shots_hit\", 0)\n    ctx.set_hud({\"message\": \"Fキーでネオンビーム発射！\"})\n\ndef on_update(self, ctx, dt, collisions, state):\n    if state[\"cooldown\"] > 0.0:\n        state[\"cooldown\"] = max(0.0, state[\"cooldown\"] - dt)\n    boss = ctx.scene.find_one_by_tag(\"enemy\")\n    if boss is None:\n        ctx.set_variable(\"boss_hp\", 0)\n        if not state[\"won\"]:\n            state[\"won\"] = True\n            ctx.sound.play_clear()\n            ctx.set_hud({\"phase\": \"clear\", \"message\": \"ネオン怪獣を撃破！\"})\n        return\n    try:\n        hp = boss.components.health.hp\n    except Exception:\n        hp = 0\n    ctx.set_variable(\"boss_hp\", int(hp))\n    if ctx.input.was_pressed(\"KeyF\") and state[\"cooldown\"] <= 0.0:\n        state[\"cooldown\"] = 0.2\n        origin = {\"x\": self.transform.x, \"y\": self.transform.y + 0.5, \"z\": self.transform.z}\n        dx = boss.transform.x - origin[\"x\"]\n        dy = (boss.transform.y + 0.3) - origin[\"y\"]\n        dz = boss.transform.z - origin[\"z\"]\n        length = math.sqrt(dx * dx + dy * dy + dz * dz)\n        if length < 0.001:\n            return\n        direction = {\"x\": dx / length, \"y\": dy / length, \"z\": dz / length}\n        hit = ctx.raycast(origin, direction, {\"maxDistance\": 36.0, \"excludeIds\": [self.id]})\n        if hit is not None and hit.entity.tag == \"enemy\":\n            apply_damage(hit.entity, 20, \"player\", ctx)\n            ctx.set_variable(\"shots_hit\", int(ctx.get_variable(\"shots_hit\") or 0) + 1)\n            ctx.shake_camera(0.25, 0.14)\n"
+        }
+      }
+    },
+    {
+      "id": "kaiju_boss",
+      "name": "Neon Kaiju",
+      "tag": "enemy",
+      "characterPreset": "kaiju_neon",
+      "transform": {
+        "x": 0,
+        "y": 1.5,
+        "z": -8,
+        "rotationX": 0,
+        "rotationY": 0,
+        "rotationZ": 0,
+        "scaleX": 1,
+        "scaleY": 1,
+        "scaleZ": 1,
+        "width": 2.2,
+        "height": 3.0,
+        "depth": 2.4
+      },
+      "vx": 0,
+      "vy": 0,
+      "vz": 0,
+      "gravityScale": 1,
+      "isStatic": false,
+      "isTrigger": false,
+      "components": {
+        "health": {
+          "maxHp": 60,
+          "hp": 60,
+          "maxShield": 0,
+          "shield": 0,
+          "team": "enemy",
+          "invincibleTime": 0.1,
+          "destroyOnZero": true,
+          "onZeroEvent": "score+1000",
+          "damageParticle": "#22d3ee",
+          "showWorldHpBar": true
+        },
+        "patrol": {
+          "axis": "x",
+          "range": 6,
+          "speed": 2.4,
+          "dir": 1
+        }
+      }
+    }
+  ],
+  "variables": {
+    "boss_hp": 60,
+    "shots_hit": 0
+  },
+  "uiWidgets": [
+    {
+      "id": "kaiju_hp_bar",
+      "type": "bar",
+      "label": "Neon Kaiju HP",
+      "x": 50,
+      "y": 11,
+      "color": "#22d3ee",
+      "textColor": "#f8fafc",
+      "maxValue": 60,
+      "currentValue": 60,
+      "bindVariable": "boss_hp"
+    }
+  ]
+}

@@ -12,7 +12,13 @@ import {
 } from './CharacterModel';
 import type { RenderableType } from './Entity';
 import type { Scene, SceneJSON, SkyPreset, VariableValue } from './Scene';
-import { diagnosePythonApiUsage, validatePythonSafety } from './ScriptRuntime';
+import {
+  diagnosePythonApiUsage,
+  validatePythonSafety,
+  type PythonApiDiagnosticResult,
+  type PythonSafetyResult,
+} from './ScriptRuntime';
+import { analyzePythonScriptsBatchAsync } from './script/PythonWorkerClient';
 import {
   TERRAIN_BIOMES,
   isTerrainBiome,
@@ -43,6 +49,11 @@ export interface SceneValidationResult {
 export interface ValidateSceneOptions {
   /** Pyodide が準備完了している場合に Python AST 安全検証を実行する（デフォルト true） */
   checkPythonSafety?: boolean;
+  /** WebWorker 等で事前計算済みの Python AST 結果（コード文字列 → safety / apiDiag） */
+  precomputedPython?: ReadonlyMap<
+    string,
+    { safety: PythonSafetyResult; apiDiag: PythonApiDiagnosticResult }
+  >;
 }
 
 export interface AISpecWorldPresetEntry {
@@ -543,7 +554,9 @@ export function validateSceneJSON(
               });
             }
             if (typeof compData.code === 'string' && checkSafety && compData.code.trim().length > 0) {
-              const safety = validatePythonSafety(compData.code);
+              const safety =
+                options.precomputedPython?.get(compData.code)?.safety ??
+                validatePythonSafety(compData.code);
               if (!safety.checkedByAst) {
                 safetyCheckedByAst = false;
                 warnings.push({
@@ -990,7 +1003,9 @@ export function diagnoseScene(
     if (!scriptObj || scriptObj.enabled === false || typeof scriptObj.code !== 'string' || !scriptObj.code.trim()) {
       continue;
     }
-    const apiDiag = diagnosePythonApiUsage(scriptObj.code);
+    const apiDiag =
+      options.precomputedPython?.get(scriptObj.code)?.apiDiag ??
+      diagnosePythonApiUsage(scriptObj.code);
     if (!apiDiag.checkedByAst) continue;
     for (const cid of apiDiag.createdEntityIds) dynamicCreatedIds.add(cid);
     for (const vname of apiDiag.setVariables) scriptSetVars.add(vname);
@@ -1214,6 +1229,70 @@ export function diagnoseScene(
       playerCount,
     },
   };
+}
+
+/**
+ * Pyodide WebWorker（対応環境）で Python AST 安全検証・API 誤用診断を一括オフロード実行する
+ * 非同期版 diagnoseScene。UI スレッドをブロックせず AI 生成シーンを検証できる。
+ */
+export async function diagnoseSceneAsync(
+  sceneOrJson: Scene | SceneJSON | unknown,
+  options: ValidateSceneOptions & { timeoutMs?: number } = {}
+): Promise<SceneDiagnosticsResult> {
+  const isSceneObj =
+    typeof sceneOrJson === 'object' &&
+    sceneOrJson !== null &&
+    'toJSON' in sceneOrJson &&
+    typeof (sceneOrJson as { toJSON?: unknown }).toJSON === 'function';
+  const rawInput: unknown = isSceneObj
+    ? (sceneOrJson as Scene).toJSON()
+    : sceneOrJson;
+
+  const checkSafety = options.checkPythonSafety !== false;
+  const uniqueCodes = new Set<string>();
+  if (
+    checkSafety &&
+    typeof rawInput === 'object' &&
+    rawInput !== null &&
+    Array.isArray((rawInput as { entities?: unknown }).entities)
+  ) {
+    const ents = (rawInput as { entities: unknown[] }).entities;
+    for (const ent of ents) {
+      if (!ent || typeof ent !== 'object') continue;
+      const comps = (ent as { components?: unknown }).components;
+      if (!isPlainObject(comps)) continue;
+      const script = comps.script as { code?: unknown } | undefined;
+      if (script && typeof script.code === 'string' && script.code.trim().length > 0) {
+        uniqueCodes.add(script.code);
+      }
+    }
+  }
+
+  let precomputedPython:
+    | Map<string, { safety: PythonSafetyResult; apiDiag: PythonApiDiagnosticResult }>
+    | undefined;
+
+  if (uniqueCodes.size > 0) {
+    const items = Array.from(uniqueCodes).map((code, idx) => ({ key: String(idx), code }));
+    const analyzed = await analyzePythonScriptsBatchAsync(items, {
+      timeoutMs: options.timeoutMs,
+    });
+    precomputedPython = new Map();
+    for (let i = 0; i < items.length; i++) {
+      const entry = analyzed[i];
+      if (entry) {
+        precomputedPython.set(items[i].code, {
+          safety: entry.safety,
+          apiDiag: entry.apiDiag,
+        });
+      }
+    }
+  }
+
+  return diagnoseScene(rawInput, {
+    ...options,
+    ...(precomputedPython ? { precomputedPython } : {}),
+  });
 }
 
 export interface SceneEntitySummary {

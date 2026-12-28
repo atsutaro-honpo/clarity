@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AI_MCP_TOOL_CATALOG,
   CHARACTER_PRESETS,
@@ -7,18 +7,26 @@ import {
   type BehaviorPackId,
   type CharacterAppearance,
   type GameEngine,
+  type PythonWorkerStateSnapshot,
   type SceneDiagnosticsResult,
   type SceneDiffReport,
   type SceneJSON,
+  type ScopedBatchViolation,
+  type SerializedEntityV2,
   buildAISelfRepairPrompt,
   buildWebAIBuilderPrompt,
-  diagnoseScene,
+  diagnoseSceneAsync,
   diffScenes,
   executeAIBridgeTool,
   extractAIJsonPayload,
   generateAISpecMarkdown,
+  getPythonWorkerSnapshot,
   getSceneSummary,
-  preloadPythonRuntime,
+  onPythonWorkerStatusChange,
+  preloadPythonWorker,
+  serializeEntity,
+  setPythonWorkerPlayMode,
+  validateScopedBatchOps,
 } from '../engine';
 import { ASSET_CATALOG, getAssetById } from '../games/AssetCatalog';
 import {
@@ -31,9 +39,30 @@ import { AI_STUDIO_BLUEPRINTS, type AIStudioBlueprint } from './aiStudioPresets'
 
 type AIStudioTab = 'builder' | 'mcp' | 'spec';
 
+const SCOPED_REMIX_QUICK_CHIPS: ReadonlyArray<{ label: string; prompt: string }> = [
+  {
+    label: '✨ 見た目・色を豪華に',
+    prompt: 'このエンティティの見た目・色・マテリアルをより立体感と存在感のあるスタイルにアップグレードして',
+  },
+  {
+    label: '🐍 Python で浮遊/回転演出',
+    prompt: 'このエンティティに Python スクリプトを追加し、滑らかに上下浮遊しながらゆっくり回転させて',
+  },
+  {
+    label: '🦖 恐竜(trex)に差し替え',
+    prompt: 'このエンティティの見た目を characterPreset: "trex" に変更し、存在感のあるサイズに調整して',
+  },
+  {
+    label: '⚡ 移動・ジャンプを強化',
+    prompt: 'このエンティティの移動速度・ジャンプ力・当たり判定をキビキビ操作しやすい値に調整して',
+  },
+];
+
 export interface AIStudioModalProps {
   isMobile: boolean;
   engineRef: React.MutableRefObject<GameEngine | null>;
+  selectedEntityId?: string | null;
+  selectedEntityIds?: readonly string[];
   aiBridgeState: AIBridgeStateSnapshot;
   mcpRequireConfirm: boolean;
   onConnectAIBridge: (url: string, token: string, requireConfirm: boolean) => void;
@@ -92,6 +121,8 @@ function writeClipboardOrFallback(text: string, onDone: (ok: boolean) => void): 
 export const AIStudioModal: React.FC<AIStudioModalProps> = ({
   isMobile,
   engineRef,
+  selectedEntityId = null,
+  selectedEntityIds = [],
   aiBridgeState,
   mcpRequireConfirm,
   onConnectAIBridge,
@@ -108,13 +139,17 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
   const [ideaJa, setIdeaJa] = useState(
     '夕焼けの遺跡とオアシスがあり、恐竜(trex)から逃げながらコイン5枚を集めてゴールする 3D ゲームを作って'
   );
-  const [builderMode, setBuilderMode] = useState<'new' | 'remix'>('new');
+  const [builderMode, setBuilderMode] = useState<'new' | 'remix' | 'scoped_remix'>('new');
+  const [scopedEntityId, setScopedEntityId] = useState<string>(() => selectedEntityId ?? '');
+  const [scopedIncludeChildren, setScopedIncludeChildren] = useState(true);
+  const [scopedAllowSpawn, setScopedAllowSpawn] = useState(false);
   const [selectedPacks, setSelectedPacks] = useState<BehaviorPackId[]>(['core']);
   const [rawPaste, setRawPaste] = useState('');
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [statusKind, setStatusKind] = useState<'idle' | 'ok' | 'warn' | 'error'>('idle');
   const [lastDiagnostics, setLastDiagnostics] = useState<SceneDiagnosticsResult | null>(null);
+  const [lastScopedViolations, setLastScopedViolations] = useState<ScopedBatchViolation[] | null>(null);
   const [lastDiff, setLastDiff] = useState<SceneDiffReport | null>(null);
   const [appliedOnce, setAppliedOnce] = useState(false);
 
@@ -127,6 +162,17 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
   const [specFullPacks, setSpecFullPacks] = useState(false);
   const [selectedTimeOfDay, setSelectedTimeOfDay] = useState<TimeOfDayKey>('day');
   const [specStatus, setSpecStatus] = useState<string | null>(null);
+  const [workerSnap, setWorkerSnap] = useState<PythonWorkerStateSnapshot>(() =>
+    getPythonWorkerSnapshot()
+  );
+
+  useEffect(() => {
+    const unsub = onPythonWorkerStatusChange((next) => setWorkerSnap(next));
+    if (getPythonWorkerSnapshot().supported) {
+      void preloadPythonWorker();
+    }
+    return unsub;
+  }, []);
 
   const assetEntries = useMemo(
     () =>
@@ -199,8 +245,66 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
     }
   };
 
+  const sceneEntityList = engineRef.current ? engineRef.current.scene.getAll() : [];
+
+  const resolveScopedTargets = (): {
+    targetEntities: SerializedEntityV2[];
+    allowedEntityIds: string[];
+  } => {
+    const engine = engineRef.current;
+    if (!engine) return { targetEntities: [], allowedEntityIds: [] };
+
+    const rawRootIds: string[] = [];
+    if (scopedEntityId && engine.scene.has(scopedEntityId)) {
+      rawRootIds.push(scopedEntityId);
+    } else if (selectedEntityIds.length > 0) {
+      for (const sid of selectedEntityIds) {
+        if (engine.scene.has(sid)) rawRootIds.push(sid);
+      }
+    } else if (selectedEntityId && engine.scene.has(selectedEntityId)) {
+      rawRootIds.push(selectedEntityId);
+    }
+
+    if (rawRootIds.length === 0) {
+      return { targetEntities: [], allowedEntityIds: [] };
+    }
+
+    const collectedIds = new Set<string>();
+    const queue = [...rawRootIds];
+    while (queue.length > 0) {
+      const id = queue.shift()!;
+      if (collectedIds.has(id)) continue;
+      if (!engine.scene.has(id)) continue;
+      collectedIds.add(id);
+      if (scopedIncludeChildren) {
+        for (const child of engine.scene.getChildren(id)) {
+          if (!collectedIds.has(child.id)) {
+            queue.push(child.id);
+          }
+        }
+      }
+    }
+
+    const targetEntities: SerializedEntityV2[] = [];
+    for (const id of collectedIds) {
+      const ent = engine.scene.get(id);
+      if (ent) targetEntities.push(serializeEntity(ent));
+    }
+    return {
+      targetEntities,
+      allowedEntityIds: targetEntities.map((e) => e.id),
+    };
+  };
+
+  const scopedTargets = resolveScopedTargets();
+
   const handleCopyBuilderPrompt = (): void => {
     const engine = engineRef.current;
+    if (builderMode === 'scoped_remix' && scopedTargets.targetEntities.length === 0) {
+      setStatusKind('error');
+      setStatusMsg('選択エンティティ限定モードでは、対象エンティティを 1 つ以上選択してください。');
+      return;
+    }
     const prompt = buildWebAIBuilderPrompt({
       goalJa: ideaJa,
       mode: builderMode,
@@ -208,13 +312,24 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
       includeAssets: true,
       assets: assetEntries,
       worldPresets: worldPresetEntries,
-      currentSummary: builderMode === 'remix' && engine ? getSceneSummary(engine.scene) : undefined,
+      currentSummary:
+        (builderMode === 'remix' || builderMode === 'scoped_remix') && engine
+          ? getSceneSummary(engine.scene)
+          : undefined,
+      ...(builderMode === 'scoped_remix'
+        ? {
+            targetEntities: scopedTargets.targetEntities,
+            allowSpawn: scopedAllowSpawn,
+          }
+        : {}),
     });
     writeClipboardOrFallback(prompt, (ok) => {
       setStatusKind(ok ? 'ok' : 'warn');
       setStatusMsg(
         ok
-          ? '📋 AI プロンプトをコピーしました！ChatGPT / Claude / Gemini へ貼り付け、返ってきた JSON を下欄へ貼ってください。'
+          ? builderMode === 'scoped_remix'
+            ? `📋 選択エンティティ限定プロンプト（対象 ${scopedTargets.allowedEntityIds.length} 件）をコピーしました！返ってきた { "ops": [...] } を下欄へ貼ってください。`
+            : '📋 AI プロンプトをコピーしました！ChatGPT / Claude / Gemini へ貼り付け、返ってきた JSON を下欄へ貼ってください。'
           : 'クリップボードへの自動コピーが制限されたため、テキストを選択してコピーしてください。'
       );
     });
@@ -230,6 +345,7 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
     setStatusKind('ok');
     setStatusMsg(`「${bp.title}」の設計図を読み込みました。「🚀 検証してシーンへ反映」で即プレイできます！`);
     setLastDiagnostics(null);
+    setLastScopedViolations(null);
     setLastDiff(null);
   };
 
@@ -248,12 +364,12 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
     setStatusKind('idle');
     setStatusMsg(`「${bp.title}」を安全検証してシーンへ反映中...`);
     try {
-      await preloadPythonRuntime();
       if (engine.getSnapshot().mode === 'play') {
         engine.stopPlay();
       }
-      const report = diagnoseScene(bp.scene, { checkPythonSafety: true });
+      const report = await diagnoseSceneAsync(bp.scene, { checkPythonSafety: true });
       setLastDiagnostics(report);
+      setLastScopedViolations(null);
       if (!report.valid) {
         setStatusKind('error');
         setStatusMsg(`設計図の検証エラーが ${report.errors.length} 件見つかりました。`);
@@ -305,16 +421,62 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
       setStatusKind('error');
       setStatusMsg(extracted.error);
       setLastDiagnostics(null);
+      setLastScopedViolations(null);
       return;
     }
 
     setBusy(true);
     setStatusKind('idle');
-    setStatusMsg('Python 安全検証（Pyodide AST）とスキーマ診断を実行中...');
+    setStatusMsg('Python 安全検証（Pyodide WebWorker AST）とスキーマ診断を実行中...');
     try {
-      await preloadPythonRuntime();
+      if (builderMode === 'scoped_remix') {
+        if (scopedTargets.allowedEntityIds.length === 0) {
+          setLastDiagnostics(null);
+          setLastScopedViolations(null);
+          setStatusKind('error');
+          setStatusMsg('選択エンティティ限定モードでは、対象エンティティを選択してください。');
+          return;
+        }
+        if (extracted.payload.kind !== 'batch') {
+          setLastDiagnostics(null);
+          setLastScopedViolations([
+            {
+              index: 0,
+              op: 'import_scene',
+              reason:
+                '選択エンティティ限定モードでは SceneJSON 全体置換は禁止です。`{ "ops": [...] }` 形式で出力させてください。',
+            },
+          ]);
+          setStatusKind('error');
+          setStatusMsg(
+            '🛡️ スコープガード: SceneJSON 全体置換をブロックしました。修正依頼プロンプトで { "ops": [...] } に直せます。'
+          );
+          return;
+        }
+        const scopeCheck = validateScopedBatchOps(extracted.payload.ops, {
+          allowedEntityIds: scopedTargets.allowedEntityIds,
+          allowSpawn: scopedAllowSpawn,
+        });
+        setLastDiagnostics(null);
+        if (!scopeCheck.allowed) {
+          setLastScopedViolations(scopeCheck.violations);
+          setStatusKind('error');
+          setStatusMsg(
+            `🛡️ スコープガード違反が ${scopeCheck.violations.length} 件見つかりました（他エンティティやシーン全体への変更をブロック）。`
+          );
+          return;
+        }
+        setLastScopedViolations(null);
+        setStatusKind('ok');
+        setStatusMsg(
+          `✅ 選択エンティティ限定チェック OK！（${extracted.payload.ops.length} 件の差分パッチ / 対象: ${scopeCheck.touchedEntityIds.join(', ') || 'spawn'}）`
+        );
+        return;
+      }
+
+      setLastScopedViolations(null);
       if (extracted.payload.kind === 'scene') {
-        const report = diagnoseScene(extracted.payload.scene, { checkPythonSafety: true });
+        const report = await diagnoseSceneAsync(extracted.payload.scene, { checkPythonSafety: true });
         setLastDiagnostics(report);
         if (!report.valid) {
           setStatusKind('error');
@@ -353,21 +515,61 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
       setStatusKind('error');
       setStatusMsg(extracted.error);
       setLastDiagnostics(null);
+      setLastScopedViolations(null);
       return;
+    }
+
+    if (builderMode === 'scoped_remix') {
+      if (scopedTargets.allowedEntityIds.length === 0) {
+        setStatusKind('error');
+        setStatusMsg('選択エンティティ限定モードでは、対象エンティティを選択してください。');
+        return;
+      }
+      if (extracted.payload.kind !== 'batch') {
+        setLastDiagnostics(null);
+        setLastScopedViolations([
+          {
+            index: 0,
+            op: 'import_scene',
+            reason:
+              '選択エンティティ限定モードでは SceneJSON 全体置換は禁止です。`{ "ops": [...] }` 形式で出力させてください。',
+          },
+        ]);
+        setStatusKind('error');
+        setStatusMsg(
+          '🛡️ スコープガード: 既存シーン保護のため SceneJSON 全体置換を中止しました。'
+        );
+        return;
+      }
+      const scopeCheck = validateScopedBatchOps(extracted.payload.ops, {
+        allowedEntityIds: scopedTargets.allowedEntityIds,
+        allowSpawn: scopedAllowSpawn,
+      });
+      if (!scopeCheck.allowed) {
+        setLastDiagnostics(null);
+        setLastScopedViolations(scopeCheck.violations);
+        setStatusKind('error');
+        setStatusMsg(
+          `🛡️ スコープガード違反（${scopeCheck.violations.length} 件）のため反映を中止しました。下の修正依頼プロンプトで対象 ID のみに絞れます。`
+        );
+        return;
+      }
+      setLastScopedViolations(null);
+    } else {
+      setLastScopedViolations(null);
     }
 
     setBusy(true);
     setStatusKind('idle');
-    setStatusMsg('Pyodide 安全ゲートとシーン検証を実行中...');
+    setStatusMsg('Pyodide WebWorker 安全ゲートとシーン検証を実行中...');
     try {
-      await preloadPythonRuntime();
       if (engine.getSnapshot().mode === 'play') {
         engine.stopPlay();
       }
       const beforeSnap: SceneJSON = engine.scene.toJSON();
 
       if (extracted.payload.kind === 'scene') {
-        const report = diagnoseScene(extracted.payload.scene, { checkPythonSafety: true });
+        const report = await diagnoseSceneAsync(extracted.payload.scene, { checkPythonSafety: true });
         setLastDiagnostics(report);
         if (!report.valid) {
           setStatusKind('error');
@@ -405,12 +607,16 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
         }
         const afterSnap = engine.scene.toJSON();
         const diff = diffScenes(beforeSnap, afterSnap);
-        const report = diagnoseScene(engine.scene, { checkPythonSafety: true });
+        const report = await diagnoseSceneAsync(engine.scene, { checkPythonSafety: true });
         setLastDiagnostics(report);
         setLastDiff(diff);
         setAppliedOnce(true);
         setStatusKind('ok');
-        setStatusMsg(`🚀 バッチ操作 ${extracted.payload.ops.length} 件をアトミック反映しました！`);
+        setStatusMsg(
+          builderMode === 'scoped_remix'
+            ? `🎯 選択エンティティ限定パッチ ${extracted.payload.ops.length} 件を安全反映しました！（他エンティティ保護済み）`
+            : `🚀 バッチ操作 ${extracted.payload.ops.length} 件をアトミック反映しました！`
+        );
       }
     } finally {
       setBusy(false);
@@ -421,6 +627,10 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
     const engine = engineRef.current;
     const repair = buildAISelfRepairPrompt({
       diagnostics: lastDiagnostics ?? undefined,
+      scopedViolations: lastScopedViolations ?? undefined,
+      scopedTargetIds:
+        builderMode === 'scoped_remix' ? scopedTargets.allowedEntityIds : undefined,
+      allowSpawn: builderMode === 'scoped_remix' ? scopedAllowSpawn : undefined,
       currentSummary: engine ? getSceneSummary(engine.scene) : undefined,
     });
     writeClipboardOrFallback(repair, (ok) => {
@@ -600,6 +810,88 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
           </button>
         </div>
 
+        {/* Pyodide WebWorker Isolation Bar */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 8,
+            padding: isMobile ? '6px 10px' : '7px 18px',
+            borderBottom: '1px solid rgba(148, 163, 184, 0.14)',
+            background: 'rgba(15, 23, 42, 0.65)',
+            fontSize: 11,
+            color: '#cbd5e1',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+            <span style={{ fontWeight: 700, color: '#7dd3fc' }}>🧵 Pyodide WebWorker 分離:</span>
+            <span
+              style={{
+                padding: '1px 7px',
+                borderRadius: 999,
+                fontWeight: 700,
+                fontSize: 10.5,
+                background:
+                  workerSnap.status === 'ready'
+                    ? 'rgba(16, 185, 129, 0.2)'
+                    : workerSnap.status === 'loading'
+                      ? 'rgba(234, 179, 8, 0.2)'
+                      : workerSnap.status === 'error'
+                        ? 'rgba(239, 68, 68, 0.2)'
+                        : 'rgba(51, 65, 85, 0.6)',
+                color:
+                  workerSnap.status === 'ready'
+                    ? '#6ee7b7'
+                    : workerSnap.status === 'loading'
+                      ? '#fde047'
+                      : workerSnap.status === 'error'
+                        ? '#fca5a5'
+                        : '#cbd5e1',
+              }}
+            >
+              {workerSnap.status === 'ready'
+                ? '稼働中（AST検証オフロード有効）'
+                : workerSnap.status === 'loading'
+                  ? 'バックグラウンド読込中...'
+                  : workerSnap.status === 'idle'
+                    ? '待機中'
+                    : workerSnap.status === 'error'
+                      ? 'メインスレッドにフォールバック'
+                      : 'メインスレッド実行'}
+            </span>
+            {workerSnap.watchdogTerminations > 0 && (
+              <span style={{ color: '#fdba74', fontSize: 10.5 }}>
+                🛡️ Watchdog 保護発動: {workerSnap.watchdogTerminations} 回
+              </span>
+            )}
+          </div>
+          {workerSnap.supported && (
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 5,
+                cursor: 'pointer',
+                color: workerSnap.playModeEnabled ? '#86efac' : '#94a3b8',
+                fontWeight: 600,
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={workerSnap.playModeEnabled}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setPythonWorkerPlayMode(next);
+                  if (next) void preloadPythonWorker();
+                }}
+              />
+              Play 中の Python も Worker 分離（重いスクリプトでも描画を止めない）
+            </label>
+          )}
+        </div>
+
         {/* Scrollable Content */}
         <div
           style={{
@@ -757,14 +1049,166 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
                     >
                       現在のシーンを改造
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBuilderMode('scoped_remix');
+                        if (!scopedEntityId) {
+                          const fallback =
+                            selectedEntityId ||
+                            selectedEntityIds[0] ||
+                            sceneEntityList.find((e) => e.tag === 'player')?.id ||
+                            sceneEntityList[0]?.id ||
+                            '';
+                          if (fallback) setScopedEntityId(fallback);
+                        }
+                      }}
+                      style={{
+                        padding: '4px 9px',
+                        borderRadius: 7,
+                        border: `1px solid ${builderMode === 'scoped_remix' ? '#10b981' : '#334155'}`,
+                        background: builderMode === 'scoped_remix' ? '#065f46' : 'rgba(15, 23, 42, 0.8)',
+                        color: builderMode === 'scoped_remix' ? '#d1fae5' : '#94a3b8',
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      🎯 選択エンティティ限定
+                    </button>
                   </div>
                 </div>
+
+                {builderMode === 'scoped_remix' && (
+                  <div
+                    style={{
+                      marginBottom: 8,
+                      padding: '9px 10px',
+                      borderRadius: 9,
+                      border: '1px solid rgba(16, 185, 129, 0.4)',
+                      background: 'rgba(6, 78, 59, 0.22)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 7,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: 8,
+                      }}
+                    >
+                      <label
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          fontSize: 11.5,
+                          fontWeight: 700,
+                          color: '#a7f3d0',
+                          flex: '1 1 240px',
+                        }}
+                      >
+                        <span style={{ whiteSpace: 'nowrap' }}>🎯 改修対象:</span>
+                        <select
+                          aria-label="改修対象エンティティ"
+                          value={
+                            scopedEntityId && sceneEntityList.some((e) => e.id === scopedEntityId)
+                              ? scopedEntityId
+                              : selectedEntityId ?? ''
+                          }
+                          onChange={(e) => setScopedEntityId(e.target.value)}
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            padding: '5px 8px',
+                            borderRadius: 7,
+                            border: '1px solid rgba(52, 211, 153, 0.45)',
+                            background: 'rgba(2, 6, 23, 0.9)',
+                            color: '#f8fafc',
+                            fontSize: 11.5,
+                          }}
+                        >
+                          {sceneEntityList.length === 0 && (
+                            <option value="">（シーンにエンティティがありません）</option>
+                          )}
+                          {sceneEntityList.map((ent) => (
+                            <option key={ent.id} value={ent.id}>
+                              [{ent.tag}] {ent.name} ({ent.id})
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <span
+                        style={{
+                          fontSize: 10.5,
+                          fontWeight: 700,
+                          padding: '2px 8px',
+                          borderRadius: 999,
+                          background: 'rgba(16, 185, 129, 0.18)',
+                          border: '1px solid rgba(52, 211, 153, 0.45)',
+                          color: '#6ee7b7',
+                        }}
+                      >
+                        🛡️ 許可 ID: {scopedTargets.allowedEntityIds.length} 件（他エンティティ保護）
+                      </span>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', fontSize: 11, color: '#cbd5e1' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={scopedIncludeChildren}
+                          onChange={(e) => setScopedIncludeChildren(e.target.checked)}
+                        />
+                        子パーツも対象に含める
+                      </label>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={scopedAllowSpawn}
+                          onChange={(e) => setScopedAllowSpawn(e.target.checked)}
+                        />
+                        新規エンティティ追加 (spawn_entities) も許可
+                      </label>
+                    </div>
+
+                    <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                      {SCOPED_REMIX_QUICK_CHIPS.map((chip) => (
+                        <button
+                          key={chip.label}
+                          type="button"
+                          onClick={() => setIdeaJa(chip.prompt)}
+                          style={{
+                            padding: '3px 8px',
+                            borderRadius: 999,
+                            border: '1px solid rgba(52, 211, 153, 0.35)',
+                            background: 'rgba(15, 23, 42, 0.72)',
+                            color: '#a7f3d0',
+                            fontSize: 10.5,
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {chip.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 <textarea
                   value={ideaJa}
                   onChange={(e) => setIdeaJa(e.target.value)}
                   rows={2}
-                  placeholder="作りたいゲームや改造アイデアを日本語で入力..."
+                  placeholder={
+                    builderMode === 'scoped_remix'
+                      ? '選択エンティティへの局所改修アイデアを入力（例: 見た目を変えて Python で上下浮遊させて）...'
+                      : '作りたいゲームや改造アイデアを日本語で入力...'
+                  }
                   style={{
                     width: '100%',
                     boxSizing: 'border-box',
@@ -817,9 +1261,16 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
                   <button
                     type="button"
                     onClick={handleCopyBuilderPrompt}
-                    style={actionBtn('linear-gradient(135deg, #0284c7, #4f46e5)', '#38bdf8')}
+                    style={actionBtn(
+                      builderMode === 'scoped_remix'
+                        ? 'linear-gradient(135deg, #059669, #0284c7)'
+                        : 'linear-gradient(135deg, #0284c7, #4f46e5)',
+                      builderMode === 'scoped_remix' ? '#34d399' : '#38bdf8'
+                    )}
                   >
-                    📋 AI プロンプトをコピー
+                    {builderMode === 'scoped_remix'
+                      ? '📋 選択限定プロンプトをコピー'
+                      : '📋 AI プロンプトをコピー'}
                   </button>
                 </div>
               </div>
@@ -827,13 +1278,19 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
               {/* Step 2: Paste & Apply */}
               <div style={cardStyle}>
                 <div style={{ fontSize: 12.5, fontWeight: 700, color: '#e2e8f0', marginBottom: 6 }}>
-                  ② AI の回答（JSON または Markdown <code>```json</code>）を貼り付けて反映
+                  {builderMode === 'scoped_remix'
+                    ? '② AI の差分パッチ（{ "ops": [...] }）を貼り付けて安全反映'
+                    : '② AI の回答（JSON または Markdown ```json）を貼り付けて反映'}
                 </div>
                 <textarea
                   value={rawPaste}
                   onChange={(e) => setRawPaste(e.target.value)}
                   rows={isMobile ? 6 : 8}
-                  placeholder='{ "version": 2, "entities": [...] } または { "ops": [...] } や ```json ... ``` 付きの回答全文をそのまま貼り付け...'
+                  placeholder={
+                    builderMode === 'scoped_remix'
+                      ? '{ "ops": [ { "op": "update_entity", "id": "...", "patch": { ... } } ] } の差分パッチを貼り付け...'
+                      : '{ "version": 2, "entities": [...] } または { "ops": [...] } や ```json ... ``` 付きの回答全文をそのまま貼り付け...'
+                  }
                   style={{
                     width: '100%',
                     boxSizing: 'border-box',
@@ -870,7 +1327,9 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
                     onClick={() => void handleApplyPayload()}
                     style={actionBtn('linear-gradient(135deg, #059669, #0284c7)', '#34d399')}
                   >
-                    🚀 検証してシーンへ反映
+                    {builderMode === 'scoped_remix'
+                      ? '🎯 スコープ検証して安全反映'
+                      : '🚀 検証してシーンへ反映'}
                   </button>
                   {appliedOnce && (
                     <>
@@ -894,7 +1353,7 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
               </div>
 
               {/* Status / Diagnostics / Diff */}
-              {(statusMsg || lastDiagnostics || lastDiff) && (
+              {(statusMsg || lastDiagnostics || lastScopedViolations || lastDiff) && (
                 <div
                   style={{
                     ...cardStyle,
@@ -921,10 +1380,30 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
                               : statusKind === 'ok'
                                 ? '#86efac'
                                 : '#e2e8f0',
-                        marginBottom: lastDiagnostics || lastDiff ? 8 : 0,
+                        marginBottom:
+                          lastDiagnostics || lastScopedViolations || lastDiff ? 8 : 0,
                       }}
                     >
                       {statusMsg}
+                    </div>
+                  )}
+
+                  {lastScopedViolations && lastScopedViolations.length > 0 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginBottom: 8 }}>
+                      {lastScopedViolations.map((v, i) => (
+                        <div key={`sv-${i}`} style={{ fontSize: 11.5, color: '#fca5a5' }}>
+                          🛡️ [ops[{v.index}] {v.op || 'unknown'}] {v.reason}
+                        </div>
+                      ))}
+                      <div style={{ marginTop: 4 }}>
+                        <button
+                          type="button"
+                          onClick={handleCopyRepairPrompt}
+                          style={actionBtn('rgba(124, 45, 18, 0.8)', '#fb923c', '#ffedd5')}
+                        >
+                          📋 スコープ修正プロンプトをコピー
+                        </button>
+                      </div>
                     </div>
                   )}
 

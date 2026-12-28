@@ -47,9 +47,10 @@ Clarity Engine は、外部 AI（MCP クライアント）が **仕様取得 →
 
 1. **✨ Web AI ビルダー**:
    - 4 種の実行可能ブループリント（🦖 恐竜サバイバル遺跡 / 🐑 もこもこ牧場ダッシュ / ⚡ ネオン怪獣アリーナ / ⛰️ 広大ハイランド恐竜探索）を 1 クリックで読込＆即プレイ。
-   - 作りたいアイデアを入力して「新規ゲーム生成」または「現在のシーンを改造」プロンプトをコピーし、ChatGPT / Claude / Gemini へ貼り付け。
-   - 返ってきた `SceneJSON (version: 2)` または `{ "ops": [...] }`（Markdown ```` ```json ```` 付き回答のまま可）を貼り付け、「🔍 検証・診断」「🚀 検証してシーンへ反映」で Pyodide AST 安全ゲートと日本語 Diff を確認して反映。
-   - エラーや診断警告がある場合は「📋 修正依頼プロンプトをコピー」で 1 ターン自己修復ループが可能。
+   - 「新規ゲーム生成」「現在のシーンを改造」「**🎯 選択エンティティ限定**（既存シーンを壊さずに選択 Entity＋任意で子パーツだけを変更する `validateScopedBatchOps` スコープガード付き）」の 3 モードでプロンプトをコピーし、ChatGPT / Claude / Gemini へ貼り付け。
+   - 返ってきた `SceneJSON (version: 2)` または `{ "ops": [...] }`（短縮 op 名 `update` / `set_script` とフル MCP 名 `update_entity` / `set_entity_script` の双方対応・Markdown ```` ```json ```` 付き回答のまま可）を貼り付け、「🔍 検証・診断」「🚀 検証してシーンへ反映」で **Pyodide WebWorker AST 安全ゲート** と日本語 Diff を確認して反映。
+   - エラー・診断警告・スコープ違反がある場合は「📋 修正依頼プロンプトをコピー」で 1 ターン自己修復ループが可能。
+   - 上部バーの **🧵 Pyodide WebWorker 分離** により、AST 安全・API 診断を自動的に別スレッドへオフロードし、さらに Play モードの Python 実行も任意で Worker 分離（ウォッチドッグによるタイムアウト強制終了＆自動再起動付き）へ切り替えられます。
 2. **🔌 ローカル MCP**: `npm run mcp` コマンドコピー・Claude Desktop / Cursor / Antigravity 用設定 JSON コピー・接続・確認ゲート ON/OFF・全 27 ツール一覧（単一情報源 `AI_MCP_TOOL_CATALOG`）・操作ログ。
 3. **📖 仕様書 & プリセット**: Core / 全パック+Assets の最新 Markdown 仕様書プレビュー、20 キャラプリセット即時配置、9 バイオーム × 4 時間帯ワールド読込。
 
@@ -60,8 +61,9 @@ Clarity Engine は、外部 AI（MCP クライアント）が **仕様取得 →
 - **非ブロッキング確認モーダル**：確認待ち中も `get_scene_summary` / `validate_scene` / `capture_viewport` / `sample_terrain_height` / `list_visual_presets` / `manage_levels(list)` 等の読み取りツールをブロックしません（確認 ON/OFF は `localStorage` に保存）
 - **HMR / リロード自動再接続**：同一タブの `sessionStorage` に接続情報を保持し、サーバー再起動や HMR リロード時に指数バックオフ（最大 12 回）で自動再接続します（「切断する」で即時破棄）
 
-## 4. ヘッドレス CLI 検証（ブラウザ不要・Goal Contract 対応）
+## 4. ヘッドレス CLI 検証 & AI Eval 回帰ベンチマーク（ブラウザ不要）
 
+### 単一シーン検証（Goal Contract 対応）
 ```bash
 npm run build
 npm run verify:scene -- e2e/fixtures/sky-coin-dash.scene.json --frames 180 --trace-every 30 --inputs e2e/fixtures/sky-coin-dash.inputs.json
@@ -73,10 +75,20 @@ npm run verify:scene -- e2e/fixtures/sky-coin-dash.scene.json --frames 180 --tra
 - `--json`：機械可読 JSON で結果を出力
 - 終了コード：`0`（`valid && scriptErrors.length === 0 && assertionsPassed`）/ `1`（検証失敗）
 
+### AI 生成ベンチマーク（Eval 回帰スイート）
+```bash
+npm run build
+npm run eval:ai -- --min-pass-rate 100
+```
+
+- `e2e/evals/cases.json` の代表 6 ケース（プラットフォーマー / Python ライフサイクル / Raycast ボス戦 / `terrain3d` 探索 / 選択エンティティ限定リミックス / ネガティブ安全ガードレール回帰）をヘッドレス一括実行し、Goal Contract 合格率・Python 0 エラー率・所要時間を計測（GitHub Actions CI 組み込み済み）。
+- `--candidate <ai-scene.json> --case <caseId>` で外部 AI が生成した候補シーンをそのまま既存 Goal Contract に対して採点可能。
+- `--json` / `--out <report.json>` で機械可読レポートを保存可能。
+
 ## 5. 推奨 AI 制作ループ（1 プロンプト例）
 
 1. `clarity://spec/core` リソースまたは `get_ai_spec({ includePacks: ["core"] })` と `list_assets` / `list_character_presets` / `list_visual_presets` で仕様とアセットを確認
 2. `load_world_preset` / `scatter_on_terrain` または `apply_batch` で地形・キャラ（`characterPreset`）・UI・Python スクリプトを一括構築
-3. `validate_scene` で Python API 誤用・浮遊・地形めり込み・到達不能ゴール・未接続トリガーを事前検出して修正
+3. `validate_scene`（ブラウザ UI からは `diagnoseSceneAsync` で WebWorker オフロード）で Python API 誤用・浮遊・地形めり込み・到達不能ゴール・未接続トリガーを事前検出して修正
 4. `play_and_inspect`（`traceEvery` + `collisionSummary` + `inputs` + Goal Contract `assertions`）で実挙動と達成条件を自動検証
 5. ブラウザ接続時は `capture_viewport` で俯瞰・横視点を確認し、問題があれば修正して `stop_play` で Edit へ戻す

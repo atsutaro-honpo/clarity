@@ -188,14 +188,21 @@ function isMutatingToolCall(name: string, args: Record<string, unknown> = {}): b
 const VALID_PACK_IDS = new Set<BehaviorPackId>(ALL_BEHAVIOR_PACKS);
 const BATCH_OP_TO_TOOL: Record<string, string> = {
   clear: 'clear_scene',
+  clear_scene: 'clear_scene',
   spawn: 'spawn_entities',
+  spawn_entities: 'spawn_entities',
   scatter_on_terrain: 'scatter_on_terrain',
   update: 'update_entity',
+  update_entity: 'update_entity',
   delete: 'delete_entity',
+  delete_entity: 'delete_entity',
   set_script: 'set_entity_script',
+  set_entity_script: 'set_entity_script',
   set_variables: 'set_variables',
   set_ui: 'set_ui_widget',
+  set_ui_widget: 'set_ui_widget',
   delete_ui: 'delete_ui_widget',
+  delete_ui_widget: 'delete_ui_widget',
   set_environment: 'set_environment',
 };
 
@@ -1054,6 +1061,28 @@ export async function executeAIBridgeTool(
             ? patchObj.renderable
             : serialized.renderable;
 
+      const mergedComponents: Record<string, unknown> = {
+        ...(serialized.components ?? {}),
+      };
+      let patchHasScript = false;
+      if (
+        patchObj.components &&
+        typeof patchObj.components === 'object' &&
+        !Array.isArray(patchObj.components)
+      ) {
+        for (const [ck, cv] of Object.entries(patchObj.components as Record<string, unknown>)) {
+          if (cv === null || cv === undefined) {
+            delete mergedComponents[ck];
+          } else {
+            mergedComponents[ck] = cv;
+            if (ck === 'script') patchHasScript = true;
+          }
+        }
+      }
+      if (patchHasScript) {
+        await preloadPythonRuntime();
+      }
+
       const previewEntity: Record<string, unknown> = {
         ...serialized,
         ...patchObj,
@@ -1061,10 +1090,11 @@ export async function executeAIBridgeTool(
         parentId: undefined,
         transform: mergedTransform,
         renderable: mergedRenderable,
+        components: mergedComponents,
       };
       const patchCheck = validateSceneJSON(
         { version: 2, entities: [previewEntity] },
-        { checkPythonSafety: false }
+        { checkPythonSafety: patchHasScript }
       );
       if (!patchCheck.valid) {
         return {

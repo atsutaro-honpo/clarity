@@ -1,0 +1,218 @@
+{
+  "version": 2,
+  "environment": {
+    "backgroundColor": "#60a5fa",
+    "skyPreset": "day",
+    "bgmPreset": "hyrule_field",
+    "fogEnabled": true,
+    "fogColor": "#bae6fd",
+    "fogNear": 45,
+    "fogFar": 160,
+    "ambientIntensity": 0.85
+  },
+  "entities": [
+    {
+      "id": "eval_terrain",
+      "name": "Highland Terrain",
+      "tag": "terrain",
+      "transform": {
+        "x": 0,
+        "y": 0,
+        "z": 0,
+        "rotationX": 0,
+        "rotationY": 0,
+        "rotationZ": 0,
+        "scaleX": 1,
+        "scaleY": 1,
+        "scaleZ": 1,
+        "width": 80,
+        "height": 4,
+        "depth": 80
+      },
+      "renderable": {
+        "type": "terrain3d",
+        "color": "#4ade80",
+        "terrain": {
+          "seed": 42,
+          "amplitude": 0.6,
+          "frequency": 0.04,
+          "octaves": 2,
+          "segments": 32,
+          "flatCenterRadius": 18,
+          "biome": "grassland"
+        }
+      },
+      "vx": 0,
+      "vy": 0,
+      "vz": 0,
+      "gravityScale": 0,
+      "isStatic": true,
+      "isTrigger": false
+    },
+    {
+      "id": "explorer",
+      "name": "Highland Explorer",
+      "tag": "player",
+      "characterPreset": "street_runner",
+      "transform": {
+        "x": 0,
+        "y": 1.0,
+        "z": 10,
+        "rotationX": 0,
+        "rotationY": 3.14159,
+        "rotationZ": 0,
+        "scaleX": 1,
+        "scaleY": 1,
+        "scaleZ": 1,
+        "width": 0.9,
+        "height": 1.8,
+        "depth": 0.8
+      },
+      "vx": 0,
+      "vy": 0,
+      "vz": 0,
+      "gravityScale": 1,
+      "isStatic": false,
+      "isTrigger": false,
+      "components": {
+        "playerControl": {
+          "mode": "3d",
+          "moveSpeed": 9.0,
+          "jumpForce": 12.0,
+          "flyMode": false
+        },
+        "script": {
+          "enabled": true,
+          "language": "python",
+          "code": "def on_start(self, ctx, state):\n    ctx.set_variable(\"relics_found\", 0)\n    ctx.set_variable(\"initial_relics\", len(ctx.scene.find_by_tag(\"coin\")))\n\ndef on_update(self, ctx, dt, collisions, state):\n    total = int(ctx.get_variable(\"initial_relics\") or 0)\n    remaining = len(ctx.scene.find_by_tag(\"coin\"))\n    ctx.set_variable(\"relics_found\", max(0, total - remaining))\n"
+        }
+      }
+    },
+    {
+      "id": "relic_1",
+      "name": "Relic 1",
+      "tag": "coin",
+      "transform": {
+        "x": 0,
+        "y": 0.9,
+        "z": 5,
+        "rotationX": 0,
+        "rotationY": 0,
+        "rotationZ": 0,
+        "scaleX": 1,
+        "scaleY": 1,
+        "scaleZ": 1,
+        "width": 1.0,
+        "height": 1.0,
+        "depth": 1.0
+      },
+      "renderable": {
+        "type": "torus3d",
+        "color": "#facc15",
+        "emissive": "#eab308",
+        "emissiveIntensity": 0.4
+      },
+      "vx": 0,
+      "vy": 0,
+      "vz": 0,
+      "gravityScale": 0,
+      "isStatic": true,
+      "isTrigger": true,
+      "components": {
+        "collectible": {
+          "score": 100,
+          "destroyOnCollect": true
+        },
+        "spinner": {
+          "speedX": 0,
+          "speedY": 2.4,
+          "speedZ": 0
+        }
+      }
+    },
+    {
+      "id": "relic_2",
+      "name": "Relic 2",
+      "tag": "coin",
+      "transform": {
+        "x": 0,
+        "y": 0.9,
+        "z": 0,
+        "rotationX": 0,
+        "rotationY": 0,
+        "rotationZ": 0,
+        "scaleX": 1,
+        "scaleY": 1,
+        "scaleZ": 1,
+        "width": 1.0,
+        "height": 1.0,
+        "depth": 1.0
+      },
+      "renderable": {
+        "type": "torus3d",
+        "color": "#facc15",
+        "emissive": "#eab308",
+        "emissiveIntensity": 0.4
+      },
+      "vx": 0,
+      "vy": 0,
+      "vz": 0,
+      "gravityScale": 0,
+      "isStatic": true,
+      "isTrigger": true,
+      "components": {
+        "collectible": {
+          "score": 100,
+          "destroyOnCollect": true
+        },
+        "spinner": {
+          "speedX": 0,
+          "speedY": 2.4,
+          "speedZ": 0
+        }
+      }
+    },
+    {
+      "id": "eval_goal",
+      "name": "Summit Shrine",
+      "tag": "goal",
+      "transform": {
+        "x": 0,
+        "y": 1.2,
+        "z": -6,
+        "rotationX": 0,
+        "rotationY": 0,
+        "rotationZ": 0,
+        "scaleX": 1,
+        "scaleY": 1,
+        "scaleZ": 1,
+        "width": 2.4,
+        "height": 2.4,
+        "depth": 2.4
+      },
+      "renderable": {
+        "type": "box3d",
+        "color": "#10b981",
+        "emissive": "#10b981",
+        "emissiveIntensity": 0.6
+      },
+      "vx": 0,
+      "vy": 0,
+      "vz": 0,
+      "gravityScale": 0,
+      "isStatic": true,
+      "isTrigger": true,
+      "components": {
+        "goal": {
+          "requireAllCollectibles": true,
+          "bonusScore": 500,
+          "nextLevel": ""
+        }
+      }
+    }
+  ],
+  "variables": {
+    "relics_found": 0,
+    "initial_relics": 2
+  }
+}

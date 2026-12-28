@@ -363,6 +363,26 @@ export class InputManager {
     this.keysReleased.clear();
   }
 
+  getSnapshot(): {
+    downKeys: string[];
+    pressedKeys: string[];
+    releasedKeys: string[];
+    axes: Record<string, number>;
+  } {
+    const down = new Set<string>(this.physicalKeysDown);
+    for (const k of this.virtualKeysDown) down.add(k);
+    const axes: Record<string, number> = {};
+    for (const [k, v] of this.virtualAxes.entries()) {
+      axes[k] = v;
+    }
+    return {
+      downKeys: Array.from(down),
+      pressedKeys: Array.from(this.keysPressed),
+      releasedKeys: Array.from(this.keysReleased),
+      axes,
+    };
+  }
+
   reset(): void {
     this.physicalKeysDown.clear();
     this.virtualKeysDown.clear();

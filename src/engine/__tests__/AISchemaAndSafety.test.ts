@@ -19,6 +19,7 @@ import {
   serializeEntity,
   validatePythonSafety,
   validateSceneJSON,
+  validateScopedBatchOps,
   type IRenderer,
   type SceneJSON,
 } from '../index';
@@ -835,5 +836,71 @@ def on_update(self, ctx, dt, collisions, state):
     };
     const padDiag = diagnoseScene(withPadScene);
     expect(padDiag.diagnostics.some((d) => d.code === 'unreachable_goal')).toBe(false);
+  });
+
+  it('validates scoped entity remix ops and generates strict scoped_remix & repair prompts', () => {
+    const hero = serializeEntity(
+      createEntity({
+        id: 'hero_1',
+        name: 'Hero',
+        tag: 'player',
+        transform: { x: 0, y: 1, z: 0, width: 1, height: 1.8, depth: 1 },
+      })
+    );
+
+    const prompt = buildWebAIBuilderPrompt({
+      goalJa: '見た目を変えて浮遊させて',
+      mode: 'scoped_remix',
+      includePacks: ['core'],
+      targetEntities: [hero],
+      allowSpawn: false,
+    });
+    expect(prompt).toContain('選択エンティティ限定の部分リミックス');
+    expect(prompt).toContain('`hero_1`');
+    expect(prompt).toContain('{ "ops": [...] }');
+    expect(prompt).toContain('"name": "Hero"');
+
+    const okCheck = validateScopedBatchOps(
+      [
+        { op: 'update_entity', id: 'hero_1', patch: { characterPreset: 'trex' } },
+        {
+          op: 'set_entity_script',
+          id: 'hero_1',
+          code: 'def on_update(self, ctx, dt, collisions, state):\n    pass\n',
+        },
+      ],
+      { allowedEntityIds: ['hero_1'] }
+    );
+    expect(okCheck.allowed).toBe(true);
+    expect(okCheck.violations).toHaveLength(0);
+    expect(okCheck.touchedEntityIds).toEqual(['hero_1']);
+
+    const badCheck = validateScopedBatchOps(
+      [
+        { op: 'clear_scene', all: true },
+        { op: 'update_entity', id: 'ground_1', patch: { name: 'Hacked' } },
+        { op: 'spawn_entities', entities: [{ name: 'Extra' }] },
+        { op: 'delete_entity', id: 'hero_1' },
+        { op: 'set_environment', environment: { skyPreset: 'night' } },
+      ],
+      { allowedEntityIds: ['hero_1'], allowSpawn: false }
+    );
+    expect(badCheck.allowed).toBe(false);
+    expect(badCheck.violations).toHaveLength(5);
+
+    const spawnAllowed = validateScopedBatchOps(
+      [{ op: 'spawn_entities', entities: [{ name: 'ShieldOrb' }] }],
+      { allowedEntityIds: ['hero_1'], allowSpawn: true }
+    );
+    expect(spawnAllowed.allowed).toBe(true);
+
+    const repair = buildAISelfRepairPrompt({
+      scopedViolations: badCheck.violations,
+      scopedTargetIds: ['hero_1'],
+      allowSpawn: false,
+    });
+    expect(repair).toContain('選択エンティティ限定スコープ違反');
+    expect(repair).toContain('`hero_1`');
+    expect(repair).toContain('ground_1');
   });
 });

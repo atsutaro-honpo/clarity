@@ -54,3 +54,6 @@ jobs:
 
       - name: Headless scene verify (Sky Coin Dash showcase)
         run: npm run verify:scene -- e2e/fixtures/sky-coin-dash.scene.json --frames 180 --trace-every 30 --inputs e2e/fixtures/sky-coin-dash.inputs.json
+
+      - name: AI Eval regression suite
+        run: npm run eval:ai -- --min-pass-rate 100

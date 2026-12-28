@@ -161,6 +161,42 @@ export {
   type ScriptDebugStepResult,
 } from './core/ScriptRuntime';
 export {
+  PythonWorkerTimeoutError,
+  analyzePythonScriptsBatchAsync,
+  diagnosePythonApiUsageAsync,
+  getPythonWorkerSnapshot,
+  isPythonWorkerEnabled,
+  isPythonWorkerPlayModeEnabled,
+  onPythonWorkerStatusChange,
+  preloadPythonWorker,
+  registerPythonWorkerFactory,
+  resetPythonWorkerScripts,
+  setPythonWorkerEnabled,
+  setPythonWorkerIndexURL,
+  setPythonWorkerPlayMode,
+  stepScriptsInWorkerAsync,
+  terminatePythonWorker,
+  validatePythonSafetyAsync,
+  validatePythonSyntaxAsync,
+  type PythonWorkerLike,
+  type PythonWorkerStateSnapshot,
+  type PythonWorkerStatus,
+} from './core/script/PythonWorkerClient';
+export {
+  createPyodideWorkerSession,
+  type PyodideWorkerRuntimeSession,
+} from './core/script/pyodideWorkerHandler';
+export {
+  applyWorkerScriptResult,
+  buildWorkerWorldSnapshot,
+  type PythonWorkerRequest,
+  type PythonWorkerResponse,
+  type WorkerScriptAnalysisEntry,
+  type WorkerScriptAnalysisItem,
+  type WorkerScriptStepResult,
+  type WorkerWorldSnapshot,
+} from './core/script/pyodideWorkerProtocol';
+export {
   BEHAVIOR_PYTHON_EQUIVALENTS,
   ONE_LINE_CHALLENGES,
   analyzePythonCodeSmells,
@@ -179,6 +215,7 @@ export {
 export {
   DEFAULT_WORLD_PRESET_ENTRIES,
   diagnoseScene,
+  diagnoseSceneAsync,
   generateAISpecMarkdown,
   getSceneSummary,
   validateSceneJSON,
@@ -198,7 +235,11 @@ export {
   buildAISelfRepairPrompt,
   resolveCharacterPresetOnEntity,
   resolveCharacterPresetOnPatch,
+  validateScopedBatchOps,
   type ParsedAIPayload,
+  type ScopedBatchValidationOptions,
+  type ScopedBatchValidationResult,
+  type ScopedBatchViolation,
   type WebAIBuilderPromptOptions,
   type AISelfRepairPromptOptions,
 } from './core/aiPayload';

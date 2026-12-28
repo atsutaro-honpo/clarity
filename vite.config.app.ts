@@ -12,6 +12,9 @@ const tempRoot = procEnv?.TEMP || procEnv?.TMP || procEnv?.TMPDIR;
 export default defineConfig({
   base: './',
   plugins: [react()],
+  worker: {
+    format: 'es',
+  },
   ...(tempRoot ? { cacheDir: `${tempRoot}/clarity-engine-app-vite-cache` } : {}),
   build: {
     outDir: 'dist-app',

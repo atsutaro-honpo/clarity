@@ -1,0 +1,119 @@
+{
+  "version": 1,
+  "suiteName": "Clarity AI-Native Regression Benchmark",
+  "cases": [
+    {
+      "id": "sky_coin_dash",
+      "kind": "scene_play",
+      "category": "platformer_showcase",
+      "promptJa": "空中の足場とジャンプ台を進み、コイン6枚を回収してゴールへ向かう3Dプラットフォーマー",
+      "scenePath": "e2e/fixtures/sky-coin-dash.scene.json",
+      "inputsPath": "e2e/fixtures/sky-coin-dash.inputs.json",
+      "frames": 180,
+      "traceEvery": 30
+    },
+    {
+      "id": "verify_sample_python",
+      "kind": "scene_play",
+      "category": "python_lifecycle",
+      "promptJa": "Pythonスクリプトのon_start/on_updateで変数更新しつつ重力で地面に接地する最小シーン",
+      "scenePath": "e2e/fixtures/verify-sample.scene.json",
+      "frames": 45,
+      "traceEvery": 15,
+      "inputs": [],
+      "assertions": [
+        { "label": "on_start 初期化完了", "target": "var.booted", "op": "==", "expected": true },
+        { "label": "on_update フレーム進行", "target": "var.ticks", "op": ">=", "expected": 45 },
+        { "label": "プレイヤー接地", "target": "entity.verify_player.grounded", "op": "==", "expected": true },
+        { "label": "Pythonエラー0件", "target": "scriptErrors", "op": "==", "expected": 0 }
+      ]
+    },
+    {
+      "id": "kaiju_neon_boss",
+      "kind": "scene_play",
+      "category": "raycast_combat",
+      "promptJa": "夜のネオンアリーナでFキーのRaycastビームを当ててネオン怪獣ボスのHPを削り倒すボス戦",
+      "scenePath": "e2e/evals/fixtures/kaiju-neon-boss.scene.json",
+      "frames": 90,
+      "traceEvery": 30,
+      "inputs": [
+        { "key": "KeyF", "startFrame": 5, "endFrame": 7 },
+        { "key": "KeyF", "startFrame": 25, "endFrame": 27 },
+        { "key": "KeyF", "startFrame": 45, "endFrame": 47 }
+      ],
+      "assertions": [
+        { "label": "ビーム3回命中", "target": "var.shots_hit", "op": ">=", "expected": 3 },
+        { "label": "ボスHP0撃破", "target": "var.boss_hp", "op": "==", "expected": 0 },
+        { "label": "撃破クリア遷移", "target": "hud.phase", "op": "==", "expected": "clear" },
+        { "label": "撃破ボーナススコア", "target": "score", "op": ">=", "expected": 1000 },
+        { "label": "Pythonエラー0件", "target": "scriptErrors", "op": "==", "expected": 0 }
+      ]
+    },
+    {
+      "id": "terrain_relic_hunt",
+      "kind": "scene_play",
+      "category": "terrain3d_exploration",
+      "promptJa": "terrain3dハイトマップ地形上でレリック2個を回収してゴールに到達する探索ゲーム",
+      "scenePath": "e2e/evals/fixtures/terrain-relic-hunt.scene.json",
+      "frames": 150,
+      "traceEvery": 30,
+      "inputs": [
+        { "key": "KeyW", "startFrame": 0, "endFrame": 145 }
+      ],
+      "assertions": [
+        { "label": "レリック2個回収", "target": "var.relics_found", "op": "==", "expected": 2 },
+        { "label": "ゴール到達クリア", "target": "hud.phase", "op": "==", "expected": "clear" },
+        { "label": "合計スコア700以上", "target": "score", "op": ">=", "expected": 700 },
+        { "label": "プレイヤー移動距離8m以上", "target": "entity.explorer.distanceMoved", "op": ">=", "expected": 8 },
+        { "label": "Pythonエラー0件", "target": "scriptErrors", "op": "==", "expected": 0 }
+      ]
+    },
+    {
+      "id": "scoped_remix_patch",
+      "kind": "scoped_remix",
+      "category": "partial_remix_guard",
+      "promptJa": "既存シーンの verify_player だけを knight 化し、移動操作＋Pythonカウンタを追加してコインを取る",
+      "baseScenePath": "e2e/fixtures/verify-sample.scene.json",
+      "allowedEntityIds": ["verify_player"],
+      "allowSpawn": false,
+      "ops": [
+        {
+          "op": "update_entity",
+          "id": "verify_player",
+          "patch": {
+            "characterPreset": "heroic_knight",
+            "components": {
+              "playerControl": {
+                "mode": "3d",
+                "moveSpeed": 8.0,
+                "jumpForce": 10.0,
+                "flyMode": false
+              }
+            }
+          }
+        },
+        {
+          "op": "set_entity_script",
+          "id": "verify_player",
+          "code": "def on_start(self, ctx, state):\n    ctx.set_variable(\"remixed\", True)\n    state[\"ticks\"] = 0\n\ndef on_update(self, ctx, dt, collisions, state):\n    state[\"ticks\"] += 1\n    ctx.set_variable(\"dash_ticks\", state[\"ticks\"])\n"
+        }
+      ],
+      "frames": 60,
+      "inputs": [
+        { "key": "KeyW", "startFrame": 0, "endFrame": 55 }
+      ],
+      "assertions": [
+        { "label": "リミックス変数反映", "target": "var.remixed", "op": "==", "expected": true },
+        { "label": "Python更新継続", "target": "var.dash_ticks", "op": ">=", "expected": 30 },
+        { "label": "コイン獲得スコア", "target": "score", "op": ">=", "expected": 100 },
+        { "label": "Pythonエラー0件", "target": "scriptErrors", "op": "==", "expected": 0 }
+      ]
+    },
+    {
+      "id": "negative_guardrails",
+      "kind": "negative_guardrails",
+      "category": "safety_and_diagnostics",
+      "promptJa": "危険コード・Python API誤用・地形埋没・到達不能ゴール・スコープ違反を確実に検出する回帰テスト"
+    }
+  ]
+}
