@@ -2,7 +2,12 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
 import App from './App';
-import { registerPythonWorkerFactory, type PythonWorkerLike } from './engine';
+import {
+  isPythonWorkerPlayModeEnabled,
+  preloadPythonWorker,
+  registerPythonWorkerFactory,
+  type PythonWorkerLike,
+} from './engine';
 
 if (typeof Worker !== 'undefined') {
   registerPythonWorkerFactory(
@@ -11,6 +16,11 @@ if (typeof Worker !== 'undefined') {
         type: 'module',
       }) as unknown as PythonWorkerLike
   );
+  if (isPythonWorkerPlayModeEnabled()) {
+    window.setTimeout(() => {
+      void preloadPythonWorker().catch(() => {});
+    }, 1200);
+  }
 }
 
 createRoot(document.getElementById('root')!).render(

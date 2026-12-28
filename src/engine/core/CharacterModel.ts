@@ -1,11 +1,14 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { applyCelShadingToRig, buildAnimeCharacterRig } from './AnimeCharacterBuilder';
 
 export type CharacterFaceStyle =
   | 'smile'
   | 'determined'
   | 'cute'
+  | 'anime_sparkle'
+  | 'anime_pout'
   | 'visor'
   | 'cyclops'
   | 'cat'
@@ -13,6 +16,7 @@ export type CharacterFaceStyle =
 
 export type CharacterHatStyle =
   | 'none'
+  | 'halo'
   | 'cap'
   | 'back_cap'
   | 'helmet'
@@ -38,11 +42,12 @@ export interface CharacterActionPose {
   recoil?: number;
 }
 
-export type CharacterProportions = 'blocky' | 'heroic' | 'chibi' | 'beast' | 'animal';
+export type CharacterProportions = 'blocky' | 'heroic' | 'chibi' | 'anime' | 'beast' | 'animal';
 
 export interface CharacterAppearance {
   presetId?: string;
   proportions?: CharacterProportions;
+  celShading?: boolean;
   skinColor: string;
   shirtColor: string;
   pantsColor: string;
@@ -85,6 +90,7 @@ export interface CharacterRig {
 export const DEFAULT_CHARACTER_APPEARANCE: CharacterAppearance = {
   presetId: 'hero',
   proportions: 'blocky',
+  celShading: true,
   skinColor: '#fbbf8f',
   shirtColor: '#2563eb',
   pantsColor: '#1e293b',
@@ -100,7 +106,7 @@ export const DEFAULT_CHARACTER_APPEARANCE: CharacterAppearance = {
   limbLength: 1.0,
 };
 
-export const CHARACTER_PRESETS: readonly CharacterPreset[] = [
+const RAW_CHARACTER_PRESETS: readonly CharacterPreset[] = [
   {
     id: 'hero',
     label: '冒険ヒーロー',
@@ -540,7 +546,87 @@ export const CHARACTER_PRESETS: readonly CharacterPreset[] = [
       limbLength: 1.08,
     },
   },
+  {
+    id: 'anime_guide',
+    label: '星屑の案内人',
+    emoji: '✨',
+    description: 'セル陰影・輪郭線・星空マント・浮遊ヘイローのアニメ調キャラクター',
+    appearance: {
+      presetId: 'anime_guide',
+      proportions: 'anime',
+      celShading: true,
+      skinColor: '#ffe4d4',
+      shirtColor: '#f8fafc',
+      pantsColor: '#e2e8f0',
+      shoeColor: '#f8fafc',
+      accentColor: '#e2a46f',
+      hairColor: '#f1f5f9',
+      eyeColor: '#3b4378',
+      faceStyle: 'anime_sparkle',
+      hatStyle: 'halo',
+      accessory: 'cape',
+      headScale: 1.0,
+      bodyWidth: 1.0,
+      limbLength: 1.0,
+    },
+  },
+  {
+    id: 'anime_pout_fairy',
+    label: 'ジト目ナビ',
+    emoji: '😒',
+    description: 'むすっとしたジト目表情とふわっと広がる毛束のアニメ調キャラ',
+    appearance: {
+      presetId: 'anime_pout_fairy',
+      proportions: 'anime',
+      celShading: true,
+      skinColor: '#ffe3d5',
+      shirtColor: '#f8fafc',
+      pantsColor: '#dde4f2',
+      shoeColor: '#f1f5f9',
+      accentColor: '#d99668',
+      hairColor: '#ececf6',
+      eyeColor: '#4c3a75',
+      faceStyle: 'anime_pout',
+      hatStyle: 'none',
+      accessory: 'cape',
+      headScale: 1.02,
+      bodyWidth: 0.98,
+      limbLength: 1.0,
+    },
+  },
+  {
+    id: 'anime_knight',
+    label: 'アニメ剣士',
+    emoji: '🌟',
+    description: 'トゥーン輪郭線と鮮やかな瞳・剣＆盾を備えたアニメ調バトル主人公',
+    appearance: {
+      presetId: 'anime_knight',
+      proportions: 'anime',
+      celShading: true,
+      skinColor: '#ffdfc9',
+      shirtColor: '#2563eb',
+      pantsColor: '#1e293b',
+      shoeColor: '#475569',
+      accentColor: '#f59e0b',
+      hairColor: '#38bdf8',
+      eyeColor: '#d97706',
+      faceStyle: 'determined',
+      hatStyle: 'none',
+      accessory: 'sword_shield',
+      headScale: 0.98,
+      bodyWidth: 1.02,
+      limbLength: 1.04,
+    },
+  },
 ];
+
+export const CHARACTER_PRESETS: readonly CharacterPreset[] = RAW_CHARACTER_PRESETS.map((preset) => ({
+  ...preset,
+  appearance: {
+    ...preset.appearance,
+    celShading: preset.appearance.celShading ?? true,
+  },
+}));
 
 function clampNum(v: unknown, min: number, max: number, fallback: number): number {
   const n = typeof v === 'number' && Number.isFinite(v) ? v : fallback;
@@ -556,14 +642,18 @@ export function normalizeCharacterAppearance(
       ? 'heroic'
       : input?.proportions === 'chibi'
         ? 'chibi'
-        : input?.proportions === 'beast'
-          ? 'beast'
-          : input?.proportions === 'animal'
-            ? 'animal'
-            : 'blocky';
+        : input?.proportions === 'anime'
+          ? 'anime'
+          : input?.proportions === 'beast'
+            ? 'beast'
+            : input?.proportions === 'animal'
+              ? 'animal'
+              : 'blocky';
+  const celShading = typeof input?.celShading === 'boolean' ? input.celShading : true;
   return {
     presetId: input?.presetId ?? base.presetId,
     proportions,
+    celShading,
     skinColor: input?.skinColor || base.skinColor,
     shirtColor: input?.shirtColor || base.shirtColor,
     pantsColor: input?.pantsColor || base.pantsColor,
@@ -586,14 +676,17 @@ export function createRandomCharacterAppearance(): CharacterAppearance {
   const pants = ['#1e293b', '#334155', '#1e3a8a', '#7c2d12', '#3f6212', '#4c1d95'];
   const accents = ['#facc15', '#38bdf8', '#f472b6', '#4ade80', '#fb923c', '#f8fafc'];
   const hairs = ['#451a03', '#111827', '#eab308', '#dc2626', '#f8fafc', '#0284c7'];
-  const faces: CharacterFaceStyle[] = ['smile', 'determined', 'cute', 'visor', 'cyclops', 'cat'];
-  const hats: CharacterHatStyle[] = ['none', 'cap', 'helmet', 'crown', 'ears', 'antenna', 'wizard'];
+  const faces: CharacterFaceStyle[] = ['smile', 'determined', 'cute', 'anime_sparkle', 'anime_pout', 'visor', 'cyclops', 'cat'];
+  const hats: CharacterHatStyle[] = ['none', 'halo', 'cap', 'helmet', 'crown', 'ears', 'antenna', 'wizard'];
   const accs: CharacterAccessoryStyle[] = ['none', 'cape', 'backpack', 'sword', 'wings'];
   const pick = <T,>(arr: readonly T[]): T => arr[Math.floor(Math.random() * arr.length)];
+  const r = Math.random();
+  const proportions: CharacterProportions = r < 0.4 ? 'anime' : r < 0.7 ? 'heroic' : 'blocky';
 
   return normalizeCharacterAppearance({
     presetId: 'custom',
-    proportions: Math.random() > 0.5 ? 'heroic' : 'blocky',
+    proportions,
+    celShading: true,
     skinColor: pick(skins),
     shirtColor: pick(shirts),
     pantsColor: pick(pants),
@@ -614,6 +707,7 @@ export function getCharacterSignature(input?: Partial<CharacterAppearance>): str
   const a = normalizeCharacterAppearance(input);
   return [
     a.proportions ?? 'blocky',
+    a.celShading ? 'toon' : 'pbr',
     a.skinColor,
     a.shirtColor,
     a.pantsColor,
@@ -765,102 +859,153 @@ function createCharacterFaceTexture(appearance: CharacterAppearance): THREE.Text
       ctx.fillRect(tx, 195, 13, 12);
     }
   } else {
-    // 両目（上まつ毛ライン・グラデーション調虹彩・下部三日月ハイライト・デュアルキャッチライト）
-    const eyeCenters = [78, 178] as const;
+    // アニメ調の艶やかな両目（翼状上まつ毛・グラデーション虹彩・三日月ハイライト・星空キャッチライト）
+    const isPout = appearance.faceStyle === 'anime_pout';
+    const eyeCenters = [76, 180] as const;
     for (const cx of eyeCenters) {
-      const ix = cx + (cx < 128 ? 4 : -4);
+      const side = cx < 128 ? -1 : 1;
+      const ix = cx - side * 4;
+      const eyeH = isPout ? 22 : 33;
+      const eyeY = isPout ? 123 : 118;
+
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.ellipse(cx, 118, 28, 30, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx, eyeY, 30, eyeH, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // 虹彩ベース
-      ctx.fillStyle = appearance.eyeColor;
+      // 虹彩グラデーション（上部ディープ・下部ブライト）
+      const irisGrad = ctx.createLinearGradient(ix, eyeY - eyeH, ix, eyeY + eyeH);
+      irisGrad.addColorStop(0, '#0f172a');
+      irisGrad.addColorStop(0.32, appearance.eyeColor);
+      irisGrad.addColorStop(0.85, appearance.eyeColor);
+      irisGrad.addColorStop(1, '#e0e7ff');
+      ctx.fillStyle = irisGrad;
       ctx.beginPath();
-      ctx.ellipse(ix, 120, 19, 23, 0, 0, Math.PI * 2);
+      ctx.ellipse(ix, eyeY + 1, 21, isPout ? 18 : 25, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // 虹彩上部の陰影
-      ctx.fillStyle = 'rgba(15,23,42,0.28)';
+      // 虹彩上部の深い陰影
+      ctx.fillStyle = 'rgba(15,23,42,0.34)';
       ctx.beginPath();
-      ctx.ellipse(ix, 112, 16, 12, 0, Math.PI, Math.PI * 2);
+      ctx.ellipse(ix, eyeY - (isPout ? 4 : 7), 18, 12, 0, Math.PI, Math.PI * 2);
       ctx.fill();
 
-      // 虹彩下部の三日月リムハイライト
-      ctx.fillStyle = 'rgba(255,255,255,0.48)';
+      // 虹彩下部の発光三日月ハイライト
+      ctx.fillStyle = 'rgba(224,242,254,0.62)';
       ctx.beginPath();
-      ctx.ellipse(ix, 134, 12, 5.5, 0, 0, Math.PI);
+      ctx.ellipse(ix, eyeY + (isPout ? 10 : 15), 13, 5.5, 0, 0, Math.PI);
       ctx.fill();
 
       // 瞳孔
-      ctx.fillStyle = 'rgba(15,23,42,0.68)';
+      ctx.fillStyle = 'rgba(15,23,42,0.78)';
       ctx.beginPath();
-      ctx.arc(ix, 121, 9.5, 0, Math.PI * 2);
+      ctx.arc(ix, eyeY + 1, isPout ? 7.5 : 9.5, 0, Math.PI * 2);
       ctx.fill();
 
-      // デュアルキャッチライト
+      // アニメ調デュアルキャッチライト＋極小スターダスト
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.arc(cx - 5, 108, 7.5, 0, Math.PI * 2);
+      ctx.arc(cx - 7, eyeY - (isPout ? 5 : 10), 7.8, 0, Math.PI * 2);
       ctx.fill();
       ctx.beginPath();
-      ctx.arc(cx + 10, 130, 3.8, 0, Math.PI * 2);
+      ctx.arc(cx + 10, eyeY + (isPout ? 7 : 12), 4.0, 0, Math.PI * 2);
       ctx.fill();
 
-      // 上まつ毛アウトラインアーク
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 6.5;
+      // 翼状に跳ねるアニメ調上まつ毛
+      ctx.strokeStyle = '#1e1629';
+      ctx.lineWidth = isPout ? 8.5 : 7.5;
       ctx.beginPath();
-      ctx.ellipse(cx, 116, 29, 28, 0, Math.PI * 1.12, Math.PI * 1.88);
+      if (isPout) {
+        ctx.moveTo(cx + side * 34, eyeY - 12);
+        ctx.quadraticCurveTo(cx, eyeY - 16, cx - side * 28, eyeY - 9);
+      } else {
+        ctx.moveTo(cx + side * 35, eyeY - 10);
+        ctx.quadraticCurveTo(cx + side * 12, eyeY - 34, cx - side * 27, eyeY - 16);
+      }
+      ctx.stroke();
+
+      // 二重まぶたライン
+      ctx.strokeStyle = 'rgba(71,52,82,0.45)';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(cx + side * 24, eyeY - (isPout ? 21 : 33));
+      ctx.quadraticCurveTo(cx, eyeY - (isPout ? 25 : 40), cx - side * 20, eyeY - (isPout ? 20 : 30));
       ctx.stroke();
     }
 
-    // cat以外の控えめな鼻の印
+    // cat以外の繊細なアニメ鼻点
     if (appearance.faceStyle !== 'cat') {
-      ctx.fillStyle = 'rgba(120,53,15,0.26)';
+      ctx.fillStyle = 'rgba(138,75,56,0.34)';
       ctx.beginPath();
-      ctx.ellipse(128, 152, 5.5, 3.5, 0, 0, Math.PI * 2);
+      ctx.ellipse(128, 152, 4.2, 2.6, 0, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    if (appearance.faceStyle === 'determined') {
+    if (appearance.faceStyle === 'anime_pout') {
+      // むすっとしたジト目眉＆ふんわりチーク＆小さなへの字口
+      ctx.fillStyle = 'rgba(251,113,133,0.42)';
+      ctx.beginPath();
+      ctx.ellipse(48, 154, 21, 11, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(208, 154, 21, 11, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = '#3b2c44';
+      ctx.lineWidth = 7.5;
+      ctx.beginPath();
+      ctx.moveTo(44, 84);
+      ctx.quadraticCurveTo(78, 88, 108, 98);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(212, 84);
+      ctx.quadraticCurveTo(178, 88, 148, 98);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#5a3d4c';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(114, 182);
+      ctx.quadraticCurveTo(128, 177, 142, 182);
+      ctx.stroke();
+    } else if (appearance.faceStyle === 'determined') {
       // きりっとした曲線眉
       ctx.strokeStyle = appearance.hairColor;
-      ctx.lineWidth = 10;
+      ctx.lineWidth = 9;
       ctx.beginPath();
-      ctx.moveTo(46, 76);
-      ctx.quadraticCurveTo(78, 78, 106, 92);
+      ctx.moveTo(44, 72);
+      ctx.quadraticCurveTo(78, 76, 108, 90);
       ctx.stroke();
       ctx.beginPath();
-      ctx.moveTo(210, 76);
-      ctx.quadraticCurveTo(178, 78, 150, 92);
+      ctx.moveTo(212, 72);
+      ctx.quadraticCurveTo(178, 76, 148, 90);
       ctx.stroke();
 
       // 頼もしい口
-      ctx.strokeStyle = '#1e293b';
-      ctx.lineWidth = 8;
+      ctx.strokeStyle = '#261d2e';
+      ctx.lineWidth = 7.5;
       ctx.beginPath();
-      ctx.moveTo(96, 184);
-      ctx.quadraticCurveTo(128, 174, 160, 184);
+      ctx.moveTo(98, 184);
+      ctx.quadraticCurveTo(128, 174, 158, 184);
       ctx.stroke();
-    } else if (appearance.faceStyle === 'cute') {
-      // ふんわりチーク
-      ctx.fillStyle = 'rgba(251,113,133,0.65)';
+    } else if (appearance.faceStyle === 'cute' || appearance.faceStyle === 'anime_sparkle') {
+      // ふんわりアニメチーク
+      ctx.fillStyle = 'rgba(251,113,133,0.58)';
       ctx.beginPath();
-      ctx.ellipse(46, 154, 20, 12, 0, 0, Math.PI * 2);
+      ctx.ellipse(46, 154, 22, 12, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.beginPath();
-      ctx.ellipse(210, 154, 20, 12, 0, 0, Math.PI * 2);
+      ctx.ellipse(210, 154, 22, 12, 0, 0, Math.PI * 2);
       ctx.fill();
 
       // にっこり丸い口
-      ctx.fillStyle = '#e11d48';
+      ctx.fillStyle = '#f43f5e';
       ctx.beginPath();
-      ctx.arc(128, 176, 18, 0, Math.PI, false);
+      ctx.arc(128, 175, 17, 0, Math.PI, false);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = '#1e293b';
-      ctx.lineWidth = 5;
+      ctx.strokeStyle = '#261d2e';
+      ctx.lineWidth = 4.5;
       ctx.stroke();
     } else if (appearance.faceStyle === 'cat') {
       // チーク
@@ -2493,20 +2638,30 @@ export function buildCharacterRig(
   options: { entityId?: string; castShadow?: boolean; receiveShadow?: boolean } = {}
 ): CharacterRig {
   const a = normalizeCharacterAppearance(input);
+  if (a.proportions === 'anime') {
+    return buildAnimeCharacterRig(a, targetHeight, options);
+  }
   if (a.proportions === 'chibi') {
+    let rig: CharacterRig;
     if (a.hatStyle === 'hero_cap' || a.accessory === 'sword_shield' || a.presetId === 'time_hero') {
-      return buildChibiHeroOfTimeRig(a, targetHeight, options);
+      rig = buildChibiHeroOfTimeRig(a, targetHeight, options);
+    } else if (a.presetId === 'deku_goblin' || a.hatStyle === 'ears') {
+      rig = buildChibiDekuGoblinRig(a, targetHeight, options);
+    } else {
+      rig = buildChibiMarioRig(a, targetHeight, options);
     }
-    if (a.presetId === 'deku_goblin' || a.hatStyle === 'ears') {
-      return buildChibiDekuGoblinRig(a, targetHeight, options);
-    }
-    return buildChibiMarioRig(a, targetHeight, options);
+    if (a.celShading) applyCelShadingToRig(rig);
+    return rig;
   }
   if (a.proportions === 'beast') {
-    return buildBeastRig(a, targetHeight, options);
+    const rig = buildBeastRig(a, targetHeight, options);
+    if (a.celShading) applyCelShadingToRig(rig);
+    return rig;
   }
   if (a.proportions === 'animal') {
-    return buildAnimalRig(a, targetHeight, options);
+    const rig = buildAnimalRig(a, targetHeight, options);
+    if (a.celShading) applyCelShadingToRig(rig);
+    return rig;
   }
   const castShadow = options.castShadow ?? true;
   const receiveShadow = options.receiveShadow ?? true;
@@ -2730,7 +2885,7 @@ export function buildCharacterRig(
     headPivot.add(hairCap);
 
     // 後ろ髪ボリューム
-    if (a.hatStyle === 'none' || a.hatStyle === 'cap' || a.hatStyle === 'crown') {
+    if (a.hatStyle === 'none' || a.hatStyle === 'halo' || a.hatStyle === 'cap' || a.hatStyle === 'crown') {
       const backHairGeo = new THREE.SphereGeometry(headRadius * 0.96, 20, 14, Math.PI, Math.PI, Math.PI * 0.28, Math.PI * 0.52);
       backHairGeo.scale(1, 0.95, 1.08);
       const backHair = new THREE.Mesh(backHairGeo, hairMat);
@@ -3027,6 +3182,15 @@ export function buildCharacterRig(
       elfEar.rotation.y = side * -0.25;
       headPivot.add(bang, sideburn, elfEar);
     }
+  } else if (a.hatStyle === 'halo') {
+    const haloRing = new THREE.Mesh(
+      new THREE.TorusGeometry(headRadius * 0.72, headRadius * 0.085, 10, 28),
+      makeMat(a.accentColor, { emissive: a.accentColor, emissiveIntensity: 0.35, metalness: 0.65, roughness: 0.28 })
+    );
+    haloRing.rotation.x = Math.PI * 0.48;
+    haloRing.rotation.z = -0.14;
+    haloRing.position.set(0, headCenterY + headRadius * 1.24, -headRadius * 0.06);
+    headPivot.add(haloRing);
   }
 
   // 両腕（肩の丸ジョイント＋カプセル腕＋丸い手）
@@ -3441,7 +3605,7 @@ export function buildCharacterRig(
 
   tagMesh(root, entityId, castShadow, receiveShadow);
 
-  return {
+  const rig: CharacterRig = {
     root,
     bodyGroup,
     headPivot,
@@ -3455,6 +3619,10 @@ export function buildCharacterRig(
     baseBodyY,
     textures,
   };
+  if (a.celShading) {
+    applyCelShadingToRig(rig);
+  }
+  return rig;
 }
 
 export function animateCharacterRig(

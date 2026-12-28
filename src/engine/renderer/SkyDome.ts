@@ -160,15 +160,15 @@ export function getSkyDirectionalLightConfig(preset: SkyPreset): {
   intensity: number;
 } {
   if (preset === 'morning') {
-    return { color: '#fde68a', intensity: 1.52 };
+    return { color: '#fde68a', intensity: 1.24 };
   }
   if (preset === 'sunset') {
-    return { color: '#fb923c', intensity: 1.42 };
+    return { color: '#fb923c', intensity: 1.2 };
   }
   if (preset === 'night') {
-    return { color: '#93c5fd', intensity: 0.68 };
+    return { color: '#93c5fd', intensity: 0.62 };
   }
-  return { color: '#fff6d6', intensity: 1.92 };
+  return { color: '#fff6d6', intensity: 1.46 };
 }
 
 export function getSkyStylizedFillConfig(preset: SkyPreset): StylizedFillLightConfig {
@@ -177,9 +177,9 @@ export function getSkyStylizedFillConfig(preset: SkyPreset): StylizedFillLightCo
       ambientColor: '#fef3c7',
       hemiSky: '#e0f2fe',
       hemiGround: '#fde68a',
-      hemiIntensity: 0.66,
+      hemiIntensity: 0.4,
       rimColor: '#fef08a',
-      rimIntensity: 0.65,
+      rimIntensity: 0.38,
     };
   }
   if (preset === 'sunset') {
@@ -187,9 +187,9 @@ export function getSkyStylizedFillConfig(preset: SkyPreset): StylizedFillLightCo
       ambientColor: '#fed7aa',
       hemiSky: '#f5d0fe',
       hemiGround: '#fb923c',
-      hemiIntensity: 0.6,
+      hemiIntensity: 0.36,
       rimColor: '#f472b6',
-      rimIntensity: 0.74,
+      rimIntensity: 0.44,
     };
   }
   if (preset === 'night') {
@@ -197,9 +197,9 @@ export function getSkyStylizedFillConfig(preset: SkyPreset): StylizedFillLightCo
       ambientColor: '#93c5fd',
       hemiSky: '#38bdf8',
       hemiGround: '#1e1b4b',
-      hemiIntensity: 0.44,
+      hemiIntensity: 0.34,
       rimColor: '#60a5fa',
-      rimIntensity: 0.58,
+      rimIntensity: 0.38,
     };
   }
   if (preset === 'none') {
@@ -207,19 +207,19 @@ export function getSkyStylizedFillConfig(preset: SkyPreset): StylizedFillLightCo
       ambientColor: '#dbeafe',
       hemiSky: '#dbeafe',
       hemiGround: '#64748b',
-      hemiIntensity: 0.58,
+      hemiIntensity: 0.38,
       rimColor: '#7dd3fc',
-      rimIntensity: 0.52,
+      rimIntensity: 0.34,
     };
   }
-  // 'day' — vibrant sky-cyan top fill + warm emerald meadow bounce + cyan rim light
+  // 'day' — balanced sky-cyan top fill + meadow bounce + crisp rim light without washing out shadows
   return {
     ambientColor: '#e0f2fe',
     hemiSky: '#bae6fd',
     hemiGround: '#86efac',
-    hemiIntensity: 0.7,
+    hemiIntensity: 0.42,
     rimColor: '#7dd3fc',
-    rimIntensity: 0.64,
+    rimIntensity: 0.36,
   };
 }
 
@@ -400,10 +400,18 @@ void main() {
     col = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.36, h));
     col = mix(col, uZenithColor, smoothstep(0.3, 0.9, h));
   } else {
-    col = mix(uHorizonColor * 0.85, uGroundColor, smoothstep(0.0, -0.45, h));
+    // Ground bounce fill kept natural so undersides aren't over-brightened
+    col = mix(uHorizonColor * 0.68, uGroundColor * 0.85, smoothstep(0.0, -0.45, h));
   }
+  // Subtle opposite-hemisphere fill + horizon band
+  float horizonBand = exp(-abs(h) * 6.5);
+  col += uHorizonColor * horizonBand * 0.08;
+  float antiSun = max(dot(dir, normalize(vec3(-sunDir.x, 0.35, -sunDir.z))), 0.0);
+  col += uMidColor * pow(antiSun, 3.0) * 0.1;
+
+  // Controlled HDR sun specular reflection so metals & water glint without bleaching matte terrain
   float sunDot = max(dot(dir, sunDir), 0.0);
-  col += uSunColor * (pow(sunDot, 12.0) * 0.9 + pow(sunDot, 64.0) * 1.4) * uSunGlow;
+  col += uSunColor * (pow(sunDot, 12.0) * 0.5 + pow(sunDot, 48.0) * 1.15 + pow(sunDot, 160.0) * 2.0) * uSunGlow;
   gl_FragColor = vec4(col, 1.0);
 }
 `;

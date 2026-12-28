@@ -14,9 +14,9 @@ describe('TUTORIAL_SCENES integrity', () => {
     await preloadPythonRuntime();
   });
 
-  it('validates all 11 curated tutorials follow STEP 1-3 roadmap and build valid scenes with valid Python scripts', () => {
-    expect(TUTORIAL_SCENES).toHaveLength(11);
-    expect(TUTORIAL_SCENES[0].id).toBe('open-world-first-game');
+  it('validates all 9 curated tutorials follow STEP 1-3 roadmap and build valid scenes with valid Python scripts', () => {
+    expect(TUTORIAL_SCENES).toHaveLength(9);
+    expect(TUTORIAL_SCENES[0].id).toBe('first-build');
 
     const validCategories = new Set(TUTORIAL_CATEGORIES.map((c) => c.key));
 
@@ -31,13 +31,6 @@ describe('TUTORIAL_SCENES integrity', () => {
         const scene = new Scene();
         scene.fromJSON(json);
         expect(scene.getAll().length).toBeGreaterThan(0);
-
-        if (tut.id === 'open-world-first-game') {
-          expect(scene.findOneByTag('player')).toBeDefined();
-          expect(scene.findByTag('water').length).toBeGreaterThan(0);
-          expect(scene.findByTag('coin').length).toBeGreaterThanOrEqual(3);
-          expect(scene.findOneByTag('goal')).toBeDefined();
-        }
         if (tut.id === 'blocka-ocarina') {
           expect(scene.get('oca_hero')).toBeDefined();
           expect(scene.get('oca_navi')).toBeDefined();
@@ -126,15 +119,6 @@ describe('TUTORIAL_SCENES integrity', () => {
           expect(scene.getAll().length).toBeGreaterThanOrEqual(60);
           expect(scene.getUIWidgets().some((w) => w.type === 'minimap')).toBe(true);
           expect(scene.getUIWidgets().some((w) => w.type === 'hotbar' && w.hotbarMode === 'build')).toBe(true);
-        }
-        if (tut.id === 'open-world-highlands-quest') {
-          expect(scene.getAll().some((e) => e.renderable.type === 'terrain3d')).toBe(true);
-          expect(scene.findByTag('coin').length).toBeGreaterThanOrEqual(5);
-          expect(scene.findByTag('enemy').length).toBeGreaterThanOrEqual(3);
-          expect(scene.findOneByTag('goal')).toBeDefined();
-          expect(
-            scene.getUIWidgets().some((w) => w.type === 'minimap' && w.minimapMode === 'radar')
-          ).toBe(true);
         }
         for (const ent of scene.findByComponent('script')) {
           const s = ent.components.script as { code?: string; language?: string };

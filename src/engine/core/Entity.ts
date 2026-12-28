@@ -153,6 +153,8 @@ export interface Renderable {
   metalness?: number;
   opacity?: number;
   modelUrl?: string;
+  /** 外部 VRM / GLB / GLTF モデル（model3d）にアニメ調セルシェーディング＋輪郭線を適用するか */
+  celShading?: boolean;
   textureUrl?: string;
   /** box3d の角丸率（0 = シャープな角、未指定 = 自動で自然な角丸、0.01〜0.5 = カスタム） */
   roundness?: number;

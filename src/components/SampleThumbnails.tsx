@@ -1,10 +1,14 @@
 import React, { useState } from 'react';
 
 export const FEATURED_THUMBNAIL_PATHS: Readonly<Record<string, string>> = {
+  'blocka-ocarina': './thumbnails/blocka-ocarina.jpg',
+  'blocka-odyssey': './thumbnails/blocka-odyssey.jpg',
   'native-blockacraft': './thumbnails/native-blockacraft.jpg',
   'br-battle-royale': './thumbnails/br-battle-royale.jpg',
   'kart-grand-prix': './thumbnails/kart-grand-prix.jpg',
-  'open-world-first-game': './thumbnails/open-world-first-game.jpg',
+  'first-build': './thumbnails/first-build.jpg',
+  'rapier-physics-lab': './thumbnails/rapier-physics-lab.jpg',
+  'multi-stage-adventure': './thumbnails/multi-stage-adventure.jpg',
 };
 
 export interface SampleThumbTheme {
@@ -267,21 +271,39 @@ function renderMotifShapes(theme: SampleThumbTheme): React.ReactNode {
     case 'breakout':
       return (
         <>
-          {[0, 1, 2].map((r) =>
-            [0, 1, 2, 3, 4].map((c) => (
-              <rect
-                key={`${r}-${c}`}
-                x={46 + c * 46}
-                y={34 + r * 18}
-                width="41"
-                height="13"
-                rx="3"
-                fill={['#ef4444', '#f59e0b', '#38bdf8'][r]}
-              />
-            ))
-          )}
-          <circle cx="176" cy="106" r="8" fill="#ffffff" />
-          <rect x="116" y="138" width="88" height="11" rx="5" fill="#22d3ee" />
+          {/* 3D Perspective Arena Walls */}
+          <polygon points="34,154 78,24 242,24 286,154" fill="#0f172a" opacity="0.58" />
+          <line x1="78" y1="24" x2="34" y2="154" stroke="#38bdf8" strokeWidth="2.5" opacity="0.7" />
+          <line x1="242" y1="24" x2="286" y2="154" stroke="#a855f7" strokeWidth="2.5" opacity="0.7" />
+          {/* Beveled 3D Brick Rows with top highlight & side shadow */}
+          {[0, 1, 2].map((r) => {
+            const topColors = ['#fb7185', '#fbbf24', '#38bdf8'];
+            const frontColors = ['#e11d48', '#d97706', '#0284c7'];
+            const inset = (2 - r) * 8;
+            const rowWidth = 216 - inset * 2;
+            const brickW = rowWidth / 5 - 4;
+            const startX = 52 + inset;
+            const y = 30 + r * 20;
+            return [0, 1, 2, 3, 4].map((c) => {
+              if (r === 2 && c === 3) return null; // recently shattered brick gap
+              const bx = startX + c * (brickW + 4);
+              return (
+                <g key={`${r}-${c}`}>
+                  <rect x={bx} y={y + 3} width={brickW} height="11" rx="2" fill={frontColors[r]} />
+                  <rect x={bx} y={y} width={brickW} height="5" rx="2" fill={topColors[r]} opacity="0.95" />
+                </g>
+              );
+            });
+          })}
+          {/* Shatter Sparks & Ball Motion Trail */}
+          <polygon points="190,74 198,66 196,78 206,80 194,84 188,92 186,82 178,78" fill="#fef08a" opacity="0.9" />
+          <line x1="154" y1="134" x2="188" y2="82" stroke="#38bdf8" strokeWidth="4" strokeLinecap="round" opacity="0.45" />
+          <circle cx="188" cy="82" r="11" fill="#38bdf8" opacity="0.28" />
+          <circle cx="188" cy="82" r="6.5" fill="#f8fafc" stroke="#38bdf8" strokeWidth="2" />
+          {/* 3D Metallic Paddle */}
+          <rect x="108" y="142" width="104" height="12" rx="6" fill="#0284c7" />
+          <rect x="110" y="138" width="100" height="8" rx="4" fill="#38bdf8" />
+          <rect x="122" y="140" width="76" height="3" rx="1.5" fill="#e0f2fe" opacity="0.9" />
         </>
       );
     case 'car':
@@ -406,6 +428,7 @@ export const SampleThumbnail: React.FC<SampleThumbnailProps> = ({
           src={photoPath}
           alt={title}
           loading="lazy"
+          referrerPolicy="no-referrer"
           onError={() => setImgFailed(true)}
           style={{
             width: '100%',

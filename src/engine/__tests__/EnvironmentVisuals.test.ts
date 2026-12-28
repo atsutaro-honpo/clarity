@@ -1,8 +1,11 @@
+import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
 import { GameEngine } from '../core/Engine';
 import { createEntity } from '../core/Entity';
 import { SimpleAABBPhysics } from '../physics/SimpleAABBPhysics';
 import type { IRenderer } from '../renderer/IRenderer';
+import { AtmosphericMotes } from '../renderer/AtmosphericMotes';
+import { createCinematicPostPass, updateCinematicPostPass } from '../renderer/CinematicPostPass';
 import {
   SKY_DEBUG_LAYERS,
   createSkyDome,
@@ -246,5 +249,95 @@ describe('SkyDome (sun/moon/clouds/IBL) & SurfaceTextures', () => {
     expect(Math.max(groundCol.r, groundCol.g, groundCol.b)).toBeGreaterThan(0.45);
     expect(sunsetSky.shaderMaterial!.fragmentShader).toContain('smoothstep(0.0, -0.68, h)');
     disposeSkyDomeAssets(sunsetSky);
+  });
+
+  it('detects new cobble, marble, and metal PBR surface kinds', () => {
+    expect(
+      detectSurfaceKind(
+        createEntity({
+          name: 'Castle Cobblestone Path',
+          tag: 'road',
+          renderable: { type: 'box3d', color: '#94a3b8' },
+        })
+      )
+    ).toBe('cobble');
+    expect(
+      detectSurfaceKind(
+        createEntity({
+          name: 'Temple Marble Pillar',
+          tag: 'building',
+          renderable: { type: 'cylinder3d', color: '#f1f5f9' },
+        })
+      )
+    ).toBe('marble');
+    expect(
+      detectSurfaceKind(
+        createEntity({
+          name: 'Iron Gate Armor',
+          tag: 'obstacle',
+          renderable: { type: 'box3d', color: '#94a3b8', metalness: 0.75 },
+        })
+      )
+    ).toBe('metal');
+  });
+
+  it('initializes and updates CinematicPostPass, AtmosphericMotes, and Engine.setCinematicGraphics', () => {
+    const pass = createCinematicPostPass(1280, 720);
+    expect(pass.uniforms.uAoStrength.value).toBeGreaterThan(0);
+    updateCinematicPostPass(pass, null, {
+      cameraNear: 0.1,
+      cameraFar: 600,
+      isPerspective: true,
+      sunScreenX: 0.6,
+      sunScreenY: 0.75,
+      sunVisibility: 0.85,
+      skyPreset: 'sunset',
+      resolutionX: 1280,
+      resolutionY: 720,
+    });
+    expect(pass.uniforms.uHasDepth.value).toBe(0);
+    expect(pass.uniforms.uSunVisibility.value).toBeCloseTo(0.85, 4);
+    expect(pass.uniforms.uHazeStrength.value).toBeGreaterThan(0.2);
+
+    const motes = new AtmosphericMotes();
+    motes.update(4.2, new THREE.Vector3(10, 4, -8), 'night', 2, true);
+    expect(motes.points.visible).toBe(true);
+    motes.update(4.2, new THREE.Vector3(10, 4, -8), 'day', 1, false);
+    expect(motes.points.visible).toBe(false);
+    motes.dispose();
+
+    let cinematic = true;
+    const setCinematicGraphics = vi.fn((enabled: boolean) => {
+      cinematic = enabled;
+    });
+    const renderer: IRenderer = {
+      init: () => {},
+      render: () => {},
+      resize: () => {},
+      setCameraMode: () => {},
+      getCameraMode: () => '3d',
+      setCameraTarget: () => {},
+      shakeCamera: () => {},
+      setBloomEnabled: () => {},
+      isBloomEnabled: () => true,
+      setCinematicGraphics,
+      isCinematicGraphics: () => cinematic,
+      setGizmoMode: () => {},
+      getGizmoMode: () => 'translate',
+      attachGizmo: () => {},
+      setSelectedEntityId: () => {},
+      dispose: () => {},
+    };
+
+    const engine = new GameEngine({
+      container: {} as HTMLElement,
+      renderer,
+      physics: new SimpleAABBPhysics(),
+    });
+    expect(engine.getSnapshot().cinematicGraphics).toBe(true);
+    engine.setCinematicGraphics(false);
+    expect(setCinematicGraphics).toHaveBeenCalledWith(false);
+    expect(engine.isCinematicGraphics()).toBe(false);
+    expect(engine.getSnapshot().cinematicGraphics).toBe(false);
   });
 });

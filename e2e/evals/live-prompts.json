@@ -1,0 +1,76 @@
+{
+  "suiteName": "Clarity Real-Model AI Quality Benchmark v1",
+  "description": "固定プロンプト群を実 AI モデル（Gemini / OpenAI / Claude / Ollama 等）へ送信し、初回合格率・自動修復回数・実行時間・推定コストを比較するための標準ベンチマーク。",
+  "cases": [
+    {
+      "id": "sunset_dino_collect",
+      "category": "3d_platformer_adventure",
+      "title": "夕焼けの恐竜遺跡コイン探索",
+      "promptJa": "夕焼けの遺跡とオアシスがあり、恐竜(trex)から逃げながらコイン5枚を集めてゴールする 3D ゲームを作って",
+      "packs": ["core"],
+      "criteria": {
+        "minEntities": 6,
+        "requirePlayer": true,
+        "requireGoal": true,
+        "requirePython": false,
+        "requireTerrain": false
+      }
+    },
+    {
+      "id": "neon_raycast_boss",
+      "category": "python_action_boss",
+      "title": "ネオン夜景レーザーボス戦",
+      "promptJa": "ネオン夜景のアリーナで、Python スクリプトによる射撃または攻撃判定でボスを倒す 3D アクションゲームを作って",
+      "packs": ["core"],
+      "criteria": {
+        "minEntities": 5,
+        "requirePlayer": true,
+        "requireGoal": false,
+        "requirePython": true,
+        "requireTerrain": false
+      }
+    },
+    {
+      "id": "terrain_relic_explorer",
+      "category": "terrain3d_exploration",
+      "title": "ハイランド起伏地形レリック探索",
+      "promptJa": "terrain3d の起伏ある草原ハイランド地形に木や岩とレリック5個を配置し、Python の ctx.get_terrain_height(x, z) を使って地形に沿った探索ができる 3D ゲームを作って",
+      "packs": ["core"],
+      "criteria": {
+        "minEntities": 6,
+        "requirePlayer": true,
+        "requireGoal": false,
+        "requirePython": true,
+        "requireTerrain": true
+      }
+    },
+    {
+      "id": "spline_kart_racer",
+      "category": "spline_racing",
+      "title": "スプライン周回 3D カートレース",
+      "promptJa": "SplinePath を使った周回コースとチェックポイントがあり、Python スクリプトでラップ数を HUD に表示できる 3D カートレースを作って",
+      "packs": ["core"],
+      "criteria": {
+        "minEntities": 5,
+        "requirePlayer": true,
+        "requireGoal": false,
+        "requirePython": true,
+        "requireTerrain": false
+      }
+    },
+    {
+      "id": "night_forest_escape",
+      "category": "stealth_escape",
+      "title": "霧の夜森ステルス脱出",
+      "promptJa": "夜の森で巡回する敵を避けながら鍵またはコインを集めて脱出ゴールを目指す、視認しやすいライティングの 3D ステルス脱出ゲームを作って",
+      "packs": ["core"],
+      "criteria": {
+        "minEntities": 6,
+        "requirePlayer": true,
+        "requireGoal": true,
+        "requirePython": false,
+        "requireTerrain": false
+      }
+    }
+  ]
+}

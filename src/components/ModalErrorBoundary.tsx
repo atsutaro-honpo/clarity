@@ -71,6 +71,22 @@ export class ModalErrorBoundary extends React.Component<
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
             <button
               type="button"
+              onClick={() => this.setState({ hasError: false })}
+              style={{
+                padding: '7px 14px',
+                borderRadius: 8,
+                border: '1px solid #34d399',
+                background: '#059669',
+                color: '#ffffff',
+                fontSize: 13,
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              再試行
+            </button>
+            <button
+              type="button"
               onClick={() => window.location.reload()}
               style={{
                 padding: '7px 14px',

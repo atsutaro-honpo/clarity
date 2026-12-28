@@ -28,6 +28,7 @@
     "test:mcp": "node e2e/mcp.e2e.mjs",
     "verify:scene": "node scripts/clarity-verify.mjs",
     "eval:ai": "node scripts/clarity-eval.mjs",
+    "benchmark:ai": "node scripts/clarity-live-benchmark.mjs",
     "mcp": "node scripts/clarity-mcp-server.mjs",
     "mcp:headless": "node scripts/clarity-mcp-server.mjs --headless",
     "preview": "vite preview"

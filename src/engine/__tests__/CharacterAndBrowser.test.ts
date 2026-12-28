@@ -10,6 +10,24 @@ import {
   getCharacterSignature,
   normalizeCharacterAppearance,
 } from '../core/CharacterModel';
+import {
+  attachClonedModelToRecord,
+  disposeThreeObject,
+  type CachedModel,
+  type EntityMeshRecord,
+} from '../renderer/EntityMeshFactory';
+import {
+  clearMemoryModelAssetCache,
+  deleteModelAssetFromLibrary,
+  isStoredModelAssetUri,
+  listModelAssetsInLibrary,
+  loadModelAssetBuffer,
+  onModelLibraryChange,
+  parseModelDataUrlToBuffer,
+  saveModelAssetToLibrary,
+  updateModelAssetMeta,
+} from '../core/ModelAssetStore';
+import { wrapAndNormalizeExternalModel } from '../renderer/ModelLoaderUtils';
 import { cloneEntity, createEntity } from '../core/Entity';
 import { Scene } from '../core/Scene';
 import { buildHierarchyTree, groupEntitiesByTag } from '../../components/ObjectBrowser';
@@ -98,13 +116,19 @@ describe('CharacterModel & ObjectBrowser helpers', () => {
 
   it('builds smooth rigs for all presets, hats, and accessories without errors', () => {
     for (const preset of CHARACTER_PRESETS) {
+      expect(preset.appearance.celShading).toBe(true);
       const rig = buildCharacterRig(preset.appearance, 1.8, { entityId: `p_${preset.id}` });
       expect(rig.root).toBeInstanceOf(THREE.Group);
       let count = 0;
+      let toonCount = 0;
       rig.root.traverse((child) => {
-        if (child instanceof THREE.Mesh) count++;
+        if (child instanceof THREE.Mesh) {
+          count++;
+          if (child.material instanceof THREE.MeshToonMaterial) toonCount++;
+        }
       });
       expect(count).toBeGreaterThan(8);
+      expect(toonCount).toBeGreaterThan(3);
       disposeCharacterRig(rig);
     }
 
@@ -150,6 +174,146 @@ describe('CharacterModel & ObjectBrowser helpers', () => {
       expect(meshCount).toBeGreaterThan(14);
       disposeCharacterRig(rig);
     }
+  });
+
+  it('builds cel-shaded anime rigs with toon materials, ink outlines, and celShading toggle', () => {
+    for (const animeId of ['anime_guide', 'anime_pout_fairy', 'anime_knight'] as const) {
+      const preset = CHARACTER_PRESETS.find((p) => p.id === animeId);
+      expect(preset).toBeDefined();
+      const normalized = normalizeCharacterAppearance(preset!.appearance);
+      expect(normalized.proportions).toBe('anime');
+      expect(normalized.celShading).toBe(true);
+
+      const rig = buildCharacterRig(normalized, 1.8, { entityId: `an_${animeId}` });
+      let toonCount = 0;
+      let outlineCount = 0;
+      rig.root.traverse((child) => {
+        if (child instanceof THREE.Mesh) {
+          expect(child.userData.entityId).toBe(`an_${animeId}`);
+          if (child.material instanceof THREE.MeshToonMaterial) toonCount++;
+          if (child.userData.isToonOutline) outlineCount++;
+        }
+      });
+      expect(toonCount).toBeGreaterThan(8);
+      expect(outlineCount).toBeGreaterThan(4);
+
+      animateCharacterRig(rig, 0.5, 0, 0, true, 'idle');
+      animateCharacterRig(rig, 0.4, 5, 0, true, 'walk');
+      animateCharacterRig(rig, 0.6, 12, 0, true, 'run');
+      animateCharacterRig(rig, 0.7, 2, 5, false, 'jump');
+      expect(() => disposeCharacterRig(rig)).not.toThrow();
+    }
+
+    // celShading toggle converts blocky rig materials to MeshToonMaterial + adds ink outlines
+    const sigPbr = getCharacterSignature({ ...DEFAULT_CHARACTER_APPEARANCE, celShading: false });
+    const sigToon = getCharacterSignature({ ...DEFAULT_CHARACTER_APPEARANCE, celShading: true });
+    expect(sigPbr).not.toBe(sigToon);
+
+    const celBlocky = buildCharacterRig(
+      { ...DEFAULT_CHARACTER_APPEARANCE, proportions: 'blocky', celShading: true, hatStyle: 'halo' },
+      1.8,
+      { entityId: 'cel_hero' }
+    );
+    let blockyToonCount = 0;
+    let blockyOutlineCount = 0;
+    celBlocky.root.traverse((child) => {
+      if (child instanceof THREE.Mesh) {
+        expect(child.userData.entityId).toBe('cel_hero');
+        if (child.material instanceof THREE.MeshToonMaterial) blockyToonCount++;
+        if (child.userData.isToonOutline) blockyOutlineCount++;
+      }
+    });
+    expect(blockyToonCount).toBeGreaterThan(5);
+    expect(blockyOutlineCount).toBeGreaterThan(3);
+    expect(() => disposeCharacterRig(celBlocky)).not.toThrow();
+  });
+
+  it('applies cel-shading and rigged SkinnedMesh ink outlines to external VRM/GLB models without mutating cache', () => {
+    const cachedScene = new THREE.Group();
+    const rootBone = new THREE.Bone();
+    const childBone = new THREE.Bone();
+    childBone.position.y = 1;
+    rootBone.add(childBone);
+    cachedScene.add(rootBone);
+
+    const bodyGeo = new THREE.BoxGeometry(0.6, 1.2, 0.4);
+    const vertCount = bodyGeo.attributes.position.count;
+    bodyGeo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(new Uint16Array(vertCount * 4), 4));
+    const weights = new Float32Array(vertCount * 4);
+    for (let i = 0; i < vertCount; i++) weights[i * 4] = 1;
+    bodyGeo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weights, 4));
+    const originalBodyMat = new THREE.MeshStandardMaterial({ color: '#f8fafc' });
+    const skinnedBody = new THREE.SkinnedMesh(bodyGeo, originalBodyMat);
+    skinnedBody.name = 'AvatarBody';
+    const skeleton = new THREE.Skeleton([rootBone, childBone]);
+    skinnedBody.bind(skeleton);
+    cachedScene.add(skinnedBody);
+
+    const eyeMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.1, 8, 8),
+      new THREE.MeshStandardMaterial({ color: '#3b82f6' })
+    );
+    eyeMesh.name = 'Eye_Iris_L';
+    cachedScene.add(eyeMesh);
+
+    const cached: CachedModel = { scene: cachedScene, animations: [] };
+    const modelCache = new Map<string, CachedModel>([['data:model/vrm;base64,abc', cached]]);
+    const entity = createEntity({
+      id: 'vrm_hero',
+      name: 'VRM Hero',
+      tag: 'player',
+      renderable: {
+        type: 'model3d',
+        color: '#ffffff',
+        modelUrl: 'data:model/vrm;base64,abc',
+        celShading: true,
+      },
+    });
+    const container = new THREE.Group();
+    const rec: EntityMeshRecord = {
+      object: container,
+      renderType: 'model3d',
+      modelUrl: entity.renderable.modelUrl,
+      width: 1,
+      height: 1.8,
+      depth: 1,
+      spriteTime: 0,
+      lastSpriteFrame: -1,
+    };
+
+    attachClonedModelToRecord(rec, cached, entity, true, true, modelCache);
+    expect(rec.modelCelShading).toBe(true);
+
+    let toonMeshes = 0;
+    let skinnedOutlines = 0;
+    let eyeOutlines = 0;
+    container.traverse((child) => {
+      if (child instanceof THREE.Mesh) {
+        if (child.material instanceof THREE.MeshToonMaterial) toonMeshes++;
+        if (child instanceof THREE.SkinnedMesh && child.userData.isToonOutline) {
+          skinnedOutlines++;
+          expect(child.skeleton).toBeDefined();
+        }
+        if (child.userData.isToonOutline && child.name.includes('Eye_Iris_L')) {
+          eyeOutlines++;
+        }
+      }
+    });
+    expect(toonMeshes).toBe(2);
+    expect(skinnedOutlines).toBe(1);
+    expect(eyeOutlines).toBe(0);
+    // Original cached model stays unmutated (still MeshStandardMaterial)
+    expect(skinnedBody.material).toBe(originalBodyMat);
+
+    // Scene JSON round-trip preserves model3d celShading flag
+    const scene = new Scene();
+    scene.add(entity);
+    const restored = new Scene();
+    restored.fromJSON(scene.toJSON());
+    expect(restored.get('vrm_hero')?.renderable.celShading).toBe(true);
+
+    expect(() => disposeThreeObject(container)).not.toThrow();
+    disposeThreeObject(cachedScene, true);
   });
 
   it('preserves smooth primitive types and roundness across Scene JSON round-trip', () => {
@@ -234,4 +398,79 @@ describe('CharacterModel & ObjectBrowser helpers', () => {
     expect(groups[groups.length - 1].tag).toBe('voxel');
     expect(groups[groups.length - 1].entities).toHaveLength(2);
   });
+
+  it('stores, lists, updates, loads, and deletes imported 3D models and decodes empty-MIME DataURLs', async () => {
+    clearMemoryModelAssetCache();
+    let changeEvents = 0;
+    const unsubscribe = onModelLibraryChange(() => {
+      changeEvents++;
+    });
+
+    const bytes = new Uint8Array([0x67, 0x6c, 0x54, 0x46, 0x02, 0x00, 0x00, 0x00]); // 'glTF' v2 header
+    const saved = await saveModelAssetToLibrary({
+      name: 'MyVrmAvatar',
+      fileName: 'avatar.vrm',
+      buffer: bytes.buffer,
+      celShading: true,
+    });
+    expect(isStoredModelAssetUri(saved.uri)).toBe(true);
+    expect(saved.format).toBe('vrm');
+    expect(saved.sizeBytes).toBe(bytes.byteLength);
+    expect(changeEvents).toBeGreaterThanOrEqual(1);
+
+    const listed = await listModelAssetsInLibrary();
+    expect(listed.some((item) => item.id === saved.id && item.name === 'MyVrmAvatar')).toBe(true);
+
+    const loadedBuf = await loadModelAssetBuffer(saved.uri);
+    expect(loadedBuf).not.toBeNull();
+    expect(Array.from(new Uint8Array(loadedBuf!))).toEqual(Array.from(bytes));
+
+    await updateModelAssetMeta(saved.id, {
+      thumbnailDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+      celShading: false,
+    });
+    const updatedList = await listModelAssetsInLibrary();
+    const updated = updatedList.find((item) => item.id === saved.id);
+    expect(updated?.thumbnailDataUrl).toBe('data:image/png;base64,iVBORw0KGgo=');
+    expect(updated?.celShading).toBe(false);
+
+    // Empty-MIME base64 DataURL (common when browser reads .vrm via FileReader)
+    const emptyMimeDataUrl = 'data:;base64,Z2xURgIAAAA=';
+    const decoded = parseModelDataUrlToBuffer(emptyMimeDataUrl);
+    expect(decoded).not.toBeNull();
+    expect(Array.from(new Uint8Array(decoded!))).toEqual(Array.from(bytes));
+
+    await deleteModelAssetFromLibrary(saved.id);
+    expect(await loadModelAssetBuffer(saved.uri)).toBeNull();
+    unsubscribe();
+  });
+
+  it('normalizes cm-scale and VRM 0.x external models to target height, centered X/Z, and grounded feet', () => {
+    // Simulate a 180cm-tall VRM 0.x avatar offset away from origin
+    const rawModel = new THREE.Group();
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(60, 180, 40),
+      new THREE.MeshStandardMaterial({ color: '#e2e8f0' })
+    );
+    body.position.set(25, 110, -15); // bottom at y=20, top at y=200
+    rawModel.add(body);
+
+    const normalized = wrapAndNormalizeExternalModel(rawModel, 2.0, { isVrm0: true });
+    normalized.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(normalized);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+
+    expect(size.y).toBeCloseTo(2.0, 2);
+    expect(box.min.y).toBeCloseTo(-1.0, 2);
+    expect(box.max.y).toBeCloseTo(1.0, 2);
+    expect(center.x).toBeCloseTo(0, 2);
+    expect(center.z).toBeCloseTo(0, 2);
+    expect(normalized.children[0].rotation.y).toBeCloseTo(Math.PI, 4);
+
+    disposeThreeObject(normalized, true);
+  });
 });
+

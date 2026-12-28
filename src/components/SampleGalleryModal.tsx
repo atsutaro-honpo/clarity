@@ -1,5 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { preloadPythonRuntime } from '../engine';
+import {
+  isPythonWorkerPlayModeEnabled,
+  preloadPythonRuntime,
+  preloadPythonWorker,
+} from '../engine';
 import type {
   TutorialCategory,
   TutorialDefinition,
@@ -77,26 +81,6 @@ const FEATURED_GAMES: readonly FeaturedConfig[] = [
     accent: '#fde68a',
     fallbackDesc: 'ヤシの木とヨットが浮かぶ地中海リゾート海岸を舞台に、本格レーシングカート12台と虹色アイテム・ドリフト演出で戦う3周グランプリ！',
   },
-  {
-    id: 'open-world-highlands-quest',
-    emoji: '⛰️',
-    title: '広大ハイランド恐竜探索 (360m)',
-    tag: 'terrain3d · レーダー付',
-    gradient: 'linear-gradient(135deg, rgba(16,185,129,0.42) 0%, rgba(14,165,233,0.36) 100%)',
-    border: '#10b981',
-    accent: '#a7f3d0',
-    fallbackDesc: '360×360mの起伏ハイトマップ地形に木・岩・恐竜・5つのレリック・山頂ビーコンを自動配置したオープンワールド探索ゲーム。',
-  },
-  {
-    id: 'open-world-first-game',
-    emoji: '🏔️',
-    title: '広大な世界で最初の冒険',
-    tag: '入門おすすめ',
-    gradient: 'linear-gradient(135deg, rgba(2,132,199,0.42) 0%, rgba(16,185,129,0.32) 100%)',
-    border: '#38bdf8',
-    accent: '#bae6fd',
-    fallbackDesc: '雪冠の山々と湖を舞台に、探索・時間帯切替・キャラ改造・アイテム配置を 2 分で体験できます。',
-  },
 ];
 
 type CategoryFilter = 'all' | TutorialCategory;
@@ -118,28 +102,45 @@ export const SampleGalleryModal: React.FC<SampleGalleryModalProps> = ({
   const [filter, setFilter] = useState<CategoryFilter>('all');
   const [query, setQuery] = useState('');
 
+  const [reloadToken, setReloadToken] = useState(0);
+
   useEffect(() => {
-    void preloadPythonRuntime().catch(() => {});
+    if (isPythonWorkerPlayModeEnabled()) {
+      void preloadPythonWorker().catch(() => {});
+    } else {
+      void preloadPythonRuntime().catch(() => {});
+    }
   }, []);
 
   useEffect(() => {
     let mounted = true;
-    import('../games/TutorialScenes')
-      .then((mod) => {
-        if (mounted) {
-          setTutorials(mod.TUTORIAL_SCENES);
+    const loadWithRetry = async () => {
+      let lastErr: unknown;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const mod = await import('../games/TutorialScenes');
+          if (mounted) {
+            setLoadError(null);
+            setTutorials(mod.TUTORIAL_SCENES);
+          }
+          return;
+        } catch (err) {
+          lastErr = err;
+          if (attempt < 2) {
+            await new Promise<void>((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
+          }
         }
-      })
-      .catch((err) => {
-        console.error('Failed to load TutorialScenes:', err);
-        if (mounted) {
-          setLoadError('サンプル一覧の読み込みに失敗しました。');
-        }
-      });
+      }
+      console.error('Failed to load TutorialScenes:', lastErr);
+      if (mounted) {
+        setLoadError('サンプル一覧の読み込みに失敗しました。再試行またはページ再読込をお試しください。');
+      }
+    };
+    void loadWithRetry();
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [reloadToken]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -262,9 +263,33 @@ export const SampleGalleryModal: React.FC<SampleGalleryModalProps> = ({
                 border: '1px solid #ef4444',
                 color: '#fecaca',
                 fontSize: 13.5,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap',
               }}
             >
-              {loadError}
+              <span>{loadError}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setLoadError(null);
+                  setReloadToken((n) => n + 1);
+                }}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 8,
+                  border: '1px solid #34d399',
+                  background: '#059669',
+                  color: '#ffffff',
+                  fontSize: 12.5,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                🔄 再試行
+              </button>
             </div>
           ) : !tutorials ? (
             <div

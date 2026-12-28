@@ -70,7 +70,8 @@ export interface DebugPanelProps {
   onToggleBloom: () => void;
   onToggleRealisticWater: () => void;
   onToggleRealisticEnvironment: () => void;
-  onSetGraphicsQuality: (quality: 'lightweight' | 'realistic') => void;
+  onToggleCinematicGraphics?: () => void;
+  onSetGraphicsQuality: (quality: 'lightweight' | 'realistic' | 'cinematic') => void;
   onSetWaterShaderLab?: (params: Partial<WaterShaderLabParams>) => void;
   onSetSkyShaderLab?: (params: Partial<SkyShaderLabParams>) => void;
   aiBridgeState?: AIBridgeStateSnapshot;
@@ -151,6 +152,7 @@ export const DebugPanel: React.FC<DebugPanelProps> = React.memo(({
   onToggleBloom,
   onToggleRealisticWater,
   onToggleRealisticEnvironment,
+  onToggleCinematicGraphics,
   onSetGraphicsQuality,
   onSetWaterShaderLab,
   onSetSkyShaderLab,
@@ -1002,6 +1004,7 @@ export const DebugPanel: React.FC<DebugPanelProps> = React.memo(({
           onToggleBloom={onToggleBloom}
           onToggleRealisticWater={onToggleRealisticWater}
           onToggleRealisticEnvironment={onToggleRealisticEnvironment}
+          onToggleCinematicGraphics={onToggleCinematicGraphics}
           onSetGraphicsQuality={onSetGraphicsQuality}
           onSetWaterShaderLab={onSetWaterShaderLab}
           onSetSkyShaderLab={onSetSkyShaderLab}

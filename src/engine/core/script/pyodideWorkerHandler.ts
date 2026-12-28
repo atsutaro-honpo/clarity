@@ -1,3 +1,9 @@
+import { SplinePath } from '../Path';
+import {
+  normalizeTerrainConfig,
+  sampleTerrainLocalHeight,
+  type NormalizedTerrainConfig,
+} from '../Terrain';
 import { CLARITY_PYTHON_BOOTSTRAP } from './pythonBootstrap';
 import type {
   PythonWorkerRequest,
@@ -16,7 +22,16 @@ interface WorkerPyodide {
   runPython: (code: string) => unknown;
   globals: {
     get: (name: string) => unknown;
+    set: (name: string, value: unknown) => void;
   };
+}
+
+interface WorkerTerrainEntry {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  terrain: NormalizedTerrainConfig;
 }
 
 /**
@@ -39,20 +54,123 @@ class _WAttrDict(dict):
     def __setattr__(self, name, value):
         self[name] = value
 
-def _w_wrap_dict(obj):
+def _w_to_plain(obj):
     if isinstance(obj, dict):
-        d = _WAttrDict()
-        for k, v in obj.items():
-            d[k] = _w_wrap_dict(v)
-        return d
-    if isinstance(obj, list):
-        return [_w_wrap_dict(item) for item in obj]
+        return {str(k): _w_to_plain(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_w_to_plain(item) for item in obj]
+    if isinstance(obj, float):
+        return obj if _w_math.isfinite(obj) else 0.0
     return obj
 
+class _WTrackedDict(dict):
+    def __init__(self, initial, on_mutate):
+        super().__init__()
+        object.__setattr__(self, "_on_mutate", on_mutate)
+        for k, v in initial.items():
+            dict.__setitem__(self, k, _w_wrap_tracked(v, on_mutate))
+
+    def _notify(self):
+        cb = object.__getattribute__(self, "_on_mutate")
+        if cb is not None:
+            cb()
+
+    def __getattr__(self, name):
+        if name.startswith("_"):
+            raise AttributeError(name)
+        if name in self:
+            return self[name]
+        raise AttributeError(name)
+
+    def __setattr__(self, name, value):
+        if name.startswith("_"):
+            object.__setattr__(self, name, value)
+            return
+        self[name] = value
+
+    def __setitem__(self, key, value):
+        cb = object.__getattribute__(self, "_on_mutate")
+        dict.__setitem__(self, key, _w_wrap_tracked(value, cb))
+        self._notify()
+
+    def __delitem__(self, key):
+        dict.__delitem__(self, key)
+        self._notify()
+
+    def update(self, *args, **kwargs):
+        cb = object.__getattribute__(self, "_on_mutate")
+        other = dict(*args, **kwargs)
+        for k, v in other.items():
+            dict.__setitem__(self, k, _w_wrap_tracked(v, cb))
+        self._notify()
+
+    def pop(self, *args):
+        res = dict.pop(self, *args)
+        self._notify()
+        return res
+
+    def clear(self):
+        dict.clear(self)
+        self._notify()
+
+def _w_wrap_tracked(obj, on_mutate):
+    if isinstance(obj, dict):
+        return _WTrackedDict(obj, on_mutate)
+    if isinstance(obj, list):
+        return [_w_wrap_tracked(item, on_mutate) for item in obj]
+    return obj
+
+class _WComponentsDict(dict):
+    def __init__(self, initial, owner):
+        super().__init__()
+        object.__setattr__(self, "_owner", owner)
+        self._replace_all(initial)
+
+    def _replace_all(self, initial):
+        dict.clear(self)
+        owner = object.__getattribute__(self, "_owner")
+        if isinstance(initial, dict):
+            for k, v in initial.items():
+                key = str(k)
+                def _make_cb(comp_key=key):
+                    def _cb():
+                        val = dict.get(self, comp_key)
+                        owner._record_component(comp_key, _w_to_plain(val))
+                    return _cb
+                dict.__setitem__(self, key, _w_wrap_tracked(v, _make_cb()))
+
+    def __getattr__(self, name):
+        if name.startswith("_"):
+            raise AttributeError(name)
+        if name in self:
+            return self[name]
+        raise AttributeError(name)
+
+    def __setattr__(self, name, value):
+        if name.startswith("_"):
+            object.__setattr__(self, name, value)
+            return
+        self[name] = value
+
+    def __setitem__(self, key, value):
+        k = str(key)
+        owner = object.__getattribute__(self, "_owner")
+        def _cb(comp_key=k):
+            val = dict.get(self, comp_key)
+            owner._record_component(comp_key, _w_to_plain(val))
+        dict.__setitem__(self, k, _w_wrap_tracked(value, _cb))
+        owner._record_component(k, _w_to_plain(value))
+
 class _WTransform:
-    def __init__(self, data, on_change):
+    def __init__(self, data, owner):
         object.__setattr__(self, "_data", dict(data))
-        object.__setattr__(self, "_on_change", on_change)
+        object.__setattr__(self, "_owner", owner)
+
+    def _refresh(self, data):
+        d = object.__getattribute__(self, "_data")
+        d.clear()
+        if isinstance(data, dict):
+            d.update(data)
 
     def __getattr__(self, name):
         d = object.__getattribute__(self, "_data")
@@ -65,58 +183,131 @@ class _WTransform:
         if isinstance(value, (int, float)) and _w_math.isfinite(value):
             val = float(value)
             d[name] = val
-            object.__getattribute__(self, "_on_change")(name, val)
+            object.__getattribute__(self, "_owner")._record_transform(name, val)
+
+_W_RENDERABLE_DEFAULTS = {
+    "type": "box3d",
+    "color": "#ffffff",
+    "visible": True,
+    "emissive": None,
+    "emissiveIntensity": 0.0,
+    "opacity": 1.0,
+    "metalness": 0.0,
+    "roughness": 0.5,
+    "visualPreset": None,
+    "blockPreset": None,
+    "castShadow": True,
+    "receiveShadow": True,
+    "modelUrl": None,
+    "textureUrl": None,
+}
+
+_W_RENDERABLE_BOOL_KEYS = {"visible", "castShadow", "receiveShadow"}
+_W_RENDERABLE_NUM_KEYS = {"emissiveIntensity", "opacity", "metalness", "roughness"}
 
 class _WRenderable:
-    def __init__(self, color, visible, on_change):
-        object.__setattr__(self, "_color", color)
-        object.__setattr__(self, "_visible", bool(visible))
-        object.__setattr__(self, "_on_change", on_change)
+    def __init__(self, data, owner):
+        object.__setattr__(self, "_data", dict(data))
+        object.__setattr__(self, "_owner", owner)
+
+    def _refresh(self, data):
+        d = object.__getattribute__(self, "_data")
+        d.clear()
+        if isinstance(data, dict):
+            d.update(data)
 
     def __getattr__(self, name):
-        if name == "color":
-            return object.__getattribute__(self, "_color")
-        if name == "visible":
-            return object.__getattribute__(self, "_visible")
+        d = object.__getattribute__(self, "_data")
+        if name in d:
+            return d[name]
+        if name in _W_RENDERABLE_DEFAULTS:
+            return _W_RENDERABLE_DEFAULTS[name]
         raise AttributeError(name)
 
     def __setattr__(self, name, value):
-        if name == "color":
-            object.__setattr__(self, "_color", str(value))
-            object.__getattribute__(self, "_on_change")("color", str(value))
-        elif name == "visible":
-            object.__setattr__(self, "_visible", bool(value))
-            object.__getattribute__(self, "_on_change")("visible", bool(value))
+        d = object.__getattribute__(self, "_data")
+        owner = object.__getattribute__(self, "_owner")
+        if name in _W_RENDERABLE_BOOL_KEYS:
+            val = bool(value)
+        elif name in _W_RENDERABLE_NUM_KEYS:
+            if not isinstance(value, (int, float)) or not _w_math.isfinite(value):
+                return
+            val = float(value)
+        elif value is None:
+            val = None
+        elif isinstance(value, (bool, int, float)):
+            val = value
+        else:
+            val = str(value)
+        d[name] = val
+        owner._record_renderable(name, val)
+
+def _w_extract_renderable_dict(snap):
+    r = snap.get("renderable")
+    if isinstance(r, dict):
+        out = dict(r)
+        out.setdefault("type", snap.get("renderType", "box3d"))
+        out.setdefault("color", snap.get("color", "#ffffff"))
+        out.setdefault("visible", bool(snap.get("visible", True)))
+        return out
+    return {
+        "type": snap.get("renderType", "box3d"),
+        "color": snap.get("color", "#ffffff"),
+        "visible": bool(snap.get("visible", True)),
+    }
 
 class _WEntity:
-    def __init__(self, snap, mutations, is_spawned=False, spawn_opts=None):
-        object.__setattr__(self, "_snap", snap)
-        object.__setattr__(self, "_mutations", mutations)
-        object.__setattr__(self, "_is_spawned", is_spawned)
+    def __init__(self, snap, is_spawned=False, spawn_opts=None):
+        object.__setattr__(self, "_snap", dict(snap))
+        object.__setattr__(self, "_is_spawned", bool(is_spawned))
         object.__setattr__(self, "_spawn_opts", spawn_opts)
-        eid = snap["id"]
+        object.__setattr__(self, "_transform", _WTransform(snap.get("transform", {}), self))
+        object.__setattr__(self, "_renderable", _WRenderable(_w_extract_renderable_dict(snap), self))
+        object.__setattr__(self, "_components", _WComponentsDict(snap.get("components", {}), self))
 
-        def _on_t(k, v):
-            if is_spawned and spawn_opts is not None:
-                spawn_opts.setdefault("transform", {})[k] = v
+    def _refresh(self, snap):
+        s = object.__getattribute__(self, "_snap")
+        s.clear()
+        s.update(snap)
+        object.__setattr__(self, "_is_spawned", False)
+        object.__setattr__(self, "_spawn_opts", None)
+        object.__getattribute__(self, "_transform")._refresh(snap.get("transform", {}))
+        object.__getattribute__(self, "_renderable")._refresh(_w_extract_renderable_dict(snap))
+        object.__getattribute__(self, "_components")._replace_all(snap.get("components", {}))
+
+    def _record_transform(self, key, val):
+        if object.__getattribute__(self, "_is_spawned"):
+            opts = object.__getattribute__(self, "_spawn_opts")
+            if opts is not None:
+                opts.setdefault("transform", {})[key] = val
                 return
-            m = mutations.setdefault(eid, {})
-            m.setdefault("transform", {})[k] = v
+        eid = object.__getattribute__(self, "_snap")["id"]
+        _w_active_mutations.setdefault(eid, {}).setdefault("transform", {})[key] = val
 
-        def _on_r(k, v):
-            if is_spawned and spawn_opts is not None:
-                spawn_opts.setdefault("renderable", {})[k] = v
+    def _record_renderable(self, key, val):
+        if object.__getattribute__(self, "_is_spawned"):
+            opts = object.__getattribute__(self, "_spawn_opts")
+            if opts is not None:
+                opts.setdefault("renderable", {})[key] = val
                 return
-            m = mutations.setdefault(eid, {})
-            m[k] = v
+        eid = object.__getattribute__(self, "_snap")["id"]
+        m = _w_active_mutations.setdefault(eid, {})
+        m.setdefault("renderable", {})[key] = val
+        if key == "color" and isinstance(val, str):
+            m["color"] = val
+        elif key == "visible":
+            m["visible"] = bool(val)
 
-        object.__setattr__(self, "_transform", _WTransform(snap.get("transform", {}), _on_t))
-        object.__setattr__(
-            self,
-            "_renderable",
-            _WRenderable(snap.get("color", "#ffffff"), snap.get("visible", True), _on_r),
-        )
-        object.__setattr__(self, "_components", _w_wrap_dict(snap.get("components", {})))
+    def _record_component(self, comp_key, val):
+        if comp_key == "script":
+            return
+        if object.__getattribute__(self, "_is_spawned"):
+            opts = object.__getattribute__(self, "_spawn_opts")
+            if opts is not None:
+                opts.setdefault("components", {})[comp_key] = val
+                return
+        eid = object.__getattribute__(self, "_snap")["id"]
+        _w_active_mutations.setdefault(eid, {}).setdefault("components", {})[comp_key] = val
 
     def __getattr__(self, name):
         if name == "transform":
@@ -128,11 +319,14 @@ class _WEntity:
         snap = object.__getattribute__(self, "_snap")
         if name in snap:
             return snap[name]
+        if name == "physicsDirty":
+            return False
+        if name == "colliderShape":
+            return "box"
         raise AttributeError(name)
 
     def __setattr__(self, name, value):
         snap = object.__getattribute__(self, "_snap")
-        mutations = object.__getattribute__(self, "_mutations")
         is_spawned = object.__getattribute__(self, "_is_spawned")
         spawn_opts = object.__getattribute__(self, "_spawn_opts")
         eid = snap["id"]
@@ -143,21 +337,21 @@ class _WEntity:
                 if is_spawned and spawn_opts is not None:
                     spawn_opts[name] = val
                 else:
-                    mutations.setdefault(eid, {})[name] = val
+                    _w_active_mutations.setdefault(eid, {})[name] = val
         elif name in ("name", "tag"):
             val = str(value)
             snap[name] = val
             if is_spawned and spawn_opts is not None:
                 spawn_opts[name] = val
             else:
-                mutations.setdefault(eid, {})[name] = val
-        elif name in ("isStatic", "isTrigger"):
+                _w_active_mutations.setdefault(eid, {})[name] = val
+        elif name in ("isStatic", "isTrigger", "physicsDirty"):
             val = bool(value)
             snap[name] = val
             if is_spawned and spawn_opts is not None:
                 spawn_opts[name] = val
             else:
-                mutations.setdefault(eid, {})[name] = val
+                _w_active_mutations.setdefault(eid, {})[name] = val
 
 class _WInput:
     def __init__(self, snap):
@@ -238,6 +432,23 @@ class _WScene:
             self._removed.append(eid)
             return True
         return False
+
+    def get_children(self, parent_id):
+        pid = str(parent_id)
+        return [e for e in self._entities.values() if getattr(e, "parentId", None) == pid]
+
+    def get_descendants(self, parent_id):
+        out = []
+        queue = list(self.get_children(parent_id))
+        seen = set()
+        while queue:
+            cur = queue.pop(0)
+            if cur.id in seen:
+                continue
+            seen.add(cur.id)
+            out.append(cur)
+            queue.extend(self.get_children(cur.id))
+        return out
 
     def get_variable(self, name):
         return self._vars.get(str(name))
@@ -371,8 +582,69 @@ def _w_ray_aabb(ox, oy, oz, dx, dy, dz, min_x, max_x, min_y, max_y, min_z, max_z
         return None
     return (tmin, nx, ny, nz)
 
+def _w_ray_sphere(ox, oy, oz, dx, dy, dz, cx, cy, cz, radius, max_dist):
+    mx = ox - cx
+    my = oy - cy
+    mz = oz - cz
+    b = mx * dx + my * dy + mz * dz
+    c = mx * mx + my * my + mz * mz - radius * radius
+    if c > 0.0 and b > 0.0:
+        return None
+    discr = b * b - c
+    if discr < 0.0:
+        return None
+    t = -b - _w_math.sqrt(discr)
+    if t < 0.0:
+        t = 0.0
+    if t > max_dist:
+        return None
+    hx = ox + dx * t - cx
+    hy = oy + dy * t - cy
+    hz = oz + dz * t - cz
+    ln = _w_math.hypot(hx, hy, hz) or 1.0
+    return (t, hx / ln, hy / ln, hz / ln)
+
+def _w_ray_obb(ox, oy, oz, dx, dy, dz, t, max_dist):
+    cx = _w_math.cos(float(t.rotationX))
+    sx = _w_math.sin(float(t.rotationX))
+    cy = _w_math.cos(float(t.rotationY))
+    sy = _w_math.sin(float(t.rotationY))
+    cz = _w_math.cos(float(t.rotationZ))
+    sz = _w_math.sin(float(t.rotationZ))
+    r00 = cy * cz
+    r01 = -cy * sz
+    r02 = sy
+    r10 = cx * sz + cz * sx * sy
+    r11 = cx * cz - sx * sy * sz
+    r12 = -cy * sx
+    r20 = sx * sz - cx * cz * sy
+    r21 = cz * sx + cx * sy * sz
+    r22 = cx * cy
+    rx = ox - float(t.x)
+    ry = oy - float(t.y)
+    rz = oz - float(t.z)
+    lox = r00 * rx + r10 * ry + r20 * rz
+    loy = r01 * rx + r11 * ry + r21 * rz
+    loz = r02 * rx + r12 * ry + r22 * rz
+    ldx = r00 * dx + r10 * dy + r20 * dz
+    ldy = r01 * dx + r11 * dy + r21 * dz
+    ldz = r02 * dx + r12 * dy + r22 * dz
+    hx = max(0.001, abs(float(t.width) * float(t.scaleX)) * 0.5)
+    hy = max(0.001, abs(float(t.height) * float(t.scaleY)) * 0.5)
+    hz = max(0.001, abs(float(t.depth) * float(t.scaleZ)) * 0.5)
+    hit = _w_ray_aabb(lox, loy, loz, ldx, ldy, ldz, -hx, hx, -hy, hy, -hz, hz, max_dist)
+    if hit is None:
+        return None
+    dist, lnx, lny, lnz = hit
+    return (
+        dist,
+        r00 * lnx + r01 * lny + r02 * lnz,
+        r10 * lnx + r11 * lny + r12 * lnz,
+        r20 * lnx + r21 * lny + r22 * lnz,
+    )
+
 class _WContext:
-    def __init__(self, scene, inp, sound, particles, hud, camera_yaw, hud_patch, camera_calls, logs, active_ref, camera_aim_ray, damage_calls, load_level_ref):
+    def __init__(self, scene, inp, sound, particles, hud, camera_yaw, hud_patch, camera_calls, logs, active_ref, camera_aim_ray, damage_calls, load_level_ref, record_history_ref):
         self.scene = scene
         self.input = inp
         self.sound = sound
@@ -386,6 +658,7 @@ class _WContext:
         self._camera_aim_ray = camera_aim_ray
         self._damage_calls = damage_calls
         self._load_level_ref = load_level_ref
+        self._record_history_ref = record_history_ref
 
     def get_hud(self):
         return dict(self._hud)
@@ -436,6 +709,19 @@ class _WContext:
         }
         return True
 
+    def record_history(self):
+        self._record_history_ref[0] += 1
+
+    def get_terrain_height(self, x, z, terrain_id=None):
+        res = _js_worker_get_terrain_height(
+            repr(float(x)),
+            repr(float(z)),
+            "" if terrain_id is None else str(terrain_id),
+        )
+        if not res:
+            return None
+        return float(res)
+
     def raycast(self, origin, direction, opts=None):
         ox, oy, oz = _w_vec3_xyz(origin, (0.0, 0.0, 0.0))
         dx, dy, dz = _w_vec3_xyz(direction, (0.0, 0.0, -1.0))
@@ -447,7 +733,7 @@ class _WContext:
         dz /= dlen
 
         options = opts if isinstance(opts, dict) else {}
-        max_dist = float(options.get("maxDistance", 100.0))
+        max_dist = float(options.get("maxDistance", 200.0))
         exclude_ids = set(str(x) for x in (options.get("excludeIds") or []))
         include_tags = set(str(x) for x in (options.get("includeTags") or []))
         exclude_triggers = bool(options.get("excludeTriggers", False))
@@ -456,6 +742,9 @@ class _WContext:
         for ent in self.scene._entities.values():
             if ent.id in exclude_ids:
                 continue
+            r_type = ent.renderable.type
+            if r_type == "pointLight" or r_type == "empty":
+                continue
             if not ent.renderable.visible:
                 continue
             if exclude_triggers and ent.isTrigger:
@@ -463,16 +752,27 @@ class _WContext:
             if include_tags and ent.tag not in include_tags:
                 continue
             t = ent.transform
-            hw = abs(float(t.width) * float(t.scaleX)) * 0.5
-            hh = abs(float(t.height) * float(t.scaleY)) * 0.5
-            hd = abs(float(t.depth) * float(t.scaleZ)) * 0.5
-            hit = _w_ray_aabb(
-                ox, oy, oz, dx, dy, dz,
-                float(t.x) - hw, float(t.x) + hw,
-                float(t.y) - hh, float(t.y) + hh,
-                float(t.z) - hd, float(t.z) + hd,
-                max_dist if best is None else best[0],
-            )
+            limit = max_dist if best is None else best[0]
+            if ent.colliderShape == "sphere":
+                rad = max(
+                    abs(float(t.width) * float(t.scaleX)),
+                    abs(float(t.height) * float(t.scaleY)),
+                    abs(float(t.depth) * float(t.scaleZ)),
+                ) * 0.5
+                hit = _w_ray_sphere(ox, oy, oz, dx, dy, dz, float(t.x), float(t.y), float(t.z), rad, limit)
+            elif abs(float(t.rotationX)) > 1e-4 or abs(float(t.rotationY)) > 1e-4 or abs(float(t.rotationZ)) > 1e-4:
+                hit = _w_ray_obb(ox, oy, oz, dx, dy, dz, t, limit)
+            else:
+                hw = abs(float(t.width) * float(t.scaleX)) * 0.5
+                hh = abs(float(t.height) * float(t.scaleY)) * 0.5
+                hd = abs(float(t.depth) * float(t.scaleZ)) * 0.5
+                hit = _w_ray_aabb(
+                    ox, oy, oz, dx, dy, dz,
+                    float(t.x) - hw, float(t.x) + hw,
+                    float(t.y) - hh, float(t.y) + hh,
+                    float(t.z) - hd, float(t.z) + hd,
+                    limit,
+                )
             if hit is not None:
                 dist, nx, ny, nz = hit
                 if best is None or dist < best[0]:
@@ -507,6 +807,9 @@ class _WContext:
 
 _w_compiled_cache = {}
 _w_instances = {}
+_w_entity_pool = {}
+_w_terrains_by_id = {}
+_w_terrains_dirty = True
 _w_spawn_seq = 0
 _w_active_mutations = {}
 _w_active_damage_calls = []
@@ -517,10 +820,17 @@ def _w_create_entity(opts=None):
     raw = dict(opts) if isinstance(opts, dict) else {}
     eid = str(raw.get("id") or f"worker_spawn_{_w_spawn_seq}")
     raw["id"] = eid
+    raw_renderable = dict(raw.get("renderable")) if isinstance(raw.get("renderable"), dict) else {}
+    raw_renderable.setdefault("type", "box3d")
+    raw_renderable.setdefault("color", "#ffffff")
+    raw_renderable.setdefault("visible", True)
     snap = {
         "id": eid,
         "name": str(raw.get("name", "Entity")),
         "tag": str(raw.get("tag", "prop")),
+        "parentId": raw.get("parentId"),
+        "colliderShape": str(raw.get("colliderShape", "box")),
+        "renderType": str(raw_renderable.get("type", "box3d")),
         "isStatic": bool(raw.get("isStatic", False)),
         "isTrigger": bool(raw.get("isTrigger", False)),
         "vx": float(raw.get("vx", 0.0)),
@@ -535,11 +845,12 @@ def _w_create_entity(opts=None):
             "width": 1.0, "height": 1.0, "depth": 1.0,
             **(raw.get("transform") if isinstance(raw.get("transform"), dict) else {}),
         },
-        "color": (raw.get("renderable") or {}).get("color", "#ffffff") if isinstance(raw.get("renderable"), dict) else "#ffffff",
-        "visible": True,
+        "color": raw_renderable.get("color", "#ffffff"),
+        "visible": bool(raw_renderable.get("visible", True)),
+        "renderable": raw_renderable,
         "components": dict(raw.get("components") or {}) if isinstance(raw.get("components"), dict) else {},
     }
-    return _WEntity(snap, _w_active_mutations, is_spawned=True, spawn_opts=raw)
+    return _WEntity(snap, is_spawned=True, spawn_opts=raw)
 
 def _w_apply_damage(target, amount, attacker_team="neutral", ctx=None, opts=None):
     target_id = target.id if isinstance(target, _WEntity) else str(target)
@@ -608,8 +919,10 @@ def _w_apply_damage(target, amount, attacker_team="neutral", ctx=None, opts=None
         rem_shield = cur_shield
         rem_hp = cur_hp
         defeated = cur_hp <= 0.0
-        h["shield"] = cur_shield
-        h["hp"] = cur_hp
+        # Update local Python view without emitting a duplicate components.health mutation;
+        # the authoritative applyDamage() replay on main thread applies damage + onZeroEvent once.
+        dict.__setitem__(h, "shield", cur_shield)
+        dict.__setitem__(h, "hp", cur_hp)
 
     _w_active_damage_calls.append({
         "targetId": target_id,
@@ -626,12 +939,48 @@ def _w_apply_damage(target, amount, attacker_team="neutral", ctx=None, opts=None
         "defeated": defeated,
     }
 
+def _w_spline_path(points, options=None, **kwargs):
+    pts = []
+    for p in points:
+        if isinstance(p, dict):
+            item = {
+                "x": float(p.get("x", 0.0)),
+                "y": float(p.get("y", 0.0)),
+                "z": float(p.get("z", 0.0)),
+            }
+            if "bankDeg" in p and p["bankDeg"] is not None:
+                item["bankDeg"] = float(p["bankDeg"])
+            elif "bank_deg" in p and p["bank_deg"] is not None:
+                item["bankDeg"] = float(p["bank_deg"])
+            if isinstance(p.get("meta"), dict):
+                item["meta"] = dict(p["meta"])
+            pts.append(item)
+        elif isinstance(p, (list, tuple)) and len(p) >= 3:
+            pts.append({"x": float(p[0]), "y": float(p[1]), "z": float(p[2])})
+        else:
+            pts.append({
+                "x": float(getattr(p, "x", 0.0)),
+                "y": float(getattr(p, "y", 0.0)),
+                "z": float(getattr(p, "z", 0.0)),
+            })
+    opts = {}
+    if isinstance(options, dict):
+        opts.update(options)
+    if kwargs:
+        opts.update(kwargs)
+    raw_json = _js_create_spline_path_json(_w_json.dumps(pts), _w_json.dumps(opts))
+    return _PySplinePath(_w_json.loads(raw_json))
+
 _clarity_mod.create_entity = _w_create_entity
 _clarity_mod.apply_damage = _w_apply_damage
+_clarity_mod.SplinePath = _w_spline_path
 
 def _w_reset_scripts():
-    global _w_spawn_seq
+    global _w_spawn_seq, _w_terrains_dirty
     _w_instances.clear()
+    _w_entity_pool.clear()
+    _w_terrains_by_id.clear()
+    _w_terrains_dirty = True
     _w_spawn_seq = 0
 
 def _w_format_err(exc):
@@ -650,14 +999,18 @@ def _w_format_err(exc):
     return f"{last} (line {line_no})" if line_no else last
 
 def _w_step_scripts(snapshot_json):
-    global _w_active_mutations, _w_active_damage_calls
+    global _w_active_mutations, _w_active_damage_calls, _w_terrains_dirty
     snap = _w_json.loads(snapshot_json)
+    if snap.get("resetBeforeStep"):
+        _w_reset_scripts()
+
     dt = float(snap.get("dt", 1.0 / 60.0))
     mutations = {}
     _w_active_mutations = mutations
     damage_calls = []
     _w_active_damage_calls = damage_calls
     load_level_ref = [None]
+    record_history_ref = [0]
     spawned_list = []
     removed_list = []
     hud_patch = {}
@@ -669,13 +1022,53 @@ def _w_step_scripts(snapshot_json):
     logs = []
     script_errors = {}
 
-    entities_by_id = {}
-    for es in snap.get("entities", []):
-        entities_by_id[es["id"]] = _WEntity(es, mutations)
+    is_incremental = bool(snap.get("incremental", False))
+    incoming_entities = snap.get("entities", [])
+
+    if is_incremental:
+        for rem_id in snap.get("removedEntityIds", []):
+            rid = str(rem_id)
+            _w_entity_pool.pop(rid, None)
+            if rid in _w_terrains_by_id:
+                del _w_terrains_by_id[rid]
+                _w_terrains_dirty = True
+    else:
+        incoming_ids = {es["id"] for es in incoming_entities}
+        for old_id in list(_w_entity_pool.keys()):
+            if old_id not in incoming_ids:
+                del _w_entity_pool[old_id]
+                if old_id in _w_terrains_by_id:
+                    del _w_terrains_by_id[old_id]
+                    _w_terrains_dirty = True
+
+    for es in incoming_entities:
+        eid = es["id"]
+        existing = _w_entity_pool.get(eid)
+        if existing is not None:
+            existing._refresh(es)
+        else:
+            _w_entity_pool[eid] = _WEntity(es)
+        if es.get("renderType") == "terrain3d" and isinstance(es.get("terrain"), dict):
+            tr = es.get("transform") or {}
+            _w_terrains_by_id[eid] = {
+                "id": eid,
+                "x": float(tr.get("x", 0.0)),
+                "y": float(tr.get("y", 0.0)),
+                "z": float(tr.get("z", 0.0)),
+                "terrain": es["terrain"],
+            }
+            _w_terrains_dirty = True
+        elif eid in _w_terrains_by_id:
+            del _w_terrains_by_id[eid]
+            _w_terrains_dirty = True
+
+    if _w_terrains_dirty:
+        _js_worker_set_terrains_json(_w_json.dumps(list(_w_terrains_by_id.values())))
+        _w_terrains_dirty = False
 
     active_ref = ["", "Script"]
     scene = _WScene(
-        entities_by_id,
+        _w_entity_pool,
         snap.get("environment", {}),
         snap.get("variables", {}),
         spawned_list,
@@ -700,15 +1093,24 @@ def _w_step_scripts(snapshot_json):
         snap.get("cameraAimRay"),
         damage_calls,
         load_level_ref,
+        record_history_ref,
     )
 
     col_map = {}
     col_events = []
     for c in snap.get("collisions", []):
-        ea = entities_by_id.get(c["aId"])
-        eb = entities_by_id.get(c["bId"])
+        ea = _w_entity_pool.get(c["aId"])
+        eb = _w_entity_pool.get(c["bId"])
         if ea is not None and eb is not None:
-            ev = _WAttrDict({"entityA": ea, "entityB": eb, "isTrigger": bool(c.get("isTrigger", False))})
+            ev = _WAttrDict({
+                "entityA": ea,
+                "entityB": eb,
+                "normalX": float(c.get("normalX", 0.0)),
+                "normalY": float(c.get("normalY", 0.0)),
+                "normalZ": float(c.get("normalZ", 0.0)),
+                "penetration": float(c.get("penetration", 0.0)),
+                "isTrigger": bool(c.get("isTrigger", False)),
+            })
             col_events.append(ev)
             col_map.setdefault(ea.id, []).append(eb)
             col_map.setdefault(eb.id, []).append(ea)
@@ -716,7 +1118,7 @@ def _w_step_scripts(snapshot_json):
     for target in snap.get("targets", []):
         eid = target["entityId"]
         code = target.get("code", "")
-        ent = entities_by_id.get(eid)
+        ent = _w_entity_pool.get(eid)
         if ent is None or not str(code).strip():
             continue
         active_ref[0] = eid
@@ -755,6 +1157,7 @@ def _w_step_scripts(snapshot_json):
                     "__clarity_loop_tick__": _clarity_loop_tick,
                     "create_entity": _w_create_entity,
                     "apply_damage": _w_apply_damage,
+                    "SplinePath": _w_spline_path,
                     "basis_to_euler_xyz": _clarity_basis_to_euler_xyz,
                     "State": State,
                     "print": _print_fn,
@@ -799,6 +1202,7 @@ def _w_step_scripts(snapshot_json):
         "removedEntityIds": removed_list,
         "damageCalls": damage_calls,
         "loadLevelCall": load_level_ref[0],
+        "recordHistoryCount": record_history_ref[0],
         "hudPatch": hud_patch if hud_patch else None,
         "variableUpdates": var_updates,
         "environmentPatch": env_patch if env_patch else None,
@@ -828,6 +1232,21 @@ function isNodeEnv(): boolean {
   return Boolean(proc?.versions?.node);
 }
 
+function resolveDefaultWorkerIndexURL(): string {
+  try {
+    const loc = (globalThis as { location?: { href?: string; origin?: string } }).location;
+    if (loc?.origin && loc.origin !== 'null') {
+      return new URL('/pyodide/', loc.origin).href;
+    }
+    if (loc?.href) {
+      return new URL('/pyodide/', loc.href).href;
+    }
+  } catch {
+    // ignore URL resolution failure
+  }
+  return './pyodide/';
+}
+
 /**
  * Pyodide WebWorker のメッセージハンドラ（Worker 内・インプロセス試験の双方で利用可能）。
  */
@@ -844,8 +1263,69 @@ export function createPyodideWorkerSession(): PyodideWorkerRuntimeSession {
           ? indexURL
             ? { indexURL }
             : undefined
-          : { indexURL: indexURL ?? './pyodide/' };
+          : { indexURL: indexURL ?? resolveDefaultWorkerIndexURL() };
         const py = (await pyodideMod.loadPyodide(loadOptions)) as unknown as WorkerPyodide;
+        let activeTerrains: WorkerTerrainEntry[] = [];
+        py.globals.set(
+          '_js_create_spline_path_json',
+          (pointsJson: string, optsJson: string): string => {
+            const pts = JSON.parse(pointsJson) as ConstructorParameters<typeof SplinePath>[0];
+            const opts = optsJson
+              ? (JSON.parse(optsJson) as ConstructorParameters<typeof SplinePath>[1])
+              : undefined;
+            const sp = new SplinePath(pts, opts);
+            return JSON.stringify({
+              closed: sp.closed,
+              totalLength: sp.totalLength,
+              samples: sp.samples,
+            });
+          }
+        );
+        py.globals.set('_js_worker_set_terrains_json', (terrainsJson: string): void => {
+          try {
+            const parsed = JSON.parse(terrainsJson) as Array<{
+              id: string;
+              x: number;
+              y: number;
+              z: number;
+              terrain: NormalizedTerrainConfig;
+            }>;
+            activeTerrains = parsed.map((t) => ({
+              id: t.id,
+              x: t.x,
+              y: t.y,
+              z: t.z,
+              terrain: normalizeTerrainConfig(t.terrain),
+            }));
+          } catch {
+            activeTerrains = [];
+          }
+        });
+        py.globals.set(
+          '_js_worker_get_terrain_height',
+          (xStr: string, zStr: string, terrainId: string): string => {
+            const worldX = Number(xStr);
+            const worldZ = Number(zStr);
+            if (!Number.isFinite(worldX) || !Number.isFinite(worldZ)) return '';
+            let bestY: number | null = null;
+            for (let i = 0; i < activeTerrains.length; i++) {
+              const t = activeTerrains[i];
+              if (terrainId && t.id !== terrainId) continue;
+              const localX = worldX - t.x;
+              const localZ = worldZ - t.z;
+              const halfW = t.terrain.width * 0.5;
+              const halfD = t.terrain.depth * 0.5;
+              if (localX < -halfW || localX > halfW || localZ < -halfD || localZ > halfD) {
+                continue;
+              }
+              const h = t.y + sampleTerrainLocalHeight(t.terrain, localX, localZ);
+              if (bestY === null || h > bestY) {
+                bestY = h;
+              }
+            }
+            return bestY === null ? '' : String(bestY);
+          }
+        );
         py.runPython(CLARITY_PYTHON_BOOTSTRAP);
         py.runPython(CLARITY_WORKER_PYTHON_ADAPTER);
         fns = {

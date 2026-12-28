@@ -132,6 +132,8 @@ export interface IRenderer {
   setSkyShaderLab?(params: Partial<SkyShaderLabParams>): void;
   setRealisticEnvironment?(enabled: boolean): void;
   isRealisticEnvironment?(): boolean;
+  setCinematicGraphics?(enabled: boolean): void;
+  isCinematicGraphics?(): boolean;
   setDebugCollidersVisible?(visible: boolean): void;
   isDebugCollidersVisible?(): boolean;
   setXRayEnabled?(enabled: boolean): void;

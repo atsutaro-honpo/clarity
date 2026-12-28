@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ALL_BEHAVIOR_PACKS,
   BEHAVIOR_CATALOG,
@@ -21,6 +21,7 @@ import {
   type RenderableType,
   SCRIPT_TEMPLATES,
   type ScriptBehavior,
+  type StoredModelAssetMeta,
   type VariableValue,
   VOXEL_BLOCK_META,
   VOXEL_HOTBAR_PRESETS,
@@ -29,7 +30,10 @@ import {
   createDefaultSplineRoadConfig,
   createDefaultTerrainConfig,
   generateEntityId,
+  listModelAssetsInLibrary,
+  onModelLibraryChange,
   sampleSceneTerrainHeight,
+  saveModelAssetToLibrary,
 } from '../../engine';
 import { CodeEditor } from '../CodeEditor';
 import {
@@ -106,8 +110,29 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = React.memo(
   }) => {
     const [behaviorToAdd, setBehaviorToAdd] = useState<BehaviorKey>('playerControl');
     const [peekPythonKeys, setPeekPythonKeys] = useState<Record<string, boolean>>({});
+    const [savedModels, setSavedModels] = useState<StoredModelAssetMeta[]>([]);
+    const [modelImportError, setModelImportError] = useState<string | null>(null);
     const textureInputRef = useRef<HTMLInputElement | null>(null);
     const modelInputRef = useRef<HTMLInputElement | null>(null);
+
+    useEffect(() => {
+      let active = true;
+      const refresh = (): void => {
+        void listModelAssetsInLibrary()
+          .then((items) => {
+            if (active) setSavedModels(items);
+          })
+          .catch(() => {
+            // IndexedDB unavailable
+          });
+      };
+      refresh();
+      const unsubscribe = onModelLibraryChange(refresh);
+      return () => {
+        active = false;
+        unsubscribe();
+      };
+    }, []);
     const uiModeRank: Record<UIExperienceMode, number> = {
       beginner: 0,
       standard: 1,
@@ -142,17 +167,33 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = React.memo(
       reader.readAsDataURL(file);
     };
 
-    const handleModelFile = (file: File): void => {
-      // DataURL 化することでリロード・JSON保存・共有リンクでも 3D モデルが失われない
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          onUpdateEntity(entity.id, {
-            renderable: { type: 'model3d', modelUrl: reader.result },
-          });
-        }
-      };
-      reader.readAsDataURL(file);
+    const handleModelFile = async (file: File): Promise<void> => {
+      setModelImportError(null);
+      if (file.size > 50 * 1024 * 1024) {
+        setModelImportError('ファイルサイズが 50MB を超えています。');
+        return;
+      }
+      try {
+        const buffer = await file.arrayBuffer();
+        const baseName = file.name.replace(/\.(vrm|glb|gltf)$/i, '') || '3D Model';
+        const saved = await saveModelAssetToLibrary({
+          name: baseName,
+          fileName: file.name,
+          buffer,
+          celShading: entity.renderable.celShading ?? true,
+        });
+        onUpdateEntity(entity.id, {
+          renderable: {
+            type: 'model3d',
+            modelUrl: saved.uri,
+            celShading: entity.renderable.celShading ?? true,
+          },
+        });
+      } catch (err) {
+        setModelImportError(
+          err instanceof Error ? err.message : '3D モデルの読み込みに失敗しました。'
+        );
+      }
     };
 
     return (
@@ -486,7 +527,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = React.memo(
               )}
               <option value="character3d">character3d (キャラ)</option>
               {(!isBeginner || entity.renderable.type === 'model3d') && (
-                <option value="model3d">model3d (.glb)</option>
+                <option value="model3d">model3d (.vrm / .glb)</option>
               )}
               <option value="pointLight">pointLight</option>
             </select>
@@ -708,8 +749,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = React.memo(
           )
         )}
 
-        {/* Asset Import: .png Texture / SpriteSheet / .glb 3D Model（標準以上・.glbとSpriteSheetはエンジニア） */}
-        {!isBeginner && (entity.renderable.type !== 'model3d' || isEngineer) && (
+        {/* Asset Import: .png Texture / SpriteSheet / .vrm & .glb 3D Model */}
+        {(!isBeginner || entity.renderable.type === 'model3d') && (
         <div
           style={{
             borderTop: '1px solid #2b374d',
@@ -720,7 +761,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = React.memo(
           }}
         >
           <div style={sectionTitleStyle}>
-            {isEngineer ? 'Assets (.png / .glb)' : '画像テクスチャ (.png / .jpg)'}
+            {entity.renderable.type === 'model3d'
+              ? '3D モデル (.vrm / .glb / .gltf)'
+              : isEngineer
+                ? 'Assets (.png / .vrm / .glb)'
+                : '画像テクスチャ (.png / .jpg)'}
           </div>
           {entity.renderable.type === 'model3d' ? (
             <>
@@ -730,19 +775,72 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = React.memo(
                   style={buttonStyle()}
                   onClick={() => modelInputRef.current?.click()}
                 >
-                  Load .glb / .gltf
+                  📥 Load .vrm / .glb / .gltf
                 </button>
                 <input
                   ref={modelInputRef}
                   type="file"
-                  accept=".glb,.gltf"
+                  accept=".vrm,.glb,.gltf,model/gltf-binary,model/gltf+json,application/octet-stream"
                   style={{ display: 'none' }}
                   onChange={(e) => {
                     const file = e.target.files?.[0];
-                    if (file) handleModelFile(file);
+                    if (file) {
+                      void handleModelFile(file);
+                    }
                     e.target.value = '';
                   }}
                 />
+              </div>
+              {modelImportError && (
+                <div style={{ fontSize: 11.5, color: '#fca5a5' }}>{modelImportError}</div>
+              )}
+              {savedModels.length > 0 && (
+                <div style={rowStyle}>
+                  <label style={labelStyle}>
+                    📦 保存済み 3D モデル ({savedModels.length})
+                    <select
+                      style={inputStyle}
+                      value={
+                        savedModels.some((m) => m.uri === entity.renderable.modelUrl)
+                          ? (entity.renderable.modelUrl ?? '')
+                          : ''
+                      }
+                      onChange={(e) => {
+                        const uri = e.target.value;
+                        if (!uri) return;
+                        const picked = savedModels.find((m) => m.uri === uri);
+                        onUpdateEntity(entity.id, {
+                          renderable: {
+                            type: 'model3d',
+                            modelUrl: uri,
+                            celShading:
+                              picked?.celShading ?? entity.renderable.celShading ?? true,
+                          },
+                        });
+                      }}
+                    >
+                      <option value="">-- 保存済みモデルから選択 --</option>
+                      {savedModels.map((item) => (
+                        <option key={item.id} value={item.uri}>
+                          {item.name} ({Math.max(0.01, item.sizeBytes / (1024 * 1024)).toFixed(2)} MB)
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              )}
+              <div style={rowStyle}>
+                <button
+                  type="button"
+                  style={buttonStyle(Boolean(entity.renderable.celShading))}
+                  onClick={() =>
+                    onUpdateEntity(entity.id, {
+                      renderable: { celShading: !entity.renderable.celShading },
+                    })
+                  }
+                >
+                  🎨 アニメ調セル陰影＆輪郭線: {entity.renderable.celShading ? 'ON' : 'OFF'}
+                </button>
               </div>
               <div style={rowStyle}>
                 <label style={labelStyle}>

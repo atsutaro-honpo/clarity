@@ -82,6 +82,7 @@ export const VALID_CHARACTER_PROPORTIONS = new Set<CharacterProportions>([
   'blocky',
   'heroic',
   'chibi',
+  'anime',
   'beast',
   'animal',
 ]);
@@ -89,6 +90,8 @@ export const VALID_CHARACTER_FACE_STYLES = new Set([
   'smile',
   'determined',
   'cute',
+  'anime_sparkle',
+  'anime_pout',
   'visor',
   'cyclops',
   'cat',
@@ -96,6 +99,7 @@ export const VALID_CHARACTER_FACE_STYLES = new Set([
 ]);
 export const VALID_CHARACTER_HAT_STYLES = new Set([
   'none',
+  'halo',
   'cap',
   'back_cap',
   'helmet',
@@ -361,6 +365,13 @@ export function validateSceneJSON(
                 message: `character.accessory は ${Array.from(VALID_CHARACTER_ACCESSORIES).join(' / ')} のいずれかである必要があります。`,
               });
             }
+            if (ch.celShading !== undefined && typeof ch.celShading !== 'boolean') {
+              errors.push({
+                path: `${base}.renderable.character.celShading`,
+                code: 'invalid_character_field',
+                message: 'character.celShading は boolean である必要があります。',
+              });
+            }
             for (const scaleField of ['headScale', 'bodyWidth', 'limbLength'] as const) {
               const sv = ch[scaleField];
               if (sv !== undefined && (!isFiniteNumber(sv) || sv <= 0)) {
@@ -372,6 +383,13 @@ export function validateSceneJSON(
               }
             }
           }
+        }
+        if (raw.renderable.celShading !== undefined && typeof raw.renderable.celShading !== 'boolean') {
+          errors.push({
+            path: `${base}.renderable.celShading`,
+            code: 'invalid_character_field',
+            message: 'renderable.celShading は boolean である必要があります。',
+          });
         }
         if (raw.renderable.type === 'splineRoad3d' && raw.renderable.splineRoad !== undefined) {
           const sr = raw.renderable.splineRoad;
@@ -1453,17 +1471,38 @@ export const DEFAULT_WORLD_PRESET_ENTRIES: readonly AISpecWorldPresetEntry[] = [
   { key: 'open_world_archipelago', label: '大洋の島マップ', description: '400×400 terrain3d 隆起島・リアル海原・砂浜ヤシ・山頂灯台' },
 ];
 
-/**
- * 現在の BEHAVIOR_CATALOG（Core / Genre Pack 分離済み）・CHARACTER_PRESETS・
- * 環境/シェーダー仕様・Python 3.14 snake_case API から外部 AI 向けプロンプト仕様書をコード生成する。
- * includePacks: ['core'] を渡すと AI が迷わない最小コア仕様書だけを生成できる。
- */
-export function generateAISpecMarkdown(options?: {
+export type AISpecSection =
+  | 'format'
+  | 'behaviors'
+  | 'characters'
+  | 'environment'
+  | 'assets'
+  | 'python';
+
+export interface GenerateAISpecOptions {
   assets?: readonly AISpecAssetEntry[];
   worldPresets?: readonly AISpecWorldPresetEntry[];
   includePacks?: readonly BehaviorPackId[];
-}): string {
+  /** true のとき表やサンプルを圧縮し、トークン数を大幅に削減した軽量仕様書を出力する */
+  compact?: boolean;
+  /** 出力するセクションを限定する（省略時は全セクション） */
+  sections?: readonly AISpecSection[];
+}
+
+/**
+ * 現在の BEHAVIOR_CATALOG（Core / Genre Pack 分離済み）・CHARACTER_PRESETS・
+ * 環境/シェーダー仕様・Python 3.14 snake_case API から外部 AI 向けプロンプト仕様書をコード生成する。
+ * includePacks: ['core'] や compact / sections を渡すとトークン数を最小化できる。
+ */
+export function generateAISpecMarkdown(options?: GenerateAISpecOptions): string {
   const includedPacks = options?.includePacks ?? ALL_BEHAVIOR_PACKS;
+  const compact = options?.compact === true;
+  const activeSections = new Set<AISpecSection>(
+    options?.sections && options.sections.length > 0
+      ? options.sections
+      : ['format', 'behaviors', 'characters', 'environment', 'assets', 'python']
+  );
+
   const formatRows = (items: typeof BEHAVIOR_CATALOG): string =>
     items
       .map((b) => {
@@ -1475,44 +1514,65 @@ export function generateAISpecMarkdown(options?: {
             return `${k}:${t}`;
           })
           .join(', ');
+        if (compact) {
+          return `- \`${b.key}\`: ${b.description} (${fieldSummary})`;
+        }
         return `| \`${b.key}\` | ${b.minUIMode ?? 'standard'} | ${b.description} | \`${fieldSummary}\` |`;
       })
       .join('\n');
 
-  const coreItems = includedPacks.includes('core') ? getBehaviorCatalogByPack('core') : [];
-  const coreSection =
-    coreItems.length > 0
-      ? `## Core Behavior 一覧 (${coreItems.length} 種 — デフォルト推奨・汎用プリミティブ)
+  let behaviorBlock = '';
+  if (activeSections.has('behaviors')) {
+    const coreItems = includedPacks.includes('core') ? getBehaviorCatalogByPack('core') : [];
+    const coreSection =
+      coreItems.length > 0
+        ? compact
+          ? `## Core Behavior (${coreItems.length} 種)\n${formatRows(coreItems)}\n`
+          : `## Core Behavior 一覧 (${coreItems.length} 種 — デフォルト推奨・汎用プリミティブ)
 | key | minUIMode | 説明 | 主な設定フィールド |
 |---|---|---|---|
 ${formatRows(coreItems)}\n`
-      : '';
+        : '';
 
-  const genrePackSections = includedPacks
-    .filter((p) => p !== 'core')
-    .map((pack) => {
-      const items = getBehaviorCatalogByPack(pack);
-      if (items.length === 0) return '';
-      const meta = BEHAVIOR_PACK_META[pack];
-      return `### ${meta.label} (${items.length} 種)
+    const genrePackSections = includedPacks
+      .filter((p) => p !== 'core')
+      .map((pack) => {
+        const items = getBehaviorCatalogByPack(pack);
+        if (items.length === 0) return '';
+        const meta = BEHAVIOR_PACK_META[pack];
+        return compact
+          ? `### ${meta.label}\n${formatRows(items)}\n`
+          : `### ${meta.label} (${items.length} 種)
 > ${meta.description}
 | key | minUIMode | 説明 | 主な設定フィールド |
 |---|---|---|---|
 ${formatRows(items)}\n`;
-    })
-    .filter(Boolean)
-    .join('\n');
+      })
+      .filter(Boolean)
+      .join('\n');
 
-  const genreWrapper = genrePackSections
-    ? `\n## ジャンル固有拡張パック（特定ジャンル制作時のみ使用）\n${genrePackSections}`
-    : '';
+    const genreWrapper = genrePackSections
+      ? `\n## ジャンル固有拡張パック（特定ジャンル制作時のみ使用）\n${genrePackSections}`
+      : '';
+    behaviorBlock = `${coreSection}${genreWrapper}`;
+  }
 
-  const characterRows = CHARACTER_PRESETS.map(
-    (p) =>
-      `| \`${p.id}\` | \`${p.appearance.proportions ?? 'blocky'}\` | ${p.emoji} ${p.label} | ${p.description} |`
-  ).join('\n');
+  let characterSection = '';
+  if (activeSections.has('characters')) {
+    if (compact) {
+      const presetIds = CHARACTER_PRESETS.map((p) => `\`${p.id}\`(${p.label})`).join(', ');
+      characterSection = `
+## Character Preset (\`characterPreset\` ショートカット)
+- 利用可能 ID: ${presetIds}
+- \`proportions\`: ${Array.from(VALID_CHARACTER_PROPORTIONS).join(' / ')}
+`;
+    } else {
+      const characterRows = CHARACTER_PRESETS.map(
+        (p) =>
+          `| \`${p.id}\` | \`${p.appearance.proportions ?? 'blocky'}\` | ${p.emoji} ${p.label} | ${p.description} |`
+      ).join('\n');
 
-  const characterSection = `
+      characterSection = `
 ## Character Studio (\`character3d\`) 仕様 (${CHARACTER_PRESETS.length} プリセット)
 - **ショートカット**: Entity（または \`spawn_entities\` / \`update_entity\` / Web AI JSON）に \`"characterPreset": "trex"\` を指定すると、\`renderable.type = "character3d"\` と全外観が自動展開されます。\`renderable.character\` の一部だけ書けば部分上書きマージされます。
 - \`proportions\`: ${Array.from(VALID_CHARACTER_PROPORTIONS).map((v) => `\`${v}\``).join(' / ')}
@@ -1526,21 +1586,32 @@ ${formatRows(items)}\n`;
 |---|---|---|---|
 ${characterRows}
 `;
-
-  const worldPresetList =
-    options?.worldPresets && options.worldPresets.length > 0
-      ? options.worldPresets
-      : DEFAULT_WORLD_PRESET_ENTRIES;
-  const worldPresetLines = worldPresetList
-    .map((w) => `- \`${w.key}\`: ${w.label} — ${w.description}`)
-    .join('\n');
+    }
+  }
 
   const skyPresetPipe = Array.from(VALID_SKY_PRESETS).join('|');
   const skyPresetSlash = Array.from(VALID_SKY_PRESETS).map((v) => `\`${v}\``).join(' / ');
   const bgmPresetPipe = BGM_PRESET_IDS.join('|');
   const bgmPresetSlash = BGM_PRESET_IDS.map((v) => `\`${v}\``).join(' / ');
 
-  const environmentSection = `
+  let environmentSection = '';
+  if (activeSections.has('environment')) {
+    if (compact) {
+      environmentSection = `
+## 環境・描画（抜粋）
+- \`environment\`: \`skyPreset\` (\`${skyPresetPipe}\`), \`bgmPreset\` (\`${bgmPresetPipe}\`), \`fogEnabled\`, \`fogColor\`, \`ambientIntensity\` (0〜5)
+- \`renderable\` PBR: \`color\`, \`roundness\` (0〜0.5), \`roughness\`, \`metalness\`, \`emissive\`, \`emissiveIntensity\`, \`opacity\`, \`visualPreset\` (例: \`racing_kart\`, \`palm_tree\`, \`treasure_chest\`, \`crystal_cluster\`, \`relic_pedestal\`, \`stylized_pine\`), \`visualAccent\`
+`;
+    } else {
+      const worldPresetList =
+        options?.worldPresets && options.worldPresets.length > 0
+          ? options.worldPresets
+          : DEFAULT_WORLD_PRESET_ENTRIES;
+      const worldPresetLines = worldPresetList
+        .map((w) => `- \`${w.key}\`: ${w.label} — ${w.description}`)
+        .join('\n');
+
+      environmentSection = `
 ## 環境・描画シェーダー・ワールドプリセット仕様
 - \`environment\` フィールド: \`backgroundColor\`, \`skyPreset\` (\`${skyPresetPipe}\`), \`bgmPreset\` (\`${bgmPresetPipe}\`), \`fogEnabled\`, \`fogColor\`, \`fogNear\`, \`fogFar\`, \`ambientIntensity\` (0〜5)
 - MCP \`set_environment\` の任意 \`visuals\` フィールド: \`bloomEnabled\`, \`realisticWater\`, \`realisticEnvironment\`, \`cloudScale\` (0〜3), \`sunGlowScale\` (0〜3), \`waveScale\` (0〜3), \`fresnelScale\` (0〜3)
@@ -1556,17 +1627,29 @@ ${worldPresetLines}
 - MCP \`manage_levels\`: \`action\` = \`"list" | "add" | "switch" | "rename" | "delete"\`（\`switch\` 時は \`carryVariables: true\` で変数引継ぎ可）。
 - Python からは \`ctx.load_level(name_or_id)\` でステージ遷移可能。
 `;
+    }
+  }
 
   const assetSection =
-    options?.assets && options.assets.length > 0
-      ? `\n## 内蔵 AssetCatalog (${options.assets.length} 種)\n` +
-        options.assets
-          .map((a) => `- \`${a.id}\` (${a.category}): ${a.name} — ${a.description}`)
-          .join('\n') +
-        '\n'
+    activeSections.has('assets') && options?.assets && options.assets.length > 0
+      ? compact
+        ? `\n## 内蔵 AssetCatalog ID (${options.assets.length} 種)\n${options.assets.map((a) => `\`${a.id}\``).join(', ')}\n`
+        : `\n## 内蔵 AssetCatalog (${options.assets.length} 種)\n` +
+          options.assets
+            .map((a) => `- \`${a.id}\` (${a.category}): ${a.name} — ${a.description}`)
+            .join('\n') +
+          '\n'
       : '';
 
-  return `# Clarity Engine — 外部 AI ゲーム生成仕様書（自動生成）
+  const formatSection = activeSections.has('format')
+    ? compact
+      ? `# Clarity Engine — 軽量仕様抜粋
+- ルート形式: \`SceneJSON\` (\`version: 2, entities: [...]\`) または差分バッチ \`{ "ops": [...] }\`
+- 対応 \`op\`: \`clear\` / \`set_environment\` / \`set_variables\` / \`spawn\` / \`scatter_on_terrain\` / \`update\` / \`delete\` / \`set_script\` / \`set_ui\` / \`delete_ui\`
+- \`renderable.type\`: ${Array.from(VALID_RENDERABLE_TYPES).join(' / ')}
+- 制約: 全数値は有限値、\`width/height/depth > 0\`、\`id\` は一意。
+`
+      : `# Clarity Engine — 外部 AI ゲーム生成仕様書（自動生成）
 
 ## 出力フォーマット・ルール
 - ルートは \`SceneJSON\`（\`version: 2\`, \`entities: [...]\`）またはバッチ操作 \`{ "ops": [...] }\`（MCP \`apply_batch\` 互換、Web AI スタジオにもそのまま貼り付け可）。
@@ -1607,8 +1690,20 @@ ${worldPresetLines}
   - 例: \`{ "ops": [{ "op": "clear", "all": true }, { "op": "set_variables", "variables": { "coins": 0 } }, { "op": "spawn", "entities": [{ "id": "hero", "name": "Hero", "tag": "player", "characterPreset": "heroic_knight", "transform": { "x": 0, "y": 1.2, "z": 0, "width": 1, "height": 1.8, "depth": 1 } }] }, { "op": "set_script", "id": "hero", "code": "def on_start(self, ctx, state):\\n    ctx.set_variable(\\"coins\\", 0)\\n" }, { "op": "set_ui", "widget": { "id": "ui_coins", "type": "label", "label": "Coins", "bindVariable": "coins", "x": 16, "y": 16 } }] }\`
 - **長時間プレイ検証のコツ**: \`play_and_inspect\` は 1 回あたり最大 180 フレーム（3 秒）。続きを検証したいときは \`stopAfter: false\` で連続実行し、\`capture_viewport\` 確認後に \`stop_play\` で Edit モードへ戻します。
 - **自動合否判定（Goal Contract）**: \`play_and_inspect\` に \`assertions: [{ target: "score", op: ">=", expected: 100 }, { target: "entity.hero.y", op: ">", expected: -5 }, { target: "collision.player:coin", op: "==", expected: true }, { target: "scriptErrors", op: "==", expected: 0 }]\` を渡すと、\`assertionsPassed\` と項目別合否が自動返却されます。
+`
+    : '';
 
-${coreSection}${genreWrapper}${characterSection}${environmentSection}${assetSection}
+  const pythonSection = activeSections.has('python')
+    ? compact
+      ? `
+## Python 3.14 API 抜粋 (snake_case)
+- フック: \`def on_start(self, ctx, state):\` / \`def on_update(self, ctx, dt, collisions, state):\` / \`def on_collide(self, other, ctx, state):\`
+- 属性アクセス: \`self.transform.x/y/z/rotationY\`, \`self.vx/vy/vz\`, \`self.grounded\`, \`ctx.scene.get(id)\` / \`find_by_tag(tag)\` / \`remove(id)\`
+- dict 戻り値注意: \`ctx.get_hud().get("phase")\`, \`ctx.set_hud({"score": 10, "phase": "clear"})\`, \`ctx.get_variable(k)\`, \`ctx.set_variable(k, v)\`
+- 入力/演出: \`ctx.input.is_down(code)\` / \`was_pressed(code)\`, \`ctx.sound.play_coin()/play_jump()/play_hit()/play_clear()\`, \`ctx.particles.emit({...})\`
+- 禁止: \`os/sys/js/pyodide/urllib/http/open/eval/exec/__class__\` 等の危険 API（AST 検証でブロック）
+`
+      : `
 ## スクリプト仕様（Python 3.14 / Pyodide 一本化・snake_case API）
 - \`components.script\`: \`{ "enabled": true, "language": "python", "code": "..." }\`
 - フック関数（必要なものだけ定義）:
@@ -1655,5 +1750,9 @@ def on_collide(self, other, ctx, state):
   - 禁止 import: \`js\`, \`pyodide\`, \`os\`, \`sys\`, \`subprocess\`, \`socket\`, \`ctypes\`, \`urllib\`, \`http\`, \`importlib\`, \`builtins\`, \`io\`, \`pickle\` 等
   - 禁止呼出: \`eval\`, \`exec\`, \`compile\`, \`__import__\`, \`open\`, \`globals\`, \`locals\`, \`vars\`
   - 禁止属性: \`__globals__\`, \`__class__\`, \`__subclasses__\`, \`__builtins__\`, \`__dict__\`, \`__code__\` 等
-`;
+`
+    : '';
+
+  return `${formatSection}
+${behaviorBlock}${characterSection}${environmentSection}${assetSection}${pythonSection}`;
 }

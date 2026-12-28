@@ -59,10 +59,12 @@ const WORKER_PLAY_MODE_STORAGE_KEY = 'clarity_python_worker_play_v1';
 
 function readInitialWorkerPlayMode(): boolean {
   try {
-    if (typeof window === 'undefined') return false;
-    return window.localStorage.getItem(WORKER_PLAY_MODE_STORAGE_KEY) === '1';
+    if (typeof window === 'undefined') return true;
+    const stored = window.localStorage.getItem(WORKER_PLAY_MODE_STORAGE_KEY);
+    if (stored === '0') return false;
+    return true;
   } catch {
-    return false;
+    return true;
   }
 }
 

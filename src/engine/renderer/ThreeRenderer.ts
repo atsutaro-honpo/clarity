@@ -2,10 +2,14 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { loadGltfOrVrmFromUrl } from './ModelLoaderUtils';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { AtmosphericMotes } from './AtmosphericMotes';
+import { createCinematicPostPass, updateCinematicPostPass } from './CinematicPostPass';
 import { FpsWeaponRigView } from './FpsWeaponRigView';
 import {
   type CachedModel,
@@ -123,6 +127,7 @@ export class ThreeRenderer implements IRenderer {
   private dirLight: THREE.DirectionalLight | null = null;
   private rimLight: THREE.DirectionalLight | null = null;
   private shadowFloor: THREE.Mesh | null = null;
+  private editorGrid: THREE.GridHelper | null = null;
   private readonly envSync = new RendererEnvironmentSync();
   private skyShaderLab: SkyShaderLabParams = {
     debugLayer: 0,
@@ -130,10 +135,14 @@ export class ThreeRenderer implements IRenderer {
     sunGlowScale: 1.0,
   };
   private surfacePack: SurfaceTexturePack | null = null;
+  private atmosphericMotes: AtmosphericMotes | null = null;
 
   private composer: EffectComposer | null = null;
   private renderPass: RenderPass | null = null;
+  private cinematicPass: ShaderPass | null = null;
   private bloomPass: UnrealBloomPass | null = null;
+  private depthTarget: THREE.WebGLRenderTarget | null = null;
+  private depthOverrideMaterial: THREE.MeshDepthMaterial | null = null;
 
   private orbitControls: OrbitControls | null = null;
   private transformControls: TransformControls | null = null;
@@ -223,11 +232,16 @@ export class ThreeRenderer implements IRenderer {
   private bloomEnabled = true;
   private realisticWater = true;
   private realisticEnvironment = true;
+  private cinematicGraphics = true;
+  private isTouchDevice = false;
+  private isSoftwareGl = false;
   private waterTime = 0;
   private readonly playerWorldPos = new THREE.Vector3();
   private readonly aimOriginVec = new THREE.Vector3();
   private readonly aimDirVec = new THREE.Vector3();
   private readonly yawDirVec = new THREE.Vector3();
+  private readonly _sunWorldPos = new THREE.Vector3();
+  private readonly _sunNdc = new THREE.Vector3();
   private playerHorizontalSpeed = 0;
   private playerVy = 0;
   private playerGrounded = true;
@@ -288,12 +302,26 @@ export class ThreeRenderer implements IRenderer {
     const isTouchDevice =
       typeof window !== 'undefined' &&
       ((navigator.maxTouchPoints ?? 0) > 0 || window.matchMedia?.('(pointer: coarse)')?.matches === true);
+    this.isTouchDevice = isTouchDevice;
+
+    // Detect software WebGL (SwiftShader/llvmpipe) to keep headless/low-end rendering fast
+    try {
+      const gl = this.renderer.getContext();
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      const rendererStr = String(
+        dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) ?? ''
+      );
+      this.isSoftwareGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(rendererStr);
+    } catch {
+      this.isSoftwareGl = false;
+    }
+
     const pixelRatio = Math.min(window.devicePixelRatio || 1, isTouchDevice ? 1.5 : 2);
     this.renderer.setPixelRatio(pixelRatio);
     // updateStyle=false にし、CSS 100% + absolute で親コンテナ縮小時にキャンバスが突っ張らないようにする
     this.renderer.setSize(this.width, this.height, false);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.16;
+    this.renderer.toneMappingExposure = 0.92;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = isTouchDevice ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     this.renderer.info.autoReset = false;
@@ -308,9 +336,12 @@ export class ThreeRenderer implements IRenderer {
     this.threeScene.background = new THREE.Color('#101624');
     this.setupLightsAndFloor();
 
-    // Voxel 16x16 ピクセルアートマテリアル & ターゲット枠
+    // Voxel 16x16 ピクセルアートマテリアル & 高精細プロシージャル PBR テクスチャ
     this.voxelPack = createVoxelMaterialPack();
-    this.surfacePack = new SurfaceTexturePack();
+    const maxAnisotropy = Math.min(16, Math.max(4, this.renderer.capabilities.getMaxAnisotropy()));
+    this.surfacePack = new SurfaceTexturePack(maxAnisotropy);
+    this.atmosphericMotes = new AtmosphericMotes();
+    this.threeScene.add(this.atmosphericMotes.points);
     const edgesGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.01, 1.01, 1.01));
     const edgesMat = new THREE.LineBasicMaterial({ color: '#111111' });
     this.voxelHighlightBox = new THREE.LineSegments(edgesGeo, edgesMat);
@@ -353,29 +384,49 @@ export class ThreeRenderer implements IRenderer {
     this.transitionProgress = this.cameraMode === '3d' ? 1 : 0;
     this.activeCamera = this.cameraMode === '3d' ? this.perspCamera : this.orthoCamera;
 
-    // Post-processing: EffectComposer (MSAA + HDR) -> RenderPass -> UnrealBloomPass -> OutputPass
+    // Lightweight half-res DepthTexture pre-pass target for SSAO & aerial perspective (keeps 4x MSAA intact)
+    const depthW = Math.max(1, Math.floor(this.width * 0.5));
+    const depthH = Math.max(1, Math.floor(this.height * 0.5));
+    const depthTexture = new THREE.DepthTexture(depthW, depthH);
+    depthTexture.format = THREE.DepthFormat;
+    depthTexture.type = THREE.UnsignedIntType;
+    depthTexture.minFilter = THREE.NearestFilter;
+    depthTexture.magFilter = THREE.NearestFilter;
+    this.depthTarget = new THREE.WebGLRenderTarget(depthW, depthH, {
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      depthBuffer: true,
+      stencilBuffer: false,
+      depthTexture,
+    });
+    this.depthOverrideMaterial = new THREE.MeshDepthMaterial();
+
+    // Post-processing: EffectComposer (MSAA + HDR) -> RenderPass -> CinematicPostPass -> UnrealBloomPass -> OutputPass
     const composerTarget = new THREE.WebGLRenderTarget(
       Math.max(1, Math.floor(this.width * pixelRatio)),
       Math.max(1, Math.floor(this.height * pixelRatio)),
       {
         type: THREE.HalfFloatType,
-        samples: 4,
+        samples: this.isSoftwareGl ? 0 : 4,
       }
     );
     this.composer = new EffectComposer(this.renderer, composerTarget);
     this.composer.setPixelRatio(pixelRatio);
     this.composer.setSize(this.width, this.height);
     this.renderPass = new RenderPass(this.threeScene, this.activeCamera);
+    this.cinematicPass = createCinematicPostPass(this.width, this.height);
+    this.cinematicPass.enabled = this.cinematicGraphics && !this.isSoftwareGl;
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(this.width, this.height),
-      0.34,
-      0.32,
-      1.15
+      0.22,
+      0.28,
+      1.35
     );
     this.bloomPass.enabled = this.bloomEnabled;
     const outputPass = new OutputPass();
 
     this.composer.addPass(this.renderPass);
+    this.composer.addPass(this.cinematicPass);
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(outputPass);
 
@@ -469,33 +520,36 @@ export class ThreeRenderer implements IRenderer {
   }
 
   private setupLightsAndFloor(): void {
-    const ambient = new THREE.AmbientLight('#e0f2fe', 0.72);
+    const ambient = new THREE.AmbientLight('#e0f2fe', 0.28);
     this.threeScene.add(ambient);
     this.ambientLight = ambient;
 
-    const hemi = new THREE.HemisphereLight('#bae6fd', '#86efac', 0.7);
+    const hemi = new THREE.HemisphereLight('#bae6fd', '#86efac', 0.42);
     this.threeScene.add(hemi);
     this.hemiLight = hemi;
 
-    const dirLight = new THREE.DirectionalLight('#fff6d6', 1.92);
+    const dirLight = new THREE.DirectionalLight('#fff6d6', 1.46);
     dirLight.position.copy(this.cameraTarget).add(LIGHT_OFFSET);
     dirLight.castShadow = true;
-    dirLight.shadow.mapSize.set(1024, 1024);
-    dirLight.shadow.bias = -0.0005;
-    dirLight.shadow.normalBias = 0.02;
+    const highShadow = this.cinematicGraphics && !this.isTouchDevice && !this.isSoftwareGl;
+    const shadowSize = highShadow ? 2048 : 1024;
+    dirLight.shadow.mapSize.set(shadowSize, shadowSize);
+    dirLight.shadow.radius = highShadow ? 3.0 : 1.5;
+    dirLight.shadow.bias = -0.00045;
+    dirLight.shadow.normalBias = 0.025;
     dirLight.shadow.camera.near = 1;
-    dirLight.shadow.camera.far = 90;
-    dirLight.shadow.camera.left = -26;
-    dirLight.shadow.camera.right = 26;
-    dirLight.shadow.camera.top = 26;
-    dirLight.shadow.camera.bottom = -26;
+    dirLight.shadow.camera.far = 96;
+    dirLight.shadow.camera.left = -28;
+    dirLight.shadow.camera.right = 28;
+    dirLight.shadow.camera.top = 28;
+    dirLight.shadow.camera.bottom = -28;
     dirLight.target.position.copy(this.cameraTarget);
     this.threeScene.add(dirLight);
     this.threeScene.add(dirLight.target);
     this.dirLight = dirLight;
 
     // 逆光リムライト（シャドウマップなし・追加ドローコール/シャドウパスなし）
-    const rimLight = new THREE.DirectionalLight('#7dd3fc', 0.64);
+    const rimLight = new THREE.DirectionalLight('#7dd3fc', 0.36);
     rimLight.position.set(this.cameraTarget.x - 14, this.cameraTarget.y + 15, this.cameraTarget.z - 18);
     rimLight.castShadow = false;
     rimLight.target.position.copy(this.cameraTarget);
@@ -505,7 +559,7 @@ export class ThreeRenderer implements IRenderer {
 
     // ShadowMaterial の床（カメラ追従で広域ステージでも影切れを防止）
     const shadowFloorGeo = new THREE.PlaneGeometry(120, 120);
-    const shadowFloorMat = new THREE.ShadowMaterial({ opacity: 0.28 });
+    const shadowFloorMat = new THREE.ShadowMaterial({ opacity: 0.34 });
     const shadowFloor = new THREE.Mesh(shadowFloorGeo, shadowFloorMat);
     shadowFloor.rotation.x = -Math.PI / 2;
     shadowFloor.position.set(this.cameraTarget.x, -4.01, this.cameraTarget.z);
@@ -518,6 +572,7 @@ export class ThreeRenderer implements IRenderer {
     const grid = new THREE.GridHelper(60, 60, '#2a3a52', '#1a2538');
     grid.position.y = -4;
     this.threeScene.add(grid);
+    this.editorGrid = grid;
   }
 
   private readonly handleContextMenu = (event: MouseEvent): void => {
@@ -916,8 +971,13 @@ export class ThreeRenderer implements IRenderer {
   }
 
   resize(width: number, height: number): void {
-    this.width = Math.max(1, Math.floor(width));
-    this.height = Math.max(1, Math.floor(height));
+    const nextW = Math.max(1, Math.floor(width));
+    const nextH = Math.max(1, Math.floor(height));
+    if (nextW === this.width && nextH === this.height) {
+      return;
+    }
+    this.width = nextW;
+    this.height = nextH;
     const aspect = this.width / this.height;
 
     if (this.orthoCamera) {
@@ -940,6 +1000,11 @@ export class ThreeRenderer implements IRenderer {
     this.renderer?.setSize(this.width, this.height, false);
     this.composer?.setSize(this.width, this.height);
     this.bloomPass?.setSize(this.width, this.height);
+    if (this.depthTarget) {
+      const depthW = Math.max(1, Math.floor(this.width * 0.5));
+      const depthH = Math.max(1, Math.floor(this.height * 0.5));
+      this.depthTarget.setSize(depthW, depthH);
+    }
   }
 
   setCameraMode(mode: CameraMode): void {
@@ -1090,6 +1155,33 @@ export class ThreeRenderer implements IRenderer {
     return this.realisticEnvironment;
   }
 
+  setCinematicGraphics(enabled: boolean): void {
+    this.cinematicGraphics = enabled;
+    if (this.cinematicPass) {
+      this.cinematicPass.enabled = enabled && !this.isSoftwareGl;
+    }
+    this.applyShadowQuality();
+  }
+
+  isCinematicGraphics(): boolean {
+    return this.cinematicGraphics;
+  }
+
+  private applyShadowQuality(): void {
+    if (!this.dirLight) return;
+    const highShadow = this.cinematicGraphics && !this.isTouchDevice && !this.isSoftwareGl;
+    const targetSize = highShadow ? 2048 : 1024;
+    this.dirLight.shadow.radius = highShadow ? 3.0 : 1.5;
+    if (this.dirLight.shadow.mapSize.width !== targetSize) {
+      this.dirLight.shadow.mapSize.set(targetSize, targetSize);
+      if (this.dirLight.shadow.map) {
+        this.dirLight.shadow.map.dispose();
+        this.dirLight.shadow.map = null;
+      }
+      this.dirLight.shadow.needsUpdate = true;
+    }
+  }
+
   setDebugCollidersVisible(visible: boolean): void {
     this.debugVisuals.setDebugCollidersVisible(visible);
   }
@@ -1189,7 +1281,16 @@ export class ThreeRenderer implements IRenderer {
       }
 
       this.renderer.info.reset();
-      if (this.bloomEnabled && this.composer) {
+      const useCinematic =
+        this.cinematicGraphics &&
+        !this.isSoftwareGl &&
+        this.cinematicPass !== null &&
+        this.depthTarget !== null &&
+        this.composer !== null;
+      if (useCinematic) {
+        this.renderCinematicDepthAndSyncUniforms(renderCam);
+      }
+      if ((this.bloomEnabled || useCinematic) && this.composer) {
         this.composer.render();
       } else {
         this.renderer.render(this.threeScene, renderCam);
@@ -2014,6 +2115,9 @@ export class ThreeRenderer implements IRenderer {
         !rec ||
         rec.renderType !== entity.renderable.type ||
         rec.modelUrl !== entity.renderable.modelUrl ||
+        (entity.renderable.type === 'model3d' &&
+          (Boolean(rec.modelCelShading) !== Boolean(entity.renderable.celShading) ||
+            Math.abs(rec.height - entity.transform.height) > 0.001)) ||
         rec.blockPreset !== entity.renderable.blockPreset ||
         rec.roundness !== entity.renderable.roundness ||
         rec.characterSignature !== nextCharSig ||
@@ -2410,13 +2514,13 @@ export class ThreeRenderer implements IRenderer {
     }
     this.loadingModels.add(url);
 
-    this.gltfLoader.load(
-      url,
-      (gltf) => {
+    void loadGltfOrVrmFromUrl(this.gltfLoader, url)
+      .then((loaded) => {
         this.loadingModels.delete(url);
         const cached: CachedModel = {
-          scene: gltf.scene,
-          animations: gltf.animations ?? [],
+          scene: loaded.scene,
+          animations: loaded.animations,
+          isVrm0: loaded.isVrm0,
         };
         this.modelCache.set(url, cached);
 
@@ -2432,18 +2536,28 @@ export class ThreeRenderer implements IRenderer {
                 rec.object.remove(child);
               }
             }
-            this.attachClonedModel(rec, cached, { ...entity, id }, castShadow, receiveShadow);
+            this.attachClonedModel(
+              rec,
+              cached,
+              {
+                ...entity,
+                id,
+                transform: { ...entity.transform, height: rec.height },
+                renderable: { ...entity.renderable, celShading: rec.modelCelShading },
+              },
+              castShadow,
+              receiveShadow
+            );
           }
         }
         if (this.selectedEntityIds.has(entity.id)) {
           this.updateSelectionHelpers();
         }
-      },
-      undefined,
-      () => {
+      })
+      .catch((err) => {
+        console.warn('[ThreeRenderer] 3D モデルの読み込みに失敗しました:', err);
         this.loadingModels.delete(url);
-      }
-    );
+      });
   }
 
   private removeEntityMesh(entityId: string): void {
@@ -2520,6 +2634,20 @@ export class ThreeRenderer implements IRenderer {
       this.envSync.skyDomeAssets.mesh.position.copy(this.activeCamera.position);
       updateSkyDomeUniforms(this.envSync.skyDomeAssets, this.waterTime, this.skyShaderLab);
     }
+    if (this.atmosphericMotes) {
+      const showMotes =
+        this.cinematicGraphics &&
+        this.realisticEnvironment &&
+        !this.isSoftwareGl &&
+        this.cameraMode !== '2d';
+      this.atmosphericMotes.update(
+        this.waterTime,
+        this.activeCamera.position,
+        this.envSync.currentSkyPreset,
+        this.renderer.getPixelRatio(),
+        showMotes
+      );
+    }
     const hasShake = shakeOffset.lengthSq() > 0;
 
     if (hasShake) {
@@ -2527,7 +2655,16 @@ export class ThreeRenderer implements IRenderer {
     }
 
     this.renderer.info.reset();
-    if (this.bloomEnabled && this.composer) {
+    const useCinematic =
+      this.cinematicGraphics &&
+      !this.isSoftwareGl &&
+      this.cinematicPass !== null &&
+      this.depthTarget !== null &&
+      this.composer !== null;
+    if (useCinematic) {
+      this.renderCinematicDepthAndSyncUniforms(this.activeCamera);
+    }
+    if ((this.bloomEnabled || useCinematic) && this.composer) {
       this.composer.render();
     } else {
       this.renderer.render(this.threeScene, this.activeCamera);
@@ -2537,6 +2674,97 @@ export class ThreeRenderer implements IRenderer {
     if (hasShake) {
       this.activeCamera.position.sub(shakeOffset);
     }
+  }
+
+  /**
+   * 半解像度の非 MSAA Depth Pre-Pass を実行し、CinematicPostPass（SSAO / 太陽光軸 / 大気遠近 / 色彩設計）の
+   * ユニフォームを最新カメラ・太陽スクリーン座標へ同期する。
+   */
+  private renderCinematicDepthAndSyncUniforms(renderCam: THREE.Camera): void {
+    if (!this.renderer || !this.cinematicPass || !this.depthTarget || !this.depthOverrideMaterial) {
+      return;
+    }
+
+    const skyPreset = this.envSync.currentSkyPreset;
+    const sunDir = getSkySunDirection(skyPreset);
+    this._sunWorldPos.copy(renderCam.position).addScaledVector(sunDir, 220);
+    this._sunNdc.copy(this._sunWorldPos).project(renderCam);
+
+    // 太陽がカメラの前方（NDC z in [-1, 1]）にあり視野周辺に近いほど大気散乱グローを強める
+    let sunVisibility = 0;
+    if (this._sunNdc.z >= -1 && this._sunNdc.z <= 1 && skyPreset !== 'none') {
+      const dx = this._sunNdc.x;
+      const dy = this._sunNdc.y;
+      const radial = Math.sqrt(dx * dx + dy * dy);
+      sunVisibility = Math.max(0, Math.min(1, 1.35 - radial * 0.55));
+    }
+
+    const prevOverride = this.threeScene.overrideMaterial;
+    const prevAutoUpdate = this.renderer.shadowMap.autoUpdate;
+    const prevTarget = this.renderer.getRenderTarget();
+    const prevSkyVis = this.envSync.skyDomeAssets?.mesh.visible ?? false;
+    const prevMotesVis = this.atmosphericMotes?.points.visible ?? false;
+    const prevFloorVis = this.shadowFloor?.visible ?? false;
+    const prevGridVis = this.editorGrid?.visible ?? false;
+    const prevGizmoVis = this.transformHelper?.visible ?? false;
+    const prevVoxelBoxVis = this.voxelHighlightBox?.visible ?? false;
+    const prevParticlesVis = this.particleMesh?.visible ?? false;
+    const prevSelVis = this.selectionBoxes.map((b) => b.visible);
+
+    try {
+      this.renderer.shadowMap.autoUpdate = false;
+      if (this.envSync.skyDomeAssets) this.envSync.skyDomeAssets.mesh.visible = false;
+      if (this.atmosphericMotes) this.atmosphericMotes.points.visible = false;
+      if (this.shadowFloor) this.shadowFloor.visible = false;
+      if (this.editorGrid) this.editorGrid.visible = false;
+      if (this.transformHelper) this.transformHelper.visible = false;
+      if (this.voxelHighlightBox) this.voxelHighlightBox.visible = false;
+      if (this.particleMesh) this.particleMesh.visible = false;
+      for (const box of this.selectionBoxes) {
+        box.visible = false;
+      }
+
+      this.threeScene.overrideMaterial = this.depthOverrideMaterial;
+      this.renderer.setRenderTarget(this.depthTarget);
+      this.renderer.clear(false, true, false);
+      this.renderer.render(this.threeScene, renderCam);
+    } finally {
+      this.threeScene.overrideMaterial = prevOverride;
+      this.renderer.setRenderTarget(prevTarget);
+      this.renderer.shadowMap.autoUpdate = prevAutoUpdate;
+      if (this.envSync.skyDomeAssets) this.envSync.skyDomeAssets.mesh.visible = prevSkyVis;
+      if (this.atmosphericMotes) this.atmosphericMotes.points.visible = prevMotesVis;
+      if (this.shadowFloor) this.shadowFloor.visible = prevFloorVis;
+      if (this.editorGrid) this.editorGrid.visible = prevGridVis;
+      if (this.transformHelper) this.transformHelper.visible = prevGizmoVis;
+      if (this.voxelHighlightBox) this.voxelHighlightBox.visible = prevVoxelBoxVis;
+      if (this.particleMesh) this.particleMesh.visible = prevParticlesVis;
+      for (let i = 0; i < this.selectionBoxes.length; i++) {
+        this.selectionBoxes[i].visible = prevSelVis[i] ?? true;
+      }
+    }
+
+    const isPersp = renderCam instanceof THREE.PerspectiveCamera;
+    const camNear =
+      renderCam instanceof THREE.PerspectiveCamera || renderCam instanceof THREE.OrthographicCamera
+        ? renderCam.near
+        : 0.1;
+    const camFar =
+      renderCam instanceof THREE.PerspectiveCamera || renderCam instanceof THREE.OrthographicCamera
+        ? renderCam.far
+        : 500;
+
+    updateCinematicPostPass(this.cinematicPass, this.depthTarget.depthTexture, {
+      cameraNear: camNear,
+      cameraFar: camFar,
+      isPerspective: isPersp,
+      sunScreenX: this._sunNdc.x * 0.5 + 0.5,
+      sunScreenY: this._sunNdc.y * 0.5 + 0.5,
+      sunVisibility,
+      skyPreset,
+      resolutionX: this.width,
+      resolutionY: this.height,
+    });
   }
 
   dispose(): void {
@@ -2633,6 +2861,34 @@ export class ThreeRenderer implements IRenderer {
       this.shadowFloor = null;
     }
 
+    if (this.editorGrid) {
+      this.threeScene.remove(this.editorGrid);
+      this.editorGrid.geometry.dispose();
+      if (Array.isArray(this.editorGrid.material)) {
+        this.editorGrid.material.forEach((m) => m.dispose());
+      } else {
+        this.editorGrid.material.dispose();
+      }
+      this.editorGrid = null;
+    }
+
+    if (this.atmosphericMotes) {
+      this.threeScene.remove(this.atmosphericMotes.points);
+      this.atmosphericMotes.dispose();
+      this.atmosphericMotes = null;
+    }
+
+    if (this.depthTarget) {
+      this.depthTarget.depthTexture?.dispose();
+      this.depthTarget.dispose();
+      this.depthTarget = null;
+    }
+
+    if (this.depthOverrideMaterial) {
+      this.depthOverrideMaterial.dispose();
+      this.depthOverrideMaterial = null;
+    }
+
     if (this.particleMesh) {
       this.threeScene.remove(this.particleMesh);
       this.particleMesh.geometry.dispose();
@@ -2644,6 +2900,7 @@ export class ThreeRenderer implements IRenderer {
       this.particleMesh = null;
     }
 
+    this.cinematicPass = null;
     this.composer?.dispose();
     this.composer = null;
 

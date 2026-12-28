@@ -49,6 +49,35 @@ export {
   type CharacterProportions,
 } from './core/CharacterModel';
 export {
+  applyCelShadingToObject3D,
+  applyCelShadingToRig,
+  buildAnimeCharacterRig,
+  getSharedToonGradientMap,
+  type CelShadingOptions,
+} from './core/AnimeCharacterBuilder';
+export {
+  MODEL_ASSET_URI_PREFIX,
+  clearMemoryModelAssetCache,
+  deleteModelAssetFromLibrary,
+  detectImportedModelFormat,
+  extractModelAssetId,
+  isStoredModelAssetUri,
+  listModelAssetsInLibrary,
+  loadModelAssetBuffer,
+  onModelLibraryChange,
+  parseModelDataUrlToBuffer,
+  saveModelAssetToLibrary,
+  updateModelAssetMeta,
+  type ImportedModelFormat,
+  type StoredModelAssetMeta,
+} from './core/ModelAssetStore';
+export {
+  loadGltfOrVrmFromUrl,
+  parseGltfOrVrmArrayBuffer,
+  wrapAndNormalizeExternalModel,
+  type LoadedExternalModel,
+} from './renderer/ModelLoaderUtils';
+export {
   createEntity,
   cloneEntity,
   generateEntityId,
@@ -187,9 +216,11 @@ export {
   type PyodideWorkerRuntimeSession,
 } from './core/script/pyodideWorkerHandler';
 export {
+  WorkerSnapshotTracker,
   applyWorkerScriptResult,
   buildWorkerWorldSnapshot,
   checkWorkerScriptCompatibility,
+  type BuildWorkerWorldSnapshotOptions,
   type PythonWorkerRequest,
   type PythonWorkerResponse,
   type WorkerDamageCall,
@@ -222,7 +253,9 @@ export {
   getSceneSummary,
   validateSceneJSON,
   type AISpecAssetEntry,
+  type AISpecSection,
   type AISpecWorldPresetEntry,
+  type GenerateAISpecOptions,
   type SceneDiagnostic,
   type SceneDiagnosticsResult,
   type SceneEntitySummary,
@@ -231,6 +264,13 @@ export {
   type SceneValidationResult,
   type ValidateSceneOptions,
 } from './core/sceneSchema';
+export {
+  verifySceneRuntimePlaytest,
+  type RuntimePlaytestIssue,
+  type RuntimePlaytestOptions,
+  type RuntimePlaytestResult,
+  type RuntimePlaytestScriptError,
+} from './core/aiRuntimeVerify';
 export {
   extractAIJsonPayload,
   buildWebAIBuilderPrompt,

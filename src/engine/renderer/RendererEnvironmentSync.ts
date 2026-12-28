@@ -98,7 +98,7 @@ export class RendererEnvironmentSync {
     if (target) {
       this.envMapTarget = target;
       threeScene.environment = target.texture;
-      threeScene.environmentIntensity = preset === 'night' ? 0.5 : 0.86;
+      threeScene.environmentIntensity = preset === 'night' ? 0.42 : 0.62;
     } else {
       threeScene.environment = null;
     }
@@ -139,7 +139,8 @@ export class RendererEnvironmentSync {
     const fillCfg = getSkyStylizedFillConfig(skyPreset);
     if (lights.ambientLight) {
       lights.ambientLight.color.set(fillCfg.ambientColor);
-      lights.ambientLight.intensity = env.ambientIntensity;
+      // IBL + 半球ライトが既に環境光を担うため、フラットな AmbientLight を適切に抑えて白飛び・影の薄まりを防ぐ
+      lights.ambientLight.intensity = env.ambientIntensity * (realisticEnvironment ? 0.32 : 0.62);
     }
     if (lights.hemiLight) {
       lights.hemiLight.color.set(fillCfg.hemiSky);

@@ -76,6 +76,11 @@ import {
 } from './Scene';
 import { isPythonRuntimeReady, preloadPythonRuntime } from './ScriptRuntime';
 import {
+  getPythonWorkerSnapshot,
+  isPythonWorkerPlayModeEnabled,
+  preloadPythonWorker,
+} from './script/PythonWorkerClient';
+import {
   type CreateUIWidgetOptions,
   type UIWidget,
   createUIWidget,
@@ -147,6 +152,7 @@ export interface EngineSnapshot {
   bloomEnabled: boolean;
   realisticWater: boolean;
   realisticEnvironment: boolean;
+  cinematicGraphics: boolean;
   debugColliders: boolean;
   muted: boolean;
   masterVolume: number;
@@ -232,6 +238,8 @@ export class GameEngine {
   private lastTimestamp = 0;
   private lastEntitySignature = 0;
   private resizeObserver: ResizeObserver | null = null;
+  private resizeRafId: number | null = null;
+  private pendingResize: { width: number; height: number } | null = null;
   private readonly handleWindowResize = (): void => {
     const rect = this.container.getBoundingClientRect();
     if (rect.width > 0 && rect.height > 0) {
@@ -341,11 +349,19 @@ export class GameEngine {
 
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver((entries) => {
-        for (const entry of entries) {
-          const { width, height } = entry.contentRect;
-          if (width > 0 && height > 0) {
-            this.renderer.resize(width, height);
-          }
+        const last = entries[entries.length - 1];
+        if (!last) return;
+        const { width, height } = last.contentRect;
+        if (width <= 0 || height <= 0) return;
+        this.pendingResize = { width, height };
+        if (this.resizeRafId === null) {
+          this.resizeRafId = requestAnimationFrame(() => {
+            this.resizeRafId = null;
+            if (this.disposed || !this.pendingResize) return;
+            const { width: nextW, height: nextH } = this.pendingResize;
+            this.pendingResize = null;
+            this.renderer.resize(nextW, nextH);
+          });
         }
       });
       this.resizeObserver.observe(this.container);
@@ -377,6 +393,11 @@ export class GameEngine {
     this.stop();
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
+    if (this.resizeRafId !== null) {
+      cancelAnimationFrame(this.resizeRafId);
+      this.resizeRafId = null;
+    }
+    this.pendingResize = null;
     if (typeof window !== 'undefined') {
       window.removeEventListener('resize', this.handleWindowResize);
     }
@@ -899,17 +920,48 @@ export class GameEngine {
 
     this.physics.syncBodies?.(this.scene);
     this.syncCustomAudioFromEnvironment();
-    if (this.scene.findByComponent('script').length > 0 && !isPythonRuntimeReady()) {
-      this.appendConsoleLog('Loading Python runtime (Pyodide)...', 'info', 'Python');
-      void preloadPythonRuntime()
-        .then(() => this.appendConsoleLog('Python runtime ready!', 'info', 'Python'))
-        .catch((err) =>
-          this.appendConsoleLog(
-            `Python runtime load failed: ${err instanceof Error ? err.message : String(err)}`,
-            'error',
-            'Python'
-          )
-        );
+    if (this.scene.findByComponent('script').length > 0) {
+      if (isPythonWorkerPlayModeEnabled()) {
+        if (getPythonWorkerSnapshot().status !== 'ready') {
+          this.appendConsoleLog('Loading Python Worker runtime (Pyodide)...', 'info', 'PythonWorker');
+          void preloadPythonWorker()
+            .then((ok) => {
+              if (ok) {
+                this.appendConsoleLog('Python Worker runtime ready!', 'info', 'PythonWorker');
+              } else {
+                this.appendConsoleLog(
+                  'Python Worker unavailable; falling back to main-thread Python runtime.',
+                  'warn',
+                  'PythonWorker'
+                );
+                if (!isPythonRuntimeReady()) {
+                  void preloadPythonRuntime().catch(() => {});
+                }
+              }
+            })
+            .catch((err) => {
+              this.appendConsoleLog(
+                `Python Worker load failed: ${err instanceof Error ? err.message : String(err)}`,
+                'error',
+                'PythonWorker'
+              );
+              if (!isPythonRuntimeReady()) {
+                void preloadPythonRuntime().catch(() => {});
+              }
+            });
+        }
+      } else if (!isPythonRuntimeReady()) {
+        this.appendConsoleLog('Loading Python runtime (Pyodide)...', 'info', 'Python');
+        void preloadPythonRuntime()
+          .then(() => this.appendConsoleLog('Python runtime ready!', 'info', 'Python'))
+          .catch((err) =>
+            this.appendConsoleLog(
+              `Python runtime load failed: ${err instanceof Error ? err.message : String(err)}`,
+              'error',
+              'Python'
+            )
+          );
+      }
     }
     this.sound.setBgmTempo(1.0, 1.0);
     const bgm = this.scene.getEnvironment().bgmPreset ?? 'none';
@@ -2306,6 +2358,15 @@ export class GameEngine {
     return this.renderer.isRealisticEnvironment?.() ?? true;
   }
 
+  setCinematicGraphics(enabled: boolean): void {
+    this.renderer.setCinematicGraphics?.(enabled);
+    this.notifySnapshot();
+  }
+
+  isCinematicGraphics(): boolean {
+    return this.renderer.isCinematicGraphics?.() ?? true;
+  }
+
   getSnapshot(): EngineSnapshot {
     const builder = this.scene.findByComponent('voxelBuilder')[0];
     const vb = builder ? getComponent<VoxelBuilderBehavior>(builder, 'voxelBuilder') : undefined;
@@ -2329,6 +2390,7 @@ export class GameEngine {
       bloomEnabled: this.renderer.isBloomEnabled(),
       realisticWater: this.renderer.isRealisticWater?.() ?? true,
       realisticEnvironment: this.renderer.isRealisticEnvironment?.() ?? true,
+      cinematicGraphics: this.renderer.isCinematicGraphics?.() ?? true,
       debugColliders: this.renderer.isDebugCollidersVisible?.() ?? false,
       muted: this.sound.isMuted(),
       masterVolume: this.sound.getMasterVolume(),

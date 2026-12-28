@@ -636,6 +636,12 @@ export const App: React.FC = () => {
           } else if (savedEnv === '1' || savedEnv === 'true') {
             engine.setRealisticEnvironment(true);
           }
+          const savedCinematic = window.localStorage.getItem('blocka_cinematic_gfx_v1');
+          if (savedCinematic === '0' || savedCinematic === 'false') {
+            engine.setCinematicGraphics(false);
+          } else if (savedCinematic === '1' || savedCinematic === 'true') {
+            engine.setCinematicGraphics(true);
+          }
         }
       } catch {
         // localStorage 利用不可環境では既定値を使用
@@ -1570,15 +1576,29 @@ export const App: React.FC = () => {
               // ignore storage errors
             }
           }}
+          onToggleCinematicGraphics={() => {
+            const next = !snapshot.cinematicGraphics;
+            engineRef.current?.setCinematicGraphics(next);
+            try {
+              if (typeof window !== 'undefined') {
+                window.localStorage.setItem('blocka_cinematic_gfx_v1', next ? '1' : '0');
+              }
+            } catch {
+              // ignore storage errors
+            }
+          }}
           onSetGraphicsQuality={(quality) => {
-            const isRealistic = quality === 'realistic';
+            const isRealistic = quality === 'realistic' || quality === 'cinematic';
+            const isCinematic = quality === 'cinematic';
             engineRef.current?.setRealisticWater(isRealistic);
             engineRef.current?.setRealisticEnvironment(isRealistic);
             engineRef.current?.setBloomEnabled(isRealistic);
+            engineRef.current?.setCinematicGraphics(isCinematic);
             try {
               if (typeof window !== 'undefined') {
                 window.localStorage.setItem('blocka_realistic_water_v1', isRealistic ? '1' : '0');
                 window.localStorage.setItem('blocka_realistic_env_v1', isRealistic ? '1' : '0');
+                window.localStorage.setItem('blocka_cinematic_gfx_v1', isCinematic ? '1' : '0');
               }
             } catch {
               // ignore storage errors

@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { applyCelShadingToObject3D } from '../core/AnimeCharacterBuilder';
 import {
   buildCharacterRig,
   disposeCharacterRig,
@@ -7,6 +9,7 @@ import {
 } from '../core/CharacterModel';
 import type { Entity, SpriteSheetConfig } from '../core/Entity';
 import { getTerrainSignature } from '../core/Terrain';
+import { wrapAndNormalizeExternalModel } from './ModelLoaderUtils';
 import {
   buildSplineRoadMesh,
   disposeSplineRoadRig,
@@ -37,12 +40,14 @@ import {
 export interface CachedModel {
   scene: THREE.Group;
   animations: THREE.AnimationClip[];
+  isVrm0?: boolean;
 }
 
 export interface EntityMeshRecord {
   object: THREE.Object3D;
   renderType: Entity['renderable']['type'];
   modelUrl?: string;
+  modelCelShading?: boolean;
   textureUrl?: string;
   blockPreset?: VoxelBlockPreset;
   roundness?: number;
@@ -156,10 +161,13 @@ export function attachClonedModelToRecord(
   receiveShadow: boolean,
   modelCache: ReadonlyMap<string, CachedModel>
 ): void {
-  const cloned = cached.scene.clone(true);
-  cloned.userData.entityId = entity.id;
-  cloned.userData.isClonedModel = true;
-  cloned.traverse((child) => {
+  const cloned = SkeletonUtils.clone(cached.scene);
+  const normalized = wrapAndNormalizeExternalModel(cloned, entity.transform.height || 1.8, {
+    isVrm0: cached.isVrm0,
+  });
+  normalized.userData.entityId = entity.id;
+  normalized.userData.isClonedModel = true;
+  normalized.traverse((child) => {
     child.userData.entityId = entity.id;
     child.userData.isClonedModel = true;
     if (child instanceof THREE.Mesh) {
@@ -167,7 +175,16 @@ export function attachClonedModelToRecord(
       child.receiveShadow = receiveShadow;
     }
   });
-  rec.object.add(cloned);
+  const wantCel = Boolean(entity.renderable.celShading);
+  if (wantCel) {
+    applyCelShadingToObject3D(normalized, {
+      disposeOldMaterials: false,
+      markOwnedCelAssets: true,
+      entityId: entity.id,
+    });
+  }
+  rec.modelCelShading = wantCel;
+  rec.object.add(normalized);
 
   if (cached.animations.length > 0) {
     rec.mixer = new THREE.AnimationMixer(cloned);
@@ -347,6 +364,7 @@ export function createEntityMeshRecord(
       object: container,
       renderType: type,
       modelUrl,
+      modelCelShading: Boolean(entity.renderable.celShading),
       width,
       height,
       depth,
@@ -400,9 +418,12 @@ export function createEntityMeshRecord(
         color,
         emissive: emissive ?? '#000000',
         emissiveIntensity: emissiveIntensity ?? 0,
-        roughness: Math.min(
-          1,
-          (entity.renderable.roughness ?? 0.45) + (surfacePair?.roughnessBoost ?? 0)
+        roughness: Math.max(
+          0.12,
+          Math.min(
+            1,
+            (entity.renderable.roughness ?? 0.52) + (surfacePair?.roughnessBoost ?? 0)
+          )
         ),
         metalness: entity.renderable.metalness ?? 0.15,
         transparent: (opacity ?? 1) < 1 || Boolean(textureUrl),
@@ -411,8 +432,9 @@ export function createEntityMeshRecord(
         ...(surfacePair
           ? {
               map: surfacePair.map,
-              bumpMap: surfacePair.bumpMap,
-              bumpScale: surfacePair.bumpScale,
+              normalMap: surfacePair.normalMap,
+              normalScale: surfacePair.normalScale,
+              roughnessMap: surfacePair.roughnessMap,
             }
           : {}),
       });
@@ -459,8 +481,31 @@ export function disposeThreeObject(
   object: THREE.Object3D,
   forceDisposeShared = false
 ): void {
+  const disposedMaterials = new Set<THREE.Material>();
   object.traverse((child) => {
+    if (!forceDisposeShared && child.userData?.isOwnedCelAsset) {
+      if (child instanceof THREE.Mesh) {
+        child.geometry?.dispose();
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        for (const m of mats) {
+          if (m && m.userData?.isOwnedCelAsset && !disposedMaterials.has(m)) {
+            disposedMaterials.add(m);
+            m.dispose();
+          }
+        }
+      }
+      return;
+    }
     if (!forceDisposeShared && child.userData?.isClonedModel) {
+      if (child instanceof THREE.Mesh) {
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        for (const m of mats) {
+          if (m && m.userData?.isOwnedCelAsset && !disposedMaterials.has(m)) {
+            disposedMaterials.add(m);
+            m.dispose();
+          }
+        }
+      }
       return;
     }
     if (
@@ -473,9 +518,15 @@ export function disposeThreeObject(
       }
       if (forceDisposeShared || !child.userData?.usesSharedMaterial) {
         if (Array.isArray(child.material)) {
-          child.material.forEach((m) => m.dispose());
-        } else {
-          child.material?.dispose();
+          child.material.forEach((m) => {
+            if (!disposedMaterials.has(m)) {
+              disposedMaterials.add(m);
+              m.dispose();
+            }
+          });
+        } else if (child.material && !disposedMaterials.has(child.material)) {
+          disposedMaterials.add(child.material);
+          child.material.dispose();
         }
       }
     }

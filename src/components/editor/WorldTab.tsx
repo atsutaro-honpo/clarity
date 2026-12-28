@@ -71,7 +71,8 @@ export interface WorldTabProps {
   onToggleBloom: () => void;
   onToggleRealisticWater: () => void;
   onToggleRealisticEnvironment: () => void;
-  onSetGraphicsQuality: (quality: 'lightweight' | 'realistic') => void;
+  onToggleCinematicGraphics?: () => void;
+  onSetGraphicsQuality: (quality: 'lightweight' | 'realistic' | 'cinematic') => void;
   onSetWaterShaderLab?: (params: Partial<WaterShaderLabParams>) => void;
   onSetSkyShaderLab?: (params: Partial<SkyShaderLabParams>) => void;
   aiBridgeState?: AIBridgeStateSnapshot;
@@ -106,6 +107,7 @@ export const WorldTab: React.FC<WorldTabProps> = React.memo(
     onToggleBloom,
     onToggleRealisticWater,
     onToggleRealisticEnvironment,
+    onToggleCinematicGraphics,
     onSetGraphicsQuality,
     onSetWaterShaderLab,
     onSetSkyShaderLab,
@@ -711,28 +713,63 @@ export const WorldTab: React.FC<WorldTabProps> = React.memo(
         {/* Graphics Quality（PCスペック調整） */}
         <div style={sectionStyle}>
           <div style={sectionTitleStyle}>Graphics Quality（描画品質 / PCスペック調整）</div>
-          <div style={rowStyle}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 5 }}>
             <button
               type="button"
-              style={buttonStyle(
-                !snapshot.realisticWater && !snapshot.realisticEnvironment && !snapshot.bloomEnabled
-              )}
+              style={{
+                ...buttonStyle(
+                  !snapshot.realisticWater &&
+                    !snapshot.realisticEnvironment &&
+                    !snapshot.bloomEnabled &&
+                    !snapshot.cinematicGraphics
+                ),
+                minWidth: 0,
+                padding: '6px 4px',
+                fontSize: 12,
+              }}
               data-help-title="軽量モード"
-              data-help="Bloom・リアル水面・空の環境反射(IBL)・雲・地面質感を OFF にし、ノートPCや低スペック環境でも軽快に動かします。"
+              data-help="Bloom・リアル水面・空の環境反射(IBL)・SSAO・大気演出を OFF にし、ノートPCや低スペック環境でも軽快に動かします。"
               onClick={() => onSetGraphicsQuality('lightweight')}
             >
-              ⚡ 軽量モード
+              ⚡ 軽量
             </button>
             <button
               type="button"
-              style={buttonStyle(
-                snapshot.realisticWater && snapshot.realisticEnvironment && snapshot.bloomEnabled
-              )}
-              data-help-title="リアルモード"
-              data-help="Bloom・リアル水面・空の環境反射(IBL)・太陽と流れる雲・地面/岩/木の質感をすべて有効にします。"
+              style={{
+                ...buttonStyle(
+                  snapshot.realisticWater &&
+                    snapshot.realisticEnvironment &&
+                    snapshot.bloomEnabled &&
+                    !snapshot.cinematicGraphics
+                ),
+                minWidth: 0,
+                padding: '6px 4px',
+                fontSize: 12,
+              }}
+              data-help-title="標準リアル"
+              data-help="Bloom・リアル水面・空の環境反射(IBL)・512px PBR 法線/粗さ質感を有効にし、軽快さと美しさを両立します。"
               onClick={() => onSetGraphicsQuality('realistic')}
             >
-              ✨ リアルモード
+              ✨ 標準リアル
+            </button>
+            <button
+              type="button"
+              style={{
+                ...buttonStyle(
+                  snapshot.realisticWater &&
+                    snapshot.realisticEnvironment &&
+                    snapshot.bloomEnabled &&
+                    snapshot.cinematicGraphics
+                ),
+                minWidth: 0,
+                padding: '6px 4px',
+                fontSize: 12,
+              }}
+              data-help-title="高画質 (PS4風)"
+              data-help="2048px ソフトシャドウ・深度 SSAO 接地影・太陽光軸＆大気遠近・浮遊光粒・シネマティック色彩設計・512px PBR 法線/粗さマップをすべて有効にします。"
+              onClick={() => onSetGraphicsQuality('cinematic')}
+            >
+              🎬 高画質 (PS4風)
             </button>
           </div>
           <div style={rowStyle}>
@@ -760,12 +797,25 @@ export const WorldTab: React.FC<WorldTabProps> = React.memo(
               type="button"
               style={buttonStyle(snapshot.realisticEnvironment)}
               data-help-title="空・IBL・質感 ON/OFF"
-              data-help="空の環境光反射(IBL)・太陽/月と流れる雲・地面/砂/岩/木/道路のプロシージャル質感（凹凸付き）を切り替えます。"
+              data-help="空の環境光反射(IBL)・太陽/月と流れる雲・地面/石畳/岩/木/大理石/金属の 512px PBR 法線・粗さ質感を切り替えます。"
               onClick={onToggleRealisticEnvironment}
             >
               🌤️ 空・IBL・質感: {snapshot.realisticEnvironment ? 'ON' : 'OFF'}
             </button>
           </div>
+          {onToggleCinematicGraphics && (
+            <div style={rowStyle}>
+              <button
+                type="button"
+                style={buttonStyle(snapshot.cinematicGraphics)}
+                data-help-title="高画質ポスト処理 (SSAO / 大気光 / 浮遊光粒)"
+                data-help="接地影を深める深度 SSAO・太陽の空気散乱グロー・大気遠近・2048px ソフトシャドウ・浮遊する光粒を切り替えます。"
+                onClick={onToggleCinematicGraphics}
+              >
+                🎬 SSAO・大気光・光粒: {snapshot.cinematicGraphics ? 'ON' : 'OFF'}
+              </button>
+            </div>
+          )}
         </div>
 
         {/* World Environment */}

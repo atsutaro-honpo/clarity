@@ -468,19 +468,85 @@ export interface WebAIBuilderPromptOptions {
   targetEntities?: readonly SerializedEntityV2[];
   /** scoped_remix モードで spawn / spawn_entities を許可するか */
   allowSpawn?: boolean;
+  /**
+   * 改造モード（remix / scoped_remix）で関係する仕様だけを抜粋・圧縮してトークンを削減するか。
+   * 既定: remix / scoped_remix では true、new では false。
+   */
+  compactSpec?: boolean;
+  /** 出力を JSON オブジェクトのみ（コードフェンス不要）に最適化するか（BYOK JSON 強制時） */
+  jsonOnlyOutput?: boolean;
+}
+
+function selectRelevantRemixSections(
+  goal: string,
+  mode: 'remix' | 'scoped_remix',
+  targetEntities: readonly SerializedEntityV2[] = [],
+  allowSpawn = false
+): Array<'format' | 'behaviors' | 'characters' | 'environment' | 'assets' | 'python'> {
+  const lower = goal.toLowerCase();
+  const sections: Array<'format' | 'behaviors' | 'characters' | 'environment' | 'assets' | 'python'> = [
+    'format',
+  ];
+
+  const mentionsScript =
+    /python|script|スクリプト|浮遊|回転|攻撃|弾|ボス|スコア|hp|タイマー|操作|動き|演出|条件|トリガー|重力|ジャンプ|強く|弱く|速く/.test(
+      lower
+    ) || targetEntities.some((e) => Boolean(e.components?.script));
+  const mentionsCharacter =
+    /キャラ|character|見た目|外観|恐竜|trex|騎士|ナイト|動物|羊|猫|怪獣|プリセット|ヒーロー|モデル|敵/.test(
+      lower
+    ) || targetEntities.some((e) => e.renderable?.type === 'character3d');
+  const mentionsEnv =
+    /空|夕焼|夜|朝|霧|fog|bgm|音楽|曲|水|海|地形|環境|色|マテリアル|光|ブルーム|暗|明る/.test(
+      lower
+    );
+  const mentionsAssets = /アセット|建物|木|家|車|カート|宝箱|配置|増や|追加|生成|spawn/.test(lower);
+
+  if (mode === 'remix' || allowSpawn || /behavior|パトロール|追跡|ジャンプ台|コイン|ゴール|移動|速度|hp|敵/.test(lower)) {
+    sections.push('behaviors');
+  }
+  if (mentionsCharacter || mode === 'remix') {
+    sections.push('characters');
+  }
+  if (mentionsEnv || mode === 'remix') {
+    sections.push('environment');
+  }
+  if (mentionsAssets || (mode === 'scoped_remix' && allowSpawn)) {
+    sections.push('assets');
+  }
+  if (mentionsScript || mode === 'remix') {
+    sections.push('python');
+  }
+  return sections;
 }
 
 /**
- * ブラウザから ChatGPT / Claude / Gemini / Antigravity へ 1 クリックで貼り付けられる
+ * ブラウザから ChatGPT / Claude / Gemini / Antigravity / BYOK API へ渡す
  * Clarity Engine 向けゲーム制作プロンプトを生成する。
  */
 export function buildWebAIBuilderPrompt(options: WebAIBuilderPromptOptions): string {
   const goal = options.goalJa.trim() || '草原にコインとジャンプ台と恐竜の敵がある 3D アクションゲーム';
+  const useCompact =
+    options.compactSpec !== undefined
+      ? options.compactSpec
+      : options.mode === 'remix' || options.mode === 'scoped_remix';
+
+  const sections =
+    useCompact && (options.mode === 'remix' || options.mode === 'scoped_remix')
+      ? selectRelevantRemixSections(goal, options.mode, options.targetEntities, options.allowSpawn)
+      : undefined;
+
   const spec = generateAISpecMarkdown({
     includePacks: options.includePacks,
+    compact: useCompact,
+    ...(sections ? { sections } : {}),
     ...(options.includeAssets && options.assets ? { assets: options.assets } : {}),
-    ...(options.worldPresets ? { worldPresets: options.worldPresets } : {}),
+    ...(!useCompact && options.worldPresets ? { worldPresets: options.worldPresets } : {}),
   });
+
+  const jsonOutputSuffix = options.jsonOnlyOutput
+    ? '説明文や Markdown 記号を含めず、**有効な JSON オブジェクトのみ** を出力してください。'
+    : '**1 つの ```json コードブロックだけ** で出力してください。説明文は不要です。';
 
   if (options.mode === 'scoped_remix') {
     const targets = options.targetEntities ?? [];
@@ -502,7 +568,7 @@ export function buildWebAIBuilderPrompt(options: WebAIBuilderPromptOptions): str
 既存シーンを壊さずに **選択エンティティ限定の部分リミックス** を行ってください。
 
 ## 出力形式（厳守）
-- 必ず **\`{ "ops": [...] }\`（MCP apply_batch 互換の差分パッチ形式）だけ** を **1 つの \`\`\`json コードブロック** で出力してください。説明文や完全な SceneJSON は出力しないでください。
+- 必ず **\`{ "ops": [...] }\`（MCP apply_batch 互換の差分パッチ形式）だけ** を ${jsonOutputSuffix}
 - 許可される操作: ${allowedOpsText}
 - 許可される変更対象 ID: ${allowedIds.length > 0 ? allowedIds.map((id) => `\`${id}\``).join(', ') : '（選択中エンティティ）'}
 - \`clear\` / \`delete\` / \`load_world_preset\` / 他エンティティ ID の変更は禁止です（適用前にスコープガードでブロックされます）。
@@ -522,8 +588,8 @@ ${spec}`;
 
   const formatInstruction =
     options.mode === 'remix'
-      ? `現在のシーンを改造するため、\`{ "ops": [...] }\`（MCP apply_batch 互換形式）**または** 更新後の \`SceneJSON (version: 2)\` を **1 つの \`\`\`json コードブロックだけ** で出力してください。説明文は不要です。`
-      : `新規ゲームとして **\`SceneJSON (version: 2)\`** を **1 つの \`\`\`json コードブロックだけ** で出力してください。説明文は不要です。`;
+      ? `現在のシーンを改造するため、\`{ "ops": [...] }\`（MCP apply_batch 互換形式・推奨）**または** 更新後の \`SceneJSON (version: 2)\` を ${jsonOutputSuffix}`
+      : `新規ゲームとして **\`SceneJSON (version: 2)\`** を ${jsonOutputSuffix}`;
 
   const currentContext =
     options.mode === 'remix' && options.currentSummary
@@ -554,6 +620,11 @@ export interface AISelfRepairPromptOptions {
     error: string;
     teacherAdvice?: { summaryJa: string; fixHintJa: string } | null;
   }>;
+  runtimeIssues?: ReadonlyArray<{
+    severity: 'error' | 'warning';
+    code: string;
+    message: string;
+  }>;
   scopedViolations?: readonly ScopedBatchViolation[];
   scopedTargetIds?: readonly string[];
   allowSpawn?: boolean;
@@ -561,15 +632,15 @@ export interface AISelfRepairPromptOptions {
 }
 
 /**
- * 検証エラー・空間診断警告・Python 実行時エラー・スコープ違反から、AI へそのまま貼って
- * 1 ターンで自己修復させるための修正依頼プロンプトを生成する。
+ * 検証エラー・空間診断警告・Python 実行時エラー・自動プレイ検証失敗・スコープ違反から、
+ * AI へそのまま渡して 1 ターンで自己修復させるための修正依頼プロンプトを生成する。
  */
 export function buildAISelfRepairPrompt(options: AISelfRepairPromptOptions): string {
   const isScoped = Boolean(options.scopedTargetIds && options.scopedTargetIds.length > 0);
   const lines: string[] = [
     isScoped
-      ? `以下のエラー・スコープ違反を修正し、対象 ID（${options.scopedTargetIds!.map((id) => `\`${id}\``).join(', ')}）だけを変更する \`{ "ops": [...] }\` を **1 つの \`\`\`json コードブロックだけ** で出力してください。`
-      : '以下の Clarity Engine シーン検証 / 実行エラーを修正した完全な `SceneJSON (version: 2)`（または `{ "ops": [...] }`）を **1 つの ```json コードブロックだけ** で出力してください。',
+      ? `以下のエラー・スコープ違反を修正し、対象 ID（${options.scopedTargetIds!.map((id) => `\`${id}\``).join(', ')}）だけを変更する \`{ "ops": [...] }\` を **有効な JSON オブジェクトだけ** で出力してください。`
+      : '以下の Clarity Engine シーン検証 / 実動作テストエラーを修正した完全な `SceneJSON (version: 2)`（または `{ "ops": [...] }`）を **有効な JSON オブジェクトだけ** で出力してください。',
   ];
 
   if (options.scopedViolations && options.scopedViolations.length > 0) {
@@ -601,12 +672,21 @@ export function buildAISelfRepairPrompt(options: AISelfRepairPromptOptions): str
     }
   }
   if (options.scriptErrors && options.scriptErrors.length > 0) {
-    lines.push('\n## Python 実行時エラー');
+    lines.push('\n## Python 実行時エラー（実動作プレイテストで検出・必須修正）');
     for (const se of options.scriptErrors) {
       lines.push(`- **${se.entityName}**: \`${se.error}\``);
       if (se.teacherAdvice) {
         lines.push(`  - 原因: ${se.teacherAdvice.summaryJa}`);
         lines.push(`  - 修正ヒント: ${se.teacherAdvice.fixHintJa}`);
+      }
+    }
+  }
+  if (options.runtimeIssues && options.runtimeIssues.length > 0) {
+    const nonScriptIssues = options.runtimeIssues.filter((i) => i.code !== 'script_runtime_error');
+    if (nonScriptIssues.length > 0) {
+      lines.push('\n## 自動プレイテストで検出された実行時問題（必須修正）');
+      for (const issue of nonScriptIssues) {
+        lines.push(`- [${issue.severity}] (${issue.code}): ${issue.message}`);
       }
     }
   }

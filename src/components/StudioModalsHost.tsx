@@ -16,46 +16,73 @@ import type { TimeOfDayKey, WorldBiomeKey } from '../games/WorldPresets';
 import type { AIStudioLaunchIntent } from '../studios/aiStudioLaunch';
 import type { SavedProjectRecord } from '../utils/myProjects';
 import { ModalErrorBoundary } from './ModalErrorBoundary';
+import { SampleGalleryModal } from './SampleGalleryModal';
 
-const CharacterStudioModal = lazy(() =>
-  import('./CharacterStudioModal').then((m) => ({
-    default: m.CharacterStudioModal,
-  }))
+function retryImport<M>(loader: () => Promise<M>, retries = 3): () => Promise<M> {
+  return async () => {
+    let lastError: unknown;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        return await loader();
+      } catch (err) {
+        lastError = err;
+        if (attempt < retries) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
+        }
+      }
+    }
+    throw lastError;
+  };
+}
+
+const CharacterStudioModal = lazy(
+  retryImport(() =>
+    import('./CharacterStudioModal').then((m) => ({
+      default: m.CharacterStudioModal,
+    }))
+  )
 );
-const VfxStudioModal = lazy(() =>
-  import('../studios/VfxStudioModal').then((m) => ({
-    default: m.VfxStudioModal,
-  }))
+const VfxStudioModal = lazy(
+  retryImport(() =>
+    import('../studios/VfxStudioModal').then((m) => ({
+      default: m.VfxStudioModal,
+    }))
+  )
 );
-const ObjectStudioModal = lazy(() =>
-  import('../studios/ObjectStudioModal').then((m) => ({
-    default: m.ObjectStudioModal,
-  }))
+const ObjectStudioModal = lazy(
+  retryImport(() =>
+    import('../studios/ObjectStudioModal').then((m) => ({
+      default: m.ObjectStudioModal,
+    }))
+  )
 );
-const BackgroundStudioModal = lazy(() =>
-  import('../studios/BackgroundStudioModal').then((m) => ({
-    default: m.BackgroundStudioModal,
-  }))
+const BackgroundStudioModal = lazy(
+  retryImport(() =>
+    import('../studios/BackgroundStudioModal').then((m) => ({
+      default: m.BackgroundStudioModal,
+    }))
+  )
 );
-const SampleGalleryModal = lazy(() =>
-  import('./SampleGalleryModal').then((m) => ({
-    default: m.SampleGalleryModal,
-  }))
+const MyProjectsModal = lazy(
+  retryImport(() =>
+    import('./MyProjectsModal').then((m) => ({
+      default: m.MyProjectsModal,
+    }))
+  )
 );
-const MyProjectsModal = lazy(() =>
-  import('./MyProjectsModal').then((m) => ({
-    default: m.MyProjectsModal,
-  }))
+const AIStudioModal = lazy(
+  retryImport(() =>
+    import('../studios/AIStudioModal').then((m) => ({
+      default: m.AIStudioModal,
+    }))
+  )
 );
-const AIStudioModal = lazy(() =>
-  import('../studios/AIStudioModal').then((m) => ({
-    default: m.AIStudioModal,
-  }))
-);
-const ScriptEditorModal = lazy(() =>
-  import('./ScriptEditorModal').then((m) => ({
-    default: m.ScriptEditorModal,
-  }))
+const ScriptEditorModal = lazy(
+  retryImport(() =>
+    import('./ScriptEditorModal').then((m) => ({
+      default: m.ScriptEditorModal,
+    }))
+  )
 );
 
 export interface PendingAIConfirmState {
@@ -177,6 +204,26 @@ export const StudioModalsHost: React.FC<StudioModalsHostProps> = ({
               }
               targetEntityId={studioTargetEntity?.id ?? null}
               onApplyToEntity={onApplyCharacter}
+              onApplyModelToEntity={(entityId, modelName, modelUrl, options) => {
+                const engine = engineRef.current;
+                if (!engine) return;
+                const scale = options?.scale ?? 1.0;
+                const w = Number((1.2 * scale).toFixed(2));
+                const h = Number((2.0 * scale).toFixed(2));
+                const d = Number((1.2 * scale).toFixed(2));
+                engine.updateEntity(entityId, {
+                  name: modelName,
+                  transform: { width: w, height: h, depth: d },
+                  renderable: {
+                    type: 'model3d',
+                    color: '#e2e8f0',
+                    modelUrl,
+                    celShading: options?.celShading ?? true,
+                  },
+                });
+                engine.focusEntity(entityId);
+                onCloseCharacterStudio();
+              }}
               onSpawnCharacter={onSpawnCharacter}
               onSavePrefab={onSaveCharacterPrefab}
               onImportGlbModel={(modelName, dataUrl, options) => {
@@ -203,7 +250,12 @@ export const StudioModalsHost: React.FC<StudioModalsHostProps> = ({
                   name: modelName,
                   tag: role,
                   transform: { x: spawnX, y: h * 0.5, z: spawnZ, width: w, height: h, depth: d },
-                  renderable: { type: 'model3d', color: '#e2e8f0', modelUrl: dataUrl },
+                  renderable: {
+                    type: 'model3d',
+                    color: '#e2e8f0',
+                    modelUrl: dataUrl,
+                    celShading: options?.celShading ?? true,
+                  },
                   isStatic: role === 'prop',
                   gravityScale: role === 'prop' ? 0 : 1,
                   colliderShape: role === 'prop' ? 'box' : 'capsule',

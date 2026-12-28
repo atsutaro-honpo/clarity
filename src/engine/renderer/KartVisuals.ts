@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyCelShadingToObject3D } from '../core/AnimeCharacterBuilder';
 import type { Entity, VisualPresetId } from '../core/Entity';
 
 export interface VisualPresetRig {
@@ -578,7 +579,14 @@ function buildRacingKartRig(
     visorMat
   );
   visor.position.set(0, -0.02, -0.03);
+  visor.name = 'driver_visor';
   driverHead.add(visor);
+
+  applyCelShadingToObject3D(driverTorso, {
+    outlineThickness: 0.008,
+    disposeOldMaterials: true,
+    entityId: entity.id,
+  });
 
   group.traverse((child) => {
     if (child instanceof THREE.Mesh) {
@@ -1387,6 +1395,12 @@ function buildSpectatorRig(entity: Entity, castShadow: boolean, receiveShadow: b
   armR.position.set(0, 0.24, 0);
   waveRightArm.add(armR);
   group.add(waveRightArm);
+
+  applyCelShadingToObject3D(group, {
+    outlineThickness: 0.01,
+    disposeOldMaterials: true,
+    entityId: entity.id,
+  });
 
   group.traverse((child) => {
     if (child instanceof THREE.Mesh) {

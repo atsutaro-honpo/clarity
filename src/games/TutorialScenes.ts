@@ -9,10 +9,8 @@ import {
 } from '../engine';
 import { BreakoutSampleGame } from './BreakoutSampleGame';
 import { createKartGrandPrixScene } from './KartSampleGame';
-import { createWorldPresetScene } from './WorldPresets';
 import { createNativeBlockaCraftScene } from './scenes/BlockaCraftScene';
 import { createMiniBattleRoyaleScene } from './scenes/BattleRoyaleScene';
-import { createOpenWorldHighlandsQuestScene } from './scenes/OpenWorldQuestScene';
 import { createBlockaOdysseyScene } from './scenes/OdysseyKingdomScene';
 import { createBlockaOcarinaScene } from './scenes/OcarinaKingdomScene';
 import { SHOOTING_RANGE_RIFLE_SCRIPT } from './scenes/BrShared';
@@ -39,7 +37,7 @@ export const TUTORIAL_CATEGORIES: ReadonlyArray<{
   {
     key: 'script',
     title: '💻 STEP 3：本格ゲーム＆Script 応用',
-    subtitle: '時のオカリナ風・オデッセイ風・マイクラ風・バトロワ・12台レース・オープンワールド',
+    subtitle: '時のオカリナ風・オデッセイ風・マイクラ風・バトロワ・12台レース',
   },
 ];
 
@@ -60,111 +58,7 @@ export interface TutorialDefinition {
 }
 
 /**
- * チュートリアル 1: 広大な世界（山脈と湖）で最初の冒険ゲームを作ろう
- * 起動デフォルト画面。探索・時間帯切替・キャラ編集・オブジェクト追加を最短で体験できる。
- */
-function createOpenWorldFirstGameScene(): SceneJSON {
-  const base = createWorldPresetScene('mountains_lake', 'day');
-  const extras = [
-    createEntity({
-      id: 'ow_coin_1',
-      name: 'Pier Coin 1',
-      tag: 'coin',
-      transform: { x: 0, y: 1.35, z: 19, width: 0.9, height: 0.9, depth: 0.4 },
-      renderable: { type: 'sphere3d', color: '#facc15', emissive: '#ca8a04', emissiveIntensity: 0.95 },
-      isStatic: true,
-      isTrigger: true,
-      colliderShape: 'sphere',
-      components: {
-        collectible: { ...createDefaultBehavior('collectible'), score: 100 },
-        spinner: { ...createDefaultBehavior('spinner'), speedY: 2.6 },
-      },
-    }),
-    createEntity({
-      id: 'ow_coin_2',
-      name: 'Pier Coin 2',
-      tag: 'coin',
-      transform: { x: 0, y: 1.45, z: 14, width: 0.9, height: 0.9, depth: 0.4 },
-      renderable: { type: 'sphere3d', color: '#facc15', emissive: '#ca8a04', emissiveIntensity: 0.95 },
-      isStatic: true,
-      isTrigger: true,
-      colliderShape: 'sphere',
-      components: {
-        collectible: { ...createDefaultBehavior('collectible'), score: 100 },
-        spinner: { ...createDefaultBehavior('spinner'), speedY: 2.6 },
-      },
-    }),
-    createEntity({
-      id: 'ow_coin_3',
-      name: 'Pier Coin 3',
-      tag: 'coin',
-      transform: { x: 0, y: 1.45, z: 9, width: 0.9, height: 0.9, depth: 0.4 },
-      renderable: { type: 'sphere3d', color: '#facc15', emissive: '#ca8a04', emissiveIntensity: 0.95 },
-      isStatic: true,
-      isTrigger: true,
-      colliderShape: 'sphere',
-      components: {
-        collectible: { ...createDefaultBehavior('collectible'), score: 100 },
-        spinner: { ...createDefaultBehavior('spinner'), speedY: 2.6 },
-      },
-    }),
-    createEntity({
-      id: 'ow_jumppad',
-      name: 'Lake Jump Pad',
-      tag: 'jumppad',
-      transform: { x: 7, y: 0.25, z: 22, width: 2.8, height: 0.5, depth: 2.8 },
-      renderable: { type: 'box3d', color: '#22d3ee', emissive: '#0891b2', emissiveIntensity: 1.0 },
-      isStatic: true,
-      isTrigger: true,
-      components: {
-        jumpPad: { ...createDefaultBehavior('jumpPad'), bounceVelocity: 16.5 },
-      },
-    }),
-    createEntity({
-      id: 'ow_lookout',
-      name: 'Lookout Platform',
-      tag: 'building',
-      transform: { x: 13, y: 4.2, z: 18, width: 6, height: 0.6, depth: 6 },
-      renderable: { type: 'box3d', color: '#92400e', roughness: 0.85 },
-      isStatic: true,
-    }),
-    createEntity({
-      id: 'ow_bonus_star',
-      name: 'Bonus Star Coin',
-      tag: 'coin',
-      transform: { x: 13, y: 5.4, z: 18, width: 1.15, height: 1.15, depth: 1.15 },
-      renderable: { type: 'sphere3d', color: '#fde047', emissive: '#f59e0b', emissiveIntensity: 1.45 },
-      isStatic: true,
-      isTrigger: true,
-      colliderShape: 'sphere',
-      components: {
-        collectible: { ...createDefaultBehavior('collectible'), score: 300 },
-        spinner: { ...createDefaultBehavior('spinner'), speedY: 3.2 },
-      },
-    }),
-    createEntity({
-      id: 'ow_goal',
-      name: 'Pier Goal Crystal',
-      tag: 'goal',
-      transform: { x: 0, y: 1.6, z: 4.5, width: 1.5, height: 2.0, depth: 1.5 },
-      renderable: { type: 'box3d', color: '#4ade80', emissive: '#22c55e', emissiveIntensity: 1.4, opacity: 0.92 },
-      isStatic: true,
-      isTrigger: true,
-      components: {
-        goal: { ...createDefaultBehavior('goal'), message: '山と湖の冒険クリア！世界やキャラを改造してみよう！' },
-        spinner: { ...createDefaultBehavior('spinner'), speedY: 1.6 },
-      },
-    }),
-  ];
-
-  return {
-    ...base,
-    entities: [...base.entities, ...extras.map(serializeEntity)],
-  };
-}
-
-/**
- * チュートリアル 2: ゼロから作る 3 ステップ実習
+ * チュートリアル 1: ゼロから作る 3 ステップ実習
  */
 function createBlankStarterScene(): SceneJSON {
   const ground = createEntity({
@@ -470,27 +364,9 @@ function createMultiStageProject(): ProjectJSON {
 export const TUTORIAL_SCENES: readonly TutorialDefinition[] = [
   // ==================== STEP 1: 入門 ====================
   {
-    id: 'open-world-first-game',
-    category: 'starter',
-    title: '1. 広大な世界で最初の冒険ゲームを作ろう',
-    goal: '探索ゲーム（広大ワールド＋キャラ＋ゴール）',
-    badge: 'STEP 1 · 起動おすすめ',
-    summary:
-      '雪冠の山々と湖が広がる 3D 世界を土台に、遊ぶ・時間帯を変える・キャラを改造する・アイテムを置くまでを 2 分で体験できる最初の一歩です。',
-    cameraMode: '3d',
-    controls: 'WASD/矢印: 3D移動 | Space: ジャンプ | 右ドラッグ: 視点回転 | ホイール: ズーム',
-    steps: [
-      'まずは ▶ PLAY を押し、桟橋のコイン 3 枚を取りながら先端の緑クリスタル（Goal）へ進んで遊んでみましょう。（右手の水色 Jump Pad から展望台のボーナスコインも狙えます）',
-      '■ STOP 後、右パネル「World」タブで時間帯ボタン（朝 / 昼 / 夕方 / 夜）を押したり、上部「🧑 Character」で主人公の帽子や装備を変えてみましょう。',
-      '上部「🌳 Objects」でオブジェクトブラウザを開き、terrain / water / nature がフォルダ整理されているのを確認したら、Part Palette から「+ Coin」や「+ Enemy」を追加して W ギズモで好きな場所へ配置します。',
-      '最後に Explorer Player を選び、Inspector → Player Control の moveSpeed や jumpSpeed を変えて ▶ PLAY で再テストすれば、あなただけの 3D 冒険ゲームの完成です！',
-    ],
-    createSceneJSON: createOpenWorldFirstGameScene,
-  },
-  {
     id: 'first-build',
     category: 'starter',
-    title: '2. まっさらな床からミニアスレチックを作ろう',
+    title: '1. まっさらな床からミニアスレチックを作ろう',
     goal: '自作ミニアスレチック（ゼロから配置）',
     badge: 'STEP 1 · ゼロから制作',
     summary:
@@ -509,7 +385,7 @@ export const TUTORIAL_SCENES: readonly TutorialDefinition[] = [
   {
     id: 'rapier-physics-lab',
     category: 'design',
-    title: '3. 物理演算で崩すタワー破壊ゲームを作ろう',
+    title: '2. 物理演算で崩すタワー破壊ゲームを作ろう',
     goal: '物理パズル／破壊ゲーム（Rapier3D）',
     badge: 'STEP 2 · 剛体物理',
     summary:
@@ -527,7 +403,7 @@ export const TUTORIAL_SCENES: readonly TutorialDefinition[] = [
   {
     id: 'multi-stage-adventure',
     category: 'design',
-    title: '4. Stage 1 → 2 へつながる連続冒険を作ろう',
+    title: '3. Stage 1 → 2 へつながる連続冒険を作ろう',
     goal: 'マルチステージ作品（遷移・変数引継・共有）',
     badge: 'STEP 2 · 複数ステージ',
     summary:
@@ -547,7 +423,7 @@ export const TUTORIAL_SCENES: readonly TutorialDefinition[] = [
   {
     id: 'blocka-ocarina',
     category: 'script',
-    title: '5. Blocka Ocarina（Switch 2版 時のオカリナ風 3D 冒険）',
+    title: '4. Blocka Ocarina（Switch 2版 時のオカリナ風 3D 冒険）',
     goal: 'Z注目＆妖精・オカリナ演奏(昼夜/時の扉)・マスターソード抜剣・ゴーマ戦＆万魔殿',
     badge: 'STEP 3 · 時のオカリナ風',
     summary:
@@ -566,7 +442,7 @@ export const TUTORIAL_SCENES: readonly TutorialDefinition[] = [
   {
     id: 'blocka-odyssey',
     category: 'script',
-    title: '6. Blocka Odyssey（マリオ オデッセイ風 3D 箱庭アクション）',
+    title: '5. Blocka Odyssey（マリオ オデッセイ風 3D 箱庭アクション）',
     goal: '帽子投げ＆踏み台・カエルキャプチャー・2D レトロ壁土管・パワームーン 6 個探索',
     badge: 'STEP 3 · オデッセイ風',
     summary:
@@ -585,7 +461,7 @@ export const TUTORIAL_SCENES: readonly TutorialDefinition[] = [
   {
     id: 'native-blockacraft',
     category: 'script',
-    title: '7. BlockaCraft（広大ワールド：町・洞窟・要塞・骸骨）',
+    title: '6. BlockaCraft（広大ワールド：町・洞窟・要塞・骸骨）',
     goal: '20種ブロック＋町・鉱石洞窟・骸骨要塞・剣バトル＆レーダー',
     badge: 'STEP 3 · FPS + Voxel',
     summary:
@@ -604,7 +480,7 @@ export const TUTORIAL_SCENES: readonly TutorialDefinition[] = [
   {
     id: 'br-battle-royale',
     category: 'script',
-    title: '8. Blocka Royale（フォートナイト風バトロワ）',
+    title: '7. Blocka Royale（フォートナイト風バトロワ）',
     goal: '本格フォートナイト風サンプル（全機能統合）',
     badge: 'STEP 3 · バトロワ集大成',
     summary:
@@ -622,7 +498,7 @@ export const TUTORIAL_SCENES: readonly TutorialDefinition[] = [
   {
     id: 'kart-grand-prix',
     category: 'script',
-    title: '9. Blocka Kart GP（12台・3周のカートレース）',
+    title: '8. Blocka Kart GP（12台・3周のカートレース）',
     goal: '本格 3D レースゲーム（SplinePath・Minimap）',
     badge: 'STEP 3 · 12台レース',
     summary:
@@ -638,27 +514,9 @@ export const TUTORIAL_SCENES: readonly TutorialDefinition[] = [
     createSceneJSON: createKartGrandPrixScene,
   },
   {
-    id: 'open-world-highlands-quest',
-    category: 'script',
-    title: '10. 広大ハイランド恐竜探索（360m オープンワールド）',
-    goal: 'オープンワールド探索（terrain3d・自動散布・レーダー）',
-    badge: 'STEP 3 · オープンワールド',
-    summary:
-      '360×360mの連続起伏ハイトマップ地形（terrain3d）に森・巨岩・恐竜3体・5つのレリック・山頂ビーコンを自動配置し、標高レーダーミニマップと Python 地形高さ API で冒険できるオープンワールド見本です。',
-    cameraMode: '3d',
-    recommendedPhysics: 'aabb',
-    controls: 'WASD/矢印: 3D移動 | Space: ジャンプ | 右ドラッグ: 視点回転 | 右上レーダーで目標方向を確認',
-    steps: [
-      '▶ PLAY を押し、右上の標高レーダーミニマップ（緑ひし形＝山頂ゴール、黄点＝レリック、赤点＝恐竜）を見ながら丘陵を探索しましょう。',
-      '■ STOP 後、terrain3d を選んで Inspector から Seed や Height Scale を変えたり、「木・岩を自動散布」で自分だけのオープンワールド地形へ作り変えられます。',
-      'オブジェクトを追加したときは Inspector の「地形の高さに合わせる」ボタンでワンクリック吸着！UI タブからレーダー範囲（Radar Range）も調整できます。',
-    ],
-    createSceneJSON: createOpenWorldHighlandsQuestScene,
-  },
-  {
     id: 'custom-igamelogic-breakout',
     category: 'script',
-    title: '11. Script 入門：3D ブロック崩しを作ろう',
+    title: '9. Script 入門：3D ブロック崩しを作ろう',
     goal: '自作ルールゲーム（Python Script 入門）',
     badge: 'STEP 3 · Script 入門',
     summary:

@@ -13,6 +13,7 @@ export interface TerrainRig {
   geometry: THREE.BufferGeometry;
   material: THREE.MeshStandardMaterial;
   detailTexture: THREE.Texture | null;
+  normalTexture?: THREE.Texture | null;
 }
 
 export interface BuildTerrainMeshOptions {
@@ -92,37 +93,105 @@ function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
-function createMicroDetailTexture(): THREE.CanvasTexture | null {
+function createTerrainDetailTextures(): {
+  detailTexture: THREE.CanvasTexture;
+  normalTexture: THREE.CanvasTexture;
+} | null {
   if (typeof document === 'undefined') return null;
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
+  const size = 256;
 
-  const img = ctx.createImageData(size, size);
-  const data = img.data;
-  // Deterministic subtle grain around neutral white (238..255) so vertex colors stay vibrant
-  let s = 1337;
-  for (let i = 0; i < size * size; i++) {
-    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-    const grain = 232 + ((s >>> 24) % 24);
-    const idx = i * 4;
-    data[idx] = grain;
-    data[idx + 1] = grain;
-    data[idx + 2] = grain;
-    data[idx + 3] = 255;
+  // Deterministic seamless layered organic height field
+  const heights = new Float32Array(size * size);
+  const hash2 = (ix: number, iy: number): number => {
+    let n = Math.imul(ix, 374761393) + Math.imul(iy, 668265263);
+    n = (n ^ (n >>> 13)) >>> 0;
+    n = Math.imul(n, 1274126177) >>> 0;
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+  };
+  const smoothNoise = (x: number, y: number, period: number): number => {
+    const fx = Math.floor(x);
+    const fy = Math.floor(y);
+    const tx = x - fx;
+    const ty = y - fy;
+    const ux = tx * tx * (3 - 2 * tx);
+    const uy = ty * ty * (3 - 2 * ty);
+    const x0 = ((fx % period) + period) % period;
+    const y0 = ((fy % period) + period) % period;
+    const x1 = (x0 + 1) % period;
+    const y1 = (y0 + 1) % period;
+    const a = hash2(x0, y0);
+    const b = hash2(x1, y0);
+    const c = hash2(x0, y1);
+    const d = hash2(x1, y1);
+    return lerp(lerp(a, b, ux), lerp(c, d, ux), uy);
+  };
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const v = y / size;
+      const n1 = smoothNoise(u * 8, v * 8, 8) * 0.5;
+      const n2 = smoothNoise(u * 16, v * 16, 16) * 0.3;
+      const n3 = smoothNoise(u * 32, v * 32, 32) * 0.2;
+      heights[y * size + x] = n1 + n2 + n3;
+    }
   }
-  ctx.putImageData(img, 0, 0);
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(32, 32);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
+  const colorCanvas = document.createElement('canvas');
+  colorCanvas.width = size;
+  colorCanvas.height = size;
+  const cCtx = colorCanvas.getContext('2d');
+  if (!cCtx) return null;
+  const cImg = cCtx.createImageData(size, size);
+
+  const normalCanvas = document.createElement('canvas');
+  normalCanvas.width = size;
+  normalCanvas.height = size;
+  const nCtx = normalCanvas.getContext('2d');
+  if (!nCtx) return null;
+  const nImg = nCtx.createImageData(size, size);
+
+  const hAt = (x: number, y: number): number =>
+    heights[((y + size) % size) * size + ((x + size) % size)];
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const h = hAt(x, y);
+      const grain = Math.round(226 + h * 29);
+      const idx = (y * size + x) * 4;
+      cImg.data[idx] = grain;
+      cImg.data[idx + 1] = grain;
+      cImg.data[idx + 2] = grain;
+      cImg.data[idx + 3] = 255;
+
+      const dX = (hAt(x + 1, y) - hAt(x - 1, y)) * 2.4;
+      const dY = (hAt(x, y + 1) - hAt(x, y - 1)) * 2.4;
+      const invLen = 1 / Math.hypot(dX, dY, 1.0);
+      nImg.data[idx] = Math.round((-dX * invLen * 0.5 + 0.5) * 255);
+      nImg.data[idx + 1] = Math.round((-dY * invLen * 0.5 + 0.5) * 255);
+      nImg.data[idx + 2] = Math.round((invLen * 0.5 + 0.5) * 255);
+      nImg.data[idx + 3] = 255;
+    }
+  }
+  cCtx.putImageData(cImg, 0, 0);
+  nCtx.putImageData(nImg, 0, 0);
+
+  const detailTexture = new THREE.CanvasTexture(colorCanvas);
+  detailTexture.wrapS = THREE.RepeatWrapping;
+  detailTexture.wrapT = THREE.RepeatWrapping;
+  detailTexture.repeat.set(32, 32);
+  detailTexture.anisotropy = 8;
+  detailTexture.colorSpace = THREE.SRGBColorSpace;
+  detailTexture.needsUpdate = true;
+
+  const normalTexture = new THREE.CanvasTexture(normalCanvas);
+  normalTexture.wrapS = THREE.RepeatWrapping;
+  normalTexture.wrapT = THREE.RepeatWrapping;
+  normalTexture.repeat.set(32, 32);
+  normalTexture.anisotropy = 8;
+  normalTexture.needsUpdate = true;
+
+  return { detailTexture, normalTexture };
 }
 
 function computeTerrainVertexColor(
@@ -356,17 +425,21 @@ export function buildTerrainMesh(
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();
 
-  const detailTexture = createMicroDetailTexture();
-  if (detailTexture) {
+  const textures = createTerrainDetailTextures();
+  const detailTexture = textures?.detailTexture ?? null;
+  const normalTexture = textures?.normalTexture ?? null;
+  if (detailTexture && normalTexture) {
     const repX = Math.max(8, Math.round(cfg.width / 8));
     const repZ = Math.max(8, Math.round(cfg.depth / 8));
     detailTexture.repeat.set(repX, repZ);
+    normalTexture.repeat.set(repX, repZ);
   }
 
   const material = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,
     ...(detailTexture ? { map: detailTexture } : {}),
+    ...(normalTexture ? { normalMap: normalTexture, normalScale: new THREE.Vector2(0.55, 0.55) } : {}),
     roughness: options.roughness ?? palette.roughness,
     metalness: options.metalness ?? 0.02,
     flatShading: false,
@@ -387,7 +460,7 @@ export function buildTerrainMesh(
   }
   group.add(mesh);
 
-  return { group, mesh, geometry, material, detailTexture };
+  return { group, mesh, geometry, material, detailTexture, normalTexture };
 }
 
 export function disposeTerrainRig(rig: TerrainRig): void {
@@ -395,5 +468,8 @@ export function disposeTerrainRig(rig: TerrainRig): void {
   rig.material.dispose();
   if (rig.detailTexture) {
     rig.detailTexture.dispose();
+  }
+  if (rig.normalTexture) {
+    rig.normalTexture.dispose();
   }
 }

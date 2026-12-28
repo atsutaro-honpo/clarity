@@ -40,6 +40,7 @@ export const INITIAL_SNAPSHOT: EngineSnapshot = {
   bloomEnabled: true,
   realisticWater: true,
   realisticEnvironment: true,
+  cinematicGraphics: true,
   debugColliders: false,
   muted: false,
   masterVolume: 0.8,
