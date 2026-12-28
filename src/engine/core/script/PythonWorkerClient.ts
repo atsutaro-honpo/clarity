@@ -55,10 +55,21 @@ interface PendingRpc {
   timer: ReturnType<typeof setTimeout> | null;
 }
 
+const WORKER_PLAY_MODE_STORAGE_KEY = 'clarity_python_worker_play_v1';
+
+function readInitialWorkerPlayMode(): boolean {
+  try {
+    if (typeof window === 'undefined') return false;
+    return window.localStorage.getItem(WORKER_PLAY_MODE_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 let workerFactory: (() => PythonWorkerLike) | null = null;
 let workerInstance: PythonWorkerLike | null = null;
 let workerEnabled = true;
-let workerPlayModeEnabled = false;
+let workerPlayModeEnabled = readInitialWorkerPlayMode();
 let workerStatus: PythonWorkerStatus = 'unsupported';
 let workerLastError: string | null = null;
 let workerIndexURL: string | null = null;
@@ -139,6 +150,13 @@ export function isPythonWorkerEnabled(): boolean {
 
 export function setPythonWorkerPlayMode(enabled: boolean): void {
   workerPlayModeEnabled = enabled;
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(WORKER_PLAY_MODE_STORAGE_KEY, enabled ? '1' : '0');
+    }
+  } catch {
+    // ignore storage errors
+  }
   notifyListeners();
 }
 

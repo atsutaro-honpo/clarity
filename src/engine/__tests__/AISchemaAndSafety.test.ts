@@ -11,11 +11,13 @@ import {
   buildWebAIBuilderPrompt,
   createEntity,
   diagnoseScene,
+  diffScenes,
   executeAIBridgeTool,
   extractAIJsonPayload,
   generateAISpecMarkdown,
   getSceneSummary,
   preloadPythonRuntime,
+  previewBatchOpsOnScene,
   serializeEntity,
   validatePythonSafety,
   validateSceneJSON,
@@ -902,5 +904,58 @@ def on_update(self, ctx, dt, collisions, state):
     expect(repair).toContain('選択エンティティ限定スコープ違反');
     expect(repair).toContain('`hero_1`');
     expect(repair).toContain('ground_1');
+  });
+
+  it('previews batch ops on a scratch scene without mutating baseScene and produces accurate pre-apply diff', () => {
+    const baseScene: SceneJSON = {
+      version: 2,
+      entities: [
+        serializeEntity(
+          createEntity({
+            id: 'ground_1',
+            name: 'Ground',
+            tag: 'ground',
+            isStatic: true,
+            transform: { x: 0, y: -0.5, z: 0, width: 20, height: 1, depth: 20 },
+          })
+        ),
+        serializeEntity(
+          createEntity({
+            id: 'hero_1',
+            name: 'Hero',
+            tag: 'player',
+            transform: { x: 0, y: 1, z: 0, width: 1, height: 1.8, depth: 1 },
+          })
+        ),
+      ],
+      variables: { score_bonus: 0 },
+    };
+
+    const preview = previewBatchOpsOnScene(baseScene, [
+      { op: 'update', id: 'hero_1', patch: { characterPreset: 'trex', transform: { x: 3 } } },
+      { op: 'set_script', id: 'hero_1', code: 'def on_start(self, ctx, state):\n    ctx.set_variable("ready", True)\n' },
+      { op: 'spawn', entities: [{ id: 'orb_1', name: 'Orb', tag: 'coin', isTrigger: true }] },
+      { op: 'delete', id: 'ground_1' },
+      { op: 'set_variables', variables: { score_bonus: 50 }, deleteKeys: [] },
+      { op: 'set_environment', environment: { skyPreset: 'sunset' } },
+    ]);
+
+    expect(preview.ok).toBe(true);
+    if (!preview.ok) return;
+
+    // baseScene must remain untouched
+    expect(baseScene.entities).toHaveLength(2);
+    expect(baseScene.entities[1].transform.x).toBe(0);
+    expect(baseScene.variables?.score_bonus).toBe(0);
+
+    const diff = diffScenes(baseScene, preview.previewScene);
+    expect(diff.addedEntities.map((e) => e.id)).toEqual(['orb_1']);
+    expect(diff.removedEntities.map((e) => e.id)).toEqual(['ground_1']);
+    expect(diff.updatedEntities.some((e) => e.id === 'hero_1' && Boolean(e.codeDiff))).toBe(true);
+    expect(preview.previewScene.variables?.score_bonus).toBe(50);
+    expect(preview.previewScene.environment?.skyPreset).toBe('sunset');
+
+    const bad = previewBatchOpsOnScene(baseScene, [{ op: 'update', id: 'missing_id', patch: { name: 'X' } }]);
+    expect(bad.ok).toBe(false);
   });
 });

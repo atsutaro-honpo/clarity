@@ -43,14 +43,20 @@ Clarity Engine は、外部 AI（MCP クライアント）が **仕様取得 →
 
 ## 2. Web 版 AI 制作導線（`🤖 AIで作る` / Clarity AI Studio）
 
-ローカル MCP サーバーを起動できないブラウザ環境（GitHub Pages / モバイル / 教育現場）でも、上部ツールバーの **`🤖 AIで作る`**（モバイルは **`🤖`**）から 3 タブの Clarity AI Studio を開いて AI 制作を体験できます。
+ローカル MCP サーバーを起動できないブラウザ環境（GitHub Pages / モバイル / 教育現場）でも、上部ツールバーの **`🤖 AIで作る`**（モバイルは **`🤖`**）から 3 タブの Clarity AI Studio を開いて AI 制作を体験できます。さらに、制作中の各画面から **1 クリックで AI Studio を起動** できます。
+
+- **Inspector**: ヘッダーの **`🤖 AI改造`**（選択 Entity を対象に `scoped_remix` モードで起動）、および Python エラー枠内の **`🤖 AIで修復`**。
+- **Script Editor**: 「AI Coach」タブおよび下部ステータスバーの **`🤖 AIでエラー修復`**（エラー全文＋現在コードを修復コンテキストとして引き継ぎ）。
+- **Console**: エラーログ行の **`🤖 AI修復`**（モバイルはアセットドロワーを閉じて修復モードで起動）。
 
 1. **✨ Web AI ビルダー**:
    - 4 種の実行可能ブループリント（🦖 恐竜サバイバル遺跡 / 🐑 もこもこ牧場ダッシュ / ⚡ ネオン怪獣アリーナ / ⛰️ 広大ハイランド恐竜探索）を 1 クリックで読込＆即プレイ。
-   - 「新規ゲーム生成」「現在のシーンを改造」「**🎯 選択エンティティ限定**（既存シーンを壊さずに選択 Entity＋任意で子パーツだけを変更する `validateScopedBatchOps` スコープガード付き）」の 3 モードでプロンプトをコピーし、ChatGPT / Claude / Gemini へ貼り付け。
-   - 返ってきた `SceneJSON (version: 2)` または `{ "ops": [...] }`（短縮 op 名 `update` / `set_script` とフル MCP 名 `update_entity` / `set_entity_script` の双方対応・Markdown ```` ```json ```` 付き回答のまま可）を貼り付け、「🔍 検証・診断」「🚀 検証してシーンへ反映」で **Pyodide WebWorker AST 安全ゲート** と日本語 Diff を確認して反映。
-   - エラー・診断警告・スコープ違反がある場合は「📋 修正依頼プロンプトをコピー」で 1 ターン自己修復ループが可能。
-   - 上部バーの **🧵 Pyodide WebWorker 分離** により、AST 安全・API 診断を自動的に別スレッドへオフロードし、さらに Play モードの Python 実行も任意で Worker 分離（ウォッチドッグによるタイムアウト強制終了＆自動再起動付き）へ切り替えられます。
+   - 「新規ゲーム生成」「現在のシーンを改造」「**🎯 選択エンティティ限定**（既存シーンを壊さずに選択 Entity＋任意で子パーツだけを変更する `validateScopedBatchOps` スコープガード付き）」の 3 モードに対応。
+   - **🔑 BYOK 直接生成＆自動自己修復ループ**（折りたたみパネル・任意設定）: 自分の API キー（Google Gemini / OpenAI / Anthropic Claude / OpenAI 互換・Ollama 等）を使って **`✨ AI で直接生成（自動修復付き）`** や **`🩹 AI で直接エラー修復`** をブラウザから直接実行できます。応答は **Pyodide WebWorker AST 安全ゲート**＋スキーマ＋スコープガードで自動検証され、失敗時は修復プロンプトを再投入して最大 0〜3 回まで自動修復します（中止ボタン・任意 auto-apply 対応。**API キーはタブ内 `sessionStorage` のみに保持し、`localStorage` や外部サーバーへは保存しません**）。
+   - コピー＆貼り付け運用も継続対応: ChatGPT / Claude / Gemini へプロンプトを貼り、返ってきた `SceneJSON (version: 2)` または `{ "ops": [...] }`（短縮 op 名 `update` / `set_script` とフル MCP 名 `update_entity` / `set_entity_script` の双方対応・Markdown ```` ```json ```` 付き回答のまま可）を貼り付けて検証・反映できます。
+   - **適用前プレビュー Diff（非破壊）**: 「🔍 検証・診断」（および BYOK 生成完了時）に `previewBatchOpsOnScene` でスクラッチ `Scene` へ仮適用し、実際のシーンを書き換える前に **`👀 適用前プレビュー Diff（未反映）`** バッジと **`⚠️ 削除予定 Entity`** 警告を表示します。
+   - エラー・診断警告・スコープ違反がある場合は「📋 修正依頼プロンプトをコピー」（または BYOK 直接エラー修復）で 1 ターン自己修復ループが可能です。
+   - 上部バーの **🧵 Pyodide WebWorker 分離** により、AST 安全・API 診断を自動的に別スレッドへオフロードします。Play モードの Worker 分離設定は `localStorage`（`clarity_python_worker_play_v1`）に永続化され、Worker 内で `raycast` / `apply_damage` / `get_camera_aim_ray` / `load_level` / `play_spatial_tone`（`start_bgm` / `play_game_over` エイリアス含む）に対応します。`SplinePath` / `get_terrain_height` / `record_history` を使用するスクリプトは `checkWorkerScriptCompatibility` によって自動でメインスレッド実行へ **ハイブリッドルーティング** されます（Watchdog 強制終了＆自動再起動付き）。
 2. **🔌 ローカル MCP**: `npm run mcp` コマンドコピー・Claude Desktop / Cursor / Antigravity 用設定 JSON コピー・接続・確認ゲート ON/OFF・全 27 ツール一覧（単一情報源 `AI_MCP_TOOL_CATALOG`）・操作ログ。
 3. **📖 仕様書 & プリセット**: Core / 全パック+Assets の最新 Markdown 仕様書プレビュー、20 キャラプリセット即時配置、9 バイオーム × 4 時間帯ワールド読込。
 

@@ -274,6 +274,9 @@ class _WSound:
     def play_gameover(self):
         self._calls.append({"method": "play_gameover", "args": []})
 
+    def play_game_over(self):
+        self.play_gameover()
+
     def play_bounce(self):
         self._calls.append({"method": "play_bounce", "args": []})
 
@@ -283,8 +286,23 @@ class _WSound:
             "args": [float(freq_start), float(freq_start if freq_end is None else freq_end), float(duration), str(wave_type), float(volume), float(delay), float(pan)],
         })
 
+    def play_spatial_tone(self, src, listener, opts=None):
+        sx, sy, sz = _w_vec3_xyz(src, (0.0, 0.0, 0.0))
+        lx, ly, lz = _w_vec3_xyz(listener, (0.0, 0.0, 0.0))
+        self._calls.append({
+            "method": "play_spatial_tone",
+            "args": [
+                {"x": sx, "y": sy, "z": sz},
+                {"x": lx, "y": ly, "z": lz},
+                dict(opts) if isinstance(opts, dict) else {},
+            ],
+        })
+
     def play_bgm(self, preset="adventure"):
         self._calls.append({"method": "play_bgm", "args": [str(preset)]})
+
+    def start_bgm(self, preset="adventure"):
+        self.play_bgm(preset)
 
     def stop_bgm(self):
         self._calls.append({"method": "stop_bgm", "args": []})
@@ -303,8 +321,58 @@ class _WParticles:
         if isinstance(opts, dict):
             self._emits.append(dict(opts))
 
+def _w_vec3_xyz(v, default=(0.0, 0.0, 0.0)):
+    if isinstance(v, dict):
+        return (
+            float(v.get("x", default[0])),
+            float(v.get("y", default[1])),
+            float(v.get("z", default[2])),
+        )
+    if isinstance(v, (list, tuple)) and len(v) >= 3:
+        return (float(v[0]), float(v[1]), float(v[2]))
+    try:
+        return (float(v.x), float(v.y), float(v.z))
+    except Exception:
+        return default
+
+def _w_ray_aabb(ox, oy, oz, dx, dy, dz, min_x, max_x, min_y, max_y, min_z, max_z, max_dist):
+    tmin = 0.0
+    tmax = max_dist
+    nx = 0.0
+    ny = 0.0
+    nz = 0.0
+    axes = (
+        (ox, dx, min_x, max_x, 1.0, 0.0, 0.0),
+        (oy, dy, min_y, max_y, 0.0, 1.0, 0.0),
+        (oz, dz, min_z, max_z, 0.0, 0.0, 1.0),
+    )
+    for o, d, min_v, max_v, ax, ay, az in axes:
+        if abs(d) < 1e-8:
+            if o < min_v or o > max_v:
+                return None
+            continue
+        inv_d = 1.0 / d
+        t1 = (min_v - o) * inv_d
+        t2 = (max_v - o) * inv_d
+        sign = -1.0
+        if t1 > t2:
+            t1, t2 = t2, t1
+            sign = 1.0
+        if t1 > tmin:
+            tmin = t1
+            nx = ax * sign
+            ny = ay * sign
+            nz = az * sign
+        if t2 < tmax:
+            tmax = t2
+        if tmin > tmax:
+            return None
+    if tmin < 0.0 or tmin > max_dist:
+        return None
+    return (tmin, nx, ny, nz)
+
 class _WContext:
-    def __init__(self, scene, inp, sound, particles, hud, camera_yaw, hud_patch, camera_calls, logs, active_ref):
+    def __init__(self, scene, inp, sound, particles, hud, camera_yaw, hud_patch, camera_calls, logs, active_ref, camera_aim_ray, damage_calls, load_level_ref):
         self.scene = scene
         self.input = inp
         self.sound = sound
@@ -315,6 +383,9 @@ class _WContext:
         self._camera_calls = camera_calls
         self._logs = logs
         self._active_ref = active_ref
+        self._camera_aim_ray = camera_aim_ray
+        self._damage_calls = damage_calls
+        self._load_level_ref = load_level_ref
 
     def get_hud(self):
         return dict(self._hud)
@@ -346,6 +417,85 @@ class _WContext:
     def get_camera_yaw(self):
         return self._camera_yaw
 
+    def get_camera_aim_ray(self):
+        if not isinstance(self._camera_aim_ray, dict):
+            return None
+        origin = self._camera_aim_ray.get("origin")
+        direction = self._camera_aim_ray.get("direction")
+        if not isinstance(origin, dict) or not isinstance(direction, dict):
+            return None
+        return {
+            "origin": dict(origin),
+            "direction": dict(direction),
+        }
+
+    def load_level(self, target, carry_variables=False):
+        self._load_level_ref[0] = {
+            "target": str(target),
+            "carryVariables": bool(carry_variables),
+        }
+        return True
+
+    def raycast(self, origin, direction, opts=None):
+        ox, oy, oz = _w_vec3_xyz(origin, (0.0, 0.0, 0.0))
+        dx, dy, dz = _w_vec3_xyz(direction, (0.0, 0.0, -1.0))
+        dlen = _w_math.sqrt(dx * dx + dy * dy + dz * dz)
+        if dlen < 1e-8:
+            return None
+        dx /= dlen
+        dy /= dlen
+        dz /= dlen
+
+        options = opts if isinstance(opts, dict) else {}
+        max_dist = float(options.get("maxDistance", 100.0))
+        exclude_ids = set(str(x) for x in (options.get("excludeIds") or []))
+        include_tags = set(str(x) for x in (options.get("includeTags") or []))
+        exclude_triggers = bool(options.get("excludeTriggers", False))
+
+        best = None
+        for ent in self.scene._entities.values():
+            if ent.id in exclude_ids:
+                continue
+            if not ent.renderable.visible:
+                continue
+            if exclude_triggers and ent.isTrigger:
+                continue
+            if include_tags and ent.tag not in include_tags:
+                continue
+            t = ent.transform
+            hw = abs(float(t.width) * float(t.scaleX)) * 0.5
+            hh = abs(float(t.height) * float(t.scaleY)) * 0.5
+            hd = abs(float(t.depth) * float(t.scaleZ)) * 0.5
+            hit = _w_ray_aabb(
+                ox, oy, oz, dx, dy, dz,
+                float(t.x) - hw, float(t.x) + hw,
+                float(t.y) - hh, float(t.y) + hh,
+                float(t.z) - hd, float(t.z) + hd,
+                max_dist if best is None else best[0],
+            )
+            if hit is not None:
+                dist, nx, ny, nz = hit
+                if best is None or dist < best[0]:
+                    best = (dist, ent, nx, ny, nz)
+
+        if best is None:
+            return None
+        dist, hit_ent, nx, ny, nz = best
+        return _WAttrDict({
+            "entity": hit_ent,
+            "distance": dist,
+            "point": _WAttrDict({
+                "x": ox + dx * dist,
+                "y": oy + dy * dist,
+                "z": oz + dz * dist,
+            }),
+            "normal": _WAttrDict({
+                "x": nx,
+                "y": ny,
+                "z": nz,
+            }),
+        })
+
     def log(self, message, level="info"):
         ent_id, ent_name = self._active_ref[0], self._active_ref[1]
         self._logs.append({
@@ -359,6 +509,7 @@ _w_compiled_cache = {}
 _w_instances = {}
 _w_spawn_seq = 0
 _w_active_mutations = {}
+_w_active_damage_calls = []
 
 def _w_create_entity(opts=None):
     global _w_spawn_seq
@@ -390,7 +541,93 @@ def _w_create_entity(opts=None):
     }
     return _WEntity(snap, _w_active_mutations, is_spawned=True, spawn_opts=raw)
 
+def _w_apply_damage(target, amount, attacker_team="neutral", ctx=None, opts=None):
+    target_id = target.id if isinstance(target, _WEntity) else str(target)
+    amt = float(amount)
+    if amt <= 0.0 or not _w_math.isfinite(amt):
+        return {
+            "applied": False,
+            "reason": "zero_amount",
+            "shieldDamage": 0.0,
+            "hpDamage": 0.0,
+            "remainingShield": 0.0,
+            "remainingHp": 0.0,
+            "defeated": False,
+        }
+
+    opt_dict = dict(opts) if isinstance(opts, dict) else None
+    ignore_shield = bool(opt_dict.get("ignoreShield", False)) if opt_dict else False
+    shield_dmg = 0.0
+    hp_dmg = amt
+    rem_shield = 0.0
+    rem_hp = 0.0
+    defeated = False
+
+    if isinstance(target, _WEntity):
+        h = target.components.get("health")
+        if not isinstance(h, dict):
+            return {
+                "applied": False,
+                "reason": "no_health",
+                "shieldDamage": 0.0,
+                "hpDamage": 0.0,
+                "remainingShield": 0.0,
+                "remainingHp": 0.0,
+                "defeated": False,
+            }
+        team = str(h.get("team", "neutral"))
+        if team == str(attacker_team) and str(attacker_team) != "neutral":
+            return {
+                "applied": False,
+                "reason": "friendly_fire",
+                "shieldDamage": 0.0,
+                "hpDamage": 0.0,
+                "remainingShield": float(h.get("shield", 0.0)),
+                "remainingHp": float(h.get("hp", 0.0)),
+                "defeated": False,
+            }
+        cur_hp = float(h.get("hp", 0.0))
+        cur_shield = float(h.get("shield", 0.0))
+        if cur_hp <= 0.0:
+            return {
+                "applied": False,
+                "reason": "already_dead",
+                "shieldDamage": 0.0,
+                "hpDamage": 0.0,
+                "remainingShield": cur_shield,
+                "remainingHp": cur_hp,
+                "defeated": False,
+            }
+        remaining = amt
+        if not ignore_shield and cur_shield > 0.0:
+            shield_dmg = min(cur_shield, remaining)
+            cur_shield -= shield_dmg
+            remaining -= shield_dmg
+        hp_dmg = min(cur_hp, remaining)
+        cur_hp -= hp_dmg
+        rem_shield = cur_shield
+        rem_hp = cur_hp
+        defeated = cur_hp <= 0.0
+        h["shield"] = cur_shield
+        h["hp"] = cur_hp
+
+    _w_active_damage_calls.append({
+        "targetId": target_id,
+        "amount": amt,
+        "attackerTeam": str(attacker_team),
+        **({"opts": opt_dict} if opt_dict is not None else {}),
+    })
+    return {
+        "applied": True,
+        "shieldDamage": shield_dmg,
+        "hpDamage": hp_dmg,
+        "remainingShield": rem_shield,
+        "remainingHp": rem_hp,
+        "defeated": defeated,
+    }
+
 _clarity_mod.create_entity = _w_create_entity
+_clarity_mod.apply_damage = _w_apply_damage
 
 def _w_reset_scripts():
     global _w_spawn_seq
@@ -413,11 +650,14 @@ def _w_format_err(exc):
     return f"{last} (line {line_no})" if line_no else last
 
 def _w_step_scripts(snapshot_json):
-    global _w_active_mutations
+    global _w_active_mutations, _w_active_damage_calls
     snap = _w_json.loads(snapshot_json)
     dt = float(snap.get("dt", 1.0 / 60.0))
     mutations = {}
     _w_active_mutations = mutations
+    damage_calls = []
+    _w_active_damage_calls = damage_calls
+    load_level_ref = [None]
     spawned_list = []
     removed_list = []
     hud_patch = {}
@@ -457,6 +697,9 @@ def _w_step_scripts(snapshot_json):
         camera_calls,
         logs,
         active_ref,
+        snap.get("cameraAimRay"),
+        damage_calls,
+        load_level_ref,
     )
 
     col_map = {}
@@ -511,6 +754,7 @@ def _w_step_scripts(snapshot_json):
                     "__name__": "__clarity_script__",
                     "__clarity_loop_tick__": _clarity_loop_tick,
                     "create_entity": _w_create_entity,
+                    "apply_damage": _w_apply_damage,
                     "basis_to_euler_xyz": _clarity_basis_to_euler_xyz,
                     "State": State,
                     "print": _print_fn,
@@ -553,6 +797,8 @@ def _w_step_scripts(snapshot_json):
         "entityUpdates": mutations,
         "spawnedEntities": spawned_list,
         "removedEntityIds": removed_list,
+        "damageCalls": damage_calls,
+        "loadLevelCall": load_level_ref[0],
         "hudPatch": hud_patch if hud_patch else None,
         "variableUpdates": var_updates,
         "environmentPatch": env_patch if env_patch else None,

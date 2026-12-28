@@ -1,6 +1,7 @@
 import type { SoundManager } from '../../audio/SoundManager';
 import type { ParticleSystem } from '../../fx/ParticleSystem';
 import type { CollisionEvent } from '../../physics/Collision';
+import { applyDamage, type ApplyDamageOptions } from '../behaviors/health';
 import {
   createEntity,
   type CreateEntityOptions,
@@ -70,6 +71,10 @@ export interface WorkerWorldSnapshot {
   variables: Record<string, VariableValue>;
   environment: WorldEnvironment;
   cameraYaw: number;
+  cameraAimRay?: {
+    origin: { x: number; y: number; z: number };
+    direction: { x: number; y: number; z: number };
+  } | null;
   input: WorkerInputSnapshot;
   collisions: WorkerCollisionSnapshot[];
   targets: WorkerScriptTarget[];
@@ -89,6 +94,13 @@ export interface WorkerEntityMutation {
   visible?: boolean;
 }
 
+export interface WorkerDamageCall {
+  targetId: string;
+  amount: number;
+  attackerTeam: string;
+  opts?: ApplyDamageOptions;
+}
+
 export interface WorkerSoundCall {
   method:
     | 'play_jump'
@@ -98,6 +110,7 @@ export interface WorkerSoundCall {
     | 'play_gameover'
     | 'play_bounce'
     | 'play_tone'
+    | 'play_spatial_tone'
     | 'play_bgm'
     | 'stop_bgm'
     | 'set_bgm_tempo'
@@ -114,6 +127,8 @@ export interface WorkerScriptStepResult {
   entityUpdates: Record<string, WorkerEntityMutation>;
   spawnedEntities: CreateEntityOptions[];
   removedEntityIds: string[];
+  damageCalls?: WorkerDamageCall[];
+  loadLevelCall?: { target: string; carryVariables: boolean } | null;
   hudPatch: Partial<HudState> | null;
   variableUpdates: Record<string, VariableValue>;
   environmentPatch: Partial<WorldEnvironment> | null;
@@ -203,6 +218,7 @@ export function buildWorkerWorldSnapshot(
     variables: ctx.scene.getVariables(),
     environment: { ...ctx.scene.getEnvironment() },
     cameraYaw: Number.isFinite(ctx.getCameraYaw()) ? ctx.getCameraYaw() : 0,
+    cameraAimRay: ctx.getCameraAimRay?.() ?? null,
     input: inputSnap,
     collisions: collisionSnaps,
     targets: targets.map(({ entity, script }) => ({
@@ -261,6 +277,17 @@ export function applyWorkerScriptResult(
     }
   }
 
+  // 2.5. ダメージ反映（削除前・health.onZeroEvent 発火を含む）
+  for (const dmg of result.damageCalls ?? []) {
+    const target = ctx.scene.get(dmg.targetId);
+    if (!target) continue;
+    try {
+      applyDamage(target, dmg.amount, dmg.attackerTeam, ctx, dmg.opts);
+    } catch {
+      // ignore damage replay errors
+    }
+  }
+
   // 3. 削除
   for (const removeId of result.removedEntityIds) {
     ctx.scene.remove(removeId);
@@ -312,6 +339,15 @@ export function applyWorkerScriptResult(
         case 'play_tone':
           sound.playTone(...(call.args as Parameters<SoundManager['playTone']>));
           break;
+        case 'play_spatial_tone': {
+          const [src, listener, opts] = call.args as [
+            Parameters<SoundManager['playSpatialTone']>[0],
+            Parameters<SoundManager['playSpatialTone']>[1],
+            Parameters<SoundManager['playSpatialTone']>[2] | null | undefined,
+          ];
+          sound.playSpatialTone(src, listener, opts ?? undefined);
+          break;
+        }
         case 'play_bgm':
           sound.startBgm(...(call.args as Parameters<SoundManager['startBgm']>));
           break;
@@ -372,4 +408,42 @@ export function applyWorkerScriptResult(
       }
     }
   }
+
+  // 9. レベル切替要求（最後に反映）
+  if (result.loadLevelCall?.target) {
+    try {
+      ctx.loadLevel(result.loadLevelCall.target);
+    } catch {
+      // ignore level transition errors
+    }
+  }
+}
+
+const WORKER_UNSUPPORTED_API_RE = /\b(SplinePath|get_terrain_height|record_history)\b/g;
+
+/**
+ * Python スクリプトが Pyodide WebWorker スナップショット実行で完全対応しているか判定し、
+ * 非対応 API（SplinePath / get_terrain_height / record_history）を使う場合は
+ * メインスレッドへ自動ルーティングするための診断情報を返す。
+ */
+export function checkWorkerScriptCompatibility(code: string): {
+  compatible: boolean;
+  unsupportedApis: string[];
+} {
+  const stripped = code.replace(/#[^\n]*/g, '');
+  const found: string[] = [];
+  const seen = new Set<string>();
+  let m: RegExpExecArray | null;
+  WORKER_UNSUPPORTED_API_RE.lastIndex = 0;
+  while ((m = WORKER_UNSUPPORTED_API_RE.exec(stripped)) !== null) {
+    const api = m[1];
+    if (!seen.has(api)) {
+      seen.add(api);
+      found.push(api);
+    }
+  }
+  return {
+    compatible: found.length === 0,
+    unsupportedApis: found,
+  };
 }

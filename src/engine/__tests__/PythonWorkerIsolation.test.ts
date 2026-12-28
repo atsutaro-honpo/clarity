@@ -7,6 +7,7 @@ import {
   SoundManager,
   applyWorkerScriptResult,
   buildWorkerWorldSnapshot,
+  checkWorkerScriptCompatibility,
   createEntity,
   createPyodideWorkerSession,
   diagnosePythonApiUsageAsync,
@@ -301,5 +302,134 @@ def on_update(self, ctx, dt, collisions, state):
     const res = await validatePythonSafetyAsync('import subprocess\n');
     expect(res.safe).toBe(false);
     expect(res.issues.some((i) => i.code === 'forbidden_import')).toBe(true);
+  });
+
+  it('classifies Worker script compatibility accurately for hybrid auto-routing', () => {
+    const compatOk = checkWorkerScriptCompatibility(`
+# SplinePath and get_terrain_height in comments should be ignored
+# record_history()
+def on_update(self, ctx, dt, collisions, state):
+    ray = ctx.get_camera_aim_ray()
+    if ray is not None:
+        hit = ctx.raycast(ray["origin"], ray["direction"], {"maxDistance": 50})
+        if hit is not None:
+            apply_damage(hit.entity, 20, "player", ctx)
+            ctx.sound.play_spatial_tone(self.transform, hit.entity.transform, {"frequency": 520})
+            ctx.load_level("Stage 2")
+`);
+    expect(compatOk.compatible).toBe(true);
+    expect(compatOk.unsupportedApis).toEqual([]);
+
+    const compatNo = checkWorkerScriptCompatibility(`
+from clarity import SplinePath
+def on_update(self, ctx, dt, collisions, state):
+    y = ctx.get_terrain_height(0, 0)
+    ctx.record_history()
+`);
+    expect(compatNo.compatible).toBe(false);
+    expect(compatNo.unsupportedApis).toEqual(['SplinePath', 'get_terrain_height', 'record_history']);
+  });
+
+  it('supports raycast, apply_damage, get_camera_aim_ray, play_spatial_tone, and load_level parity inside Worker', async () => {
+    registerPythonWorkerFactory(() => wrapWorkerSession(sharedSession));
+    await preloadPythonWorker();
+
+    const scene = new Scene();
+    const shooter = scene.add(
+      createEntity({
+        id: 'w_shooter',
+        name: 'Shooter',
+        tag: 'player',
+        transform: { x: 0, y: 1, z: 0, width: 1, height: 1.8, depth: 1 },
+      })
+    );
+    const enemy = scene.add(
+      createEntity({
+        id: 'w_enemy',
+        name: 'TargetEnemy',
+        tag: 'enemy',
+        transform: { x: 0, y: 1, z: -10, width: 2, height: 2, depth: 2 },
+        components: {
+          health: {
+            maxHp: 50,
+            hp: 50,
+            shield: 10,
+            team: 'enemy',
+            onZeroEvent: 'score+1000',
+          },
+        },
+      })
+    );
+
+    const script: ScriptBehavior = {
+      enabled: true,
+      language: 'python',
+      code: `from clarity import apply_damage
+
+def on_update(self, ctx, dt, collisions, state):
+    ray = ctx.get_camera_aim_ray()
+    if ray is None:
+        return
+    hit = ctx.raycast(ray["origin"], ray["direction"], {"excludeIds": [self.id], "maxDistance": 50})
+    if hit is not None:
+        res = apply_damage(hit.entity, 60, "player", ctx)
+        ctx.sound.play_spatial_tone(self.transform, hit.entity.transform, {"frequency": 520})
+        if res.get("defeated"):
+            ctx.load_level("Stage 2")
+`,
+    };
+    shooter.components.script = script;
+
+    const input = new InputManager();
+    const sound = new SoundManager();
+    sound.setMuted(true);
+    let spatialToneCalls = 0;
+    const origPlaySpatial = sound.playSpatialTone.bind(sound);
+    sound.playSpatialTone = (...args) => {
+      spatialToneCalls++;
+      return origPlaySpatial(...args);
+    };
+    const particles = new ParticleSystem();
+    const loadedLevels: string[] = [];
+    let hud = { phase: 'playing' as const, score: 0, timeLeft: 60, message: '' };
+    const ctx: GameContext = {
+      scene,
+      input,
+      particles,
+      sound,
+      setHud: (partial) => {
+        hud = { ...hud, ...partial } as typeof hud;
+      },
+      getHud: () => ({ ...hud }),
+      shakeCamera: () => {},
+      setCameraTarget: () => {},
+      setCameraMode: () => {},
+      getCameraYaw: () => 0,
+      getCameraAimRay: () => ({
+        origin: { x: 0, y: 1, z: 0 },
+        direction: { x: 0, y: 0, z: -1 },
+      }),
+      getVariable: (name) => scene.getVariable(name),
+      setVariable: (name, value) => scene.setVariable(name, value),
+      loadLevel: (target) => {
+        loadedLevels.push(target);
+        return true;
+      },
+      recordHistory: () => {},
+    };
+
+    await resetPythonWorkerScripts();
+    const scriptMap = new Map<string, ScriptBehavior>([[shooter.id, script]]);
+    const snap = buildWorkerWorldSnapshot(ctx, 1 / 60, [], [{ entity: shooter, script }]);
+    const res = await stepScriptsInWorkerAsync(snap, { timeoutMs: 2000 });
+    applyWorkerScriptResult(ctx, res, scriptMap);
+
+    const enemyHealth = enemy.components.health as { hp: number; shield?: number };
+    expect(script.lastError).toBeUndefined();
+    expect(enemyHealth.shield ?? 0).toBe(0);
+    expect(enemyHealth.hp).toBe(0);
+    expect(hud.score).toBe(1000);
+    expect(spatialToneCalls).toBe(1);
+    expect(loadedLevels).toEqual(['Stage 2']);
   });
 });

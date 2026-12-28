@@ -97,6 +97,7 @@ export interface MobileWorkspaceNavProps {
   onOpenObjectStudio: () => void;
   onOpenBackgroundStudio: () => void;
   onOpenVfxStudio: () => void;
+  onOpenAIRepair?: (entry: ConsoleLogEntry) => void;
   onClearConsole: () => void;
   onSetStampTarget: (target: StampTarget) => void;
   onSpawnAsset: (assetId: string) => void;
@@ -139,6 +140,7 @@ export const MobileWorkspaceNav: React.FC<MobileWorkspaceNavProps> = ({
   onOpenObjectStudio,
   onOpenBackgroundStudio,
   onOpenVfxStudio,
+  onOpenAIRepair,
   onClearConsole,
   onSetStampTarget,
   onSpawnAsset,
@@ -298,6 +300,14 @@ export const MobileWorkspaceNav: React.FC<MobileWorkspaceNavProps> = ({
               onCloseAssetBrowser();
               onOpenCharacterStudio(null);
             }}
+            onOpenAIRepair={
+              onOpenAIRepair
+                ? (entry) => {
+                    onCloseAssetBrowser();
+                    onOpenAIRepair(entry);
+                  }
+                : undefined
+            }
             onClose={() => {
               onSetStampTarget(null);
               onCloseAssetBrowser();

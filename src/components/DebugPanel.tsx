@@ -112,6 +112,7 @@ export interface DebugPanelProps {
   onToggleObjectBrowser: () => void;
   onOpenCharacterStudio: (entityId?: string) => void;
   onOpenScriptModal: (entityId: string) => void;
+  onOpenAIStudioForEntity?: (entityId: string, repairError?: string) => void;
   onSelectEntities: (ids: readonly string[]) => void;
   onFocusEntity: (id: string) => void;
   onGroupSelected: () => void;
@@ -191,6 +192,7 @@ export const DebugPanel: React.FC<DebugPanelProps> = React.memo(({
   onToggleObjectBrowser,
   onOpenCharacterStudio,
   onOpenScriptModal,
+  onOpenAIStudioForEntity,
   onSelectEntities,
   onFocusEntity,
   onGroupSelected,
@@ -950,6 +952,7 @@ export const DebugPanel: React.FC<DebugPanelProps> = React.memo(({
               onSavePrefab={onSavePrefab}
               onOpenCharacterStudio={onOpenCharacterStudio}
               onOpenScriptModal={onOpenScriptModal}
+              onOpenAIStudioForEntity={onOpenAIStudioForEntity}
               onSnapEntitiesToTerrain={onSnapEntitiesToTerrain}
               onScatterOnTerrain={onScatterOnTerrain}
             />

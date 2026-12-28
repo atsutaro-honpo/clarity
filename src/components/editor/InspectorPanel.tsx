@@ -78,6 +78,7 @@ export interface InspectorPanelProps {
   onSavePrefab: (entityId: string, name: string) => void;
   onOpenCharacterStudio: (entityId?: string) => void;
   onOpenScriptModal: (entityId: string) => void;
+  onOpenAIStudioForEntity?: (entityId: string, repairError?: string) => void;
   onSnapEntitiesToTerrain?: (ids: readonly string[]) => number;
   onScatterOnTerrain?: (req: TerrainScatterRequest) => {
     placedPoints: number;
@@ -99,6 +100,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = React.memo(
     onSavePrefab,
     onOpenCharacterStudio,
     onOpenScriptModal,
+    onOpenAIStudioForEntity,
     onSnapEntitiesToTerrain,
     onScatterOnTerrain,
   }) => {
@@ -157,7 +159,28 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = React.memo(
       <div style={{ ...sectionStyle, borderColor: '#38bdf8' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <span style={{ ...sectionTitleStyle, color: '#38bdf8' }}>Inspector</span>
-          <div style={{ display: 'flex', gap: 4 }}>
+          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+            {onOpenAIStudioForEntity && (
+              <button
+                type="button"
+                style={{
+                  ...buttonStyle(),
+                  flex: 'none',
+                  minWidth: 0,
+                  padding: '4px 8px',
+                  fontSize: 12,
+                  color: '#a7f3d0',
+                  borderColor: '#10b981',
+                  background: 'rgba(6, 78, 59, 0.55)',
+                  fontWeight: 700,
+                }}
+                data-help-title="このオブジェクトを AI で改造"
+                data-help="選択中エンティティ限定モードで Clarity AI Studio を開き、見た目・動き・スクリプトを安全に局所改修します。"
+                onClick={() => onOpenAIStudioForEntity(entity.id)}
+              >
+                🤖 AI改造
+              </button>
+            )}
             <button
               type="button"
               style={{ ...buttonStyle(), flex: 'none', minWidth: 0, padding: '4px 8px', fontSize: 12 }}
@@ -1554,9 +1577,31 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = React.memo(
                               borderRadius: 5,
                               padding: '5px 8px',
                               fontSize: 12,
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 5,
                             }}
                           >
-                            Script Error: {sc.lastError}
+                            <div>Script Error: {sc.lastError}</div>
+                            {onOpenAIStudioForEntity && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenAIStudioForEntity(entity.id, sc.lastError)}
+                                style={{
+                                  alignSelf: 'flex-start',
+                                  padding: '3px 8px',
+                                  borderRadius: 5,
+                                  border: '1px solid #f59e0b',
+                                  background: 'rgba(120, 53, 15, 0.85)',
+                                  color: '#fef3c7',
+                                  fontSize: 11,
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                🤖 AIで修復
+                              </button>
+                            )}
                           </div>
                         )}
                       </div>

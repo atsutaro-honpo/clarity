@@ -8,7 +8,7 @@ TypeScript + React + Three.js による **2D / 2.5D / 3D / FPS ハイブリッ�
   - `npm run dev`: Vite 開発サーバー起動
   - `npm run typecheck`: `tsc --noEmit`
   - `npm run lint`: `eslint src --max-warnings 0`（ESLint + `typescript-eslint` + `react-hooks` 警告 0 件チェック）
-  - `npm test`: `vitest run`（現在 39 ファイル / 213 テスト）
+  - `npm test`: `vitest run`（現在 41 ファイル / 225 テスト）
   - `npm run build`: `vite build && tsc -p tsconfig.lib.json`（`dist/index.mjs`, `dist/index.cjs`, `dist/index.d.ts` を生成）
   - `npm run build:app`: `vite build --config vite.config.app.ts`（`dist-app/` へアプリ・Tauri 向け Web バンドルを生成）
   - `npm run build:player`: `node scripts/build-player-app.mjs`（Play 専用バンドル生成）
@@ -17,6 +17,7 @@ TypeScript + React + Three.js による **2D / 2.5D / 3D / FPS ハイブリッ�
   - `npm run test:mcp`: MCP サーバーのスモークテスト（27 ツール・Resources/Prompts・認証/Origin 拒否・大容量 PNG 分割中継・ヘッドレス直結検証）
   - `npm run test:e2e`: `node e2e/smoke.e2e.mjs`（ブラウザ E2E スモーク）
   - `npm run verify:scene -- <scene.json>`: ブラウザ不要のヘッドレス検証 CLI（`diagnoseScene` + Goal Contract 付き `play_and_inspect`）
+  - `npm run eval:ai -- --min-pass-rate 100`: AI 生成ベンチマーク回帰スイート（代表 6 ケース / Goal Contract 検証・CI 組み込み済み）
 
 ---
 
@@ -92,7 +93,9 @@ src/
 │       ├── VisualPresetInspectorSection.tsx # 高精細 3D ビジュアルプリセット（51種）選択・調整インスペクタ
 │       └── WorldTab.tsx                  # マルチステージ・テンプレート・環境・BGM（9種）/カスタム音声・変数・Prefab・保存/共有/HTML 出力タブ
 ├── studios/                              # 専門クリエイティブスタジオモーダル群（lazy ロード）
-│   ├── AIStudioModal.tsx                 # Web AI ビルダー・MCP ブリッジ接続・仕様書＆プリセット（20キャラ/9地形）スタジオ
+│   ├── AIByokPanel.tsx                   # Web AI Studio 用 BYOK 直接生成設定パネル（sessionStorage のみ保持・折りたたみUI）
+│   ├── aiStudioLaunch.ts                 # AI Studio の遅延ロードを保つ起動インテント／エラー修復コンテキスト型定義
+│   ├── AIStudioModal.tsx                 # Web AI ビルダー（BYOK 自動修復・適用前 Diff）・MCP ブリッジ接続・仕様書＆プリセットスタジオ
 │   ├── aiStudioPresets.ts                # AI Studio 用 4 種ブループリント（恐竜サバイバル遺跡 / もこもこ牧場ダッシュ / ネオン怪獣アリーナ / 広大ハイランド恐竜探索）
 │   ├── BackgroundStudioModal.tsx         # 空・時間帯・霧・地面色・ワールドプリセット編集スタジオ
 │   ├── ObjectStudioModal.tsx             # 高精細 3D オブジェクト配置スタジオ
@@ -112,8 +115,11 @@ src/
 │   │   │   ├── shared.ts                 # TransformTracker / carryPassengersOnPlatform / WaterSplashRunner
 │   │   │   ├── health.ts                 # Health / Shield / applyDamage（無敵時間・誤射防止・onZeroEvent・被弾音分化・木/石/鉄ドロップ）
 │   │   │   └── plugins/                  # 汎用 18 プラグイン（playerControl / chase / lookAt / patrol / particleEmitter / soundSource / spinner / pathFollower / chaseCamera / spawner / projectile / blueprint / script / jumpPad / collectible / triggerAction / hazard / goal）
-│   │   ├── script/                       # ScriptRuntime から分離したテンプレート・Python ブートストラップ
+│   │   ├── script/                       # ScriptRuntime から分離したテンプレート・Python ブートストラップ・WebWorker 分離層
 │   │   │   ├── pythonBootstrap.ts        # Pyodide CPython 3.14 ブートストラップ・プロキシ・AST 検証・ラインデバッガ Python 実装
+│   │   │   ├── PythonWorkerClient.ts     # Pyodide WebWorker RPC クライアント・Watchdog タイムアウト保護・localStorage 設定永続化
+│   │   │   ├── pyodideWorkerHandler.ts   # Worker 内純 Python スナップショット・ランタイムアダプタ（raycast / apply_damage / get_camera_aim_ray / load_level / play_spatial_tone 対応）
+│   │   │   ├── pyodideWorkerProtocol.ts  # Worker スナップショット/差分反映プロトコル・checkWorkerScriptCompatibility ハイブリッド自動ルーティング判定
 │   │   │   └── scriptTemplates.ts        # 組み込み SCRIPT_TEMPLATES 定数・型定義
 │   │   ├── CharacterModel.ts             # character3d 用の滑らかな曲面プロシージャル 3D キャラリグ生成（20プリセット・5体型・顔テクスチャ・アニメ）
 │   │   ├── Engine.ts                     # 固定タイムステップループ（1/60s）・Edit/Play 切替・Undo/Redo・描画/物理/UI 通知を統括する GameEngine
@@ -129,7 +135,7 @@ src/
 │   │   ├── educationPresets.ts           # 物理手触りプリセット 4 種 & Unity / Unreal 概念対応表
 │   │   ├── sceneSchema.ts                # 外部 AI 連携 Step 1: SceneJSON 厳密バリデーター・diagnoseScene()・軽量サマリー・AI 仕様書自動生成
 │   │   ├── aiBridge.ts                   # 外部 AI 連携 Step 2: 27 ツール制御コントローラ＆127.0.0.1 限定 WebSocket 自動再接続クライアント
-│   │   ├── aiPayload.ts                  # AI ブリッジ用ペイロード正規化・変換ヘルパー
+│   │   ├── aiPayload.ts                  # AI ブリッジ用ペイロード正規化・変換・previewBatchOpsOnScene 非破壊プレビュー Diff ヘルパー
 │   │   ├── aiEducation.ts                # 外部 AI 連携 Step 3: SceneJSON/Python Diff 日本語解説・作業リプレイ・穴あきゲーム課題生成
 │   │   ├── Scene.ts                      # Entity 管理（Map）・親子階層（行列回転/スケール差分伝播）・Prefab・ゲーム変数・環境設定・UIWidget・JSON v2/v1 シリアライズ
 │   │   ├── ScriptRuntime.ts              # Pyodide (CPython 3.14 Wasm) 遅延＆事前ロード実行基盤・snake_case API・仮想 clarity モジュール・sys.settrace ラインデバッガ
@@ -171,7 +177,7 @@ src/
 │   │   ├── VisualPresetRegistry.ts       # 高精細 3D モデル基盤の汎用レジストリ（全 51 種・冒険/オカリナ/オデッセイ/レース/バトロワ共通）
 │   │   ├── VoxelTextures.ts              # プロシージャル 16×16 ピクセルアートのボクセル材質パックとホットバーアイコン生成
 │   │   └── WaterShader.ts                # GLSL リアル水面・滝シェーダー
-│   └── __tests__/                        # Vitest 40 ファイル / 218 テスト（コア・物理・描画・Pyodide/WebWorker・AI MCP・FPS/設定・編集操作・Ocarina/Odyssey・全11厳選サンプル検証）
+│   └── __tests__/                        # Vitest 41 ファイル / 225 テスト（コア・物理・描画・Pyodide/WebWorker・AI MCP・BYOK・FPS/設定・編集操作・Ocarina/Odyssey・全11厳選サンプル検証）
 ├── games/                                # アプリ固有のゲームロジック & 体験コンテンツ
 │   ├── AssetCatalog.ts                   # 自然・建築・キャラ/敵・ギミック・レース・オカリナ/オデッセイ等の内蔵アセットカタログ（全 42 種）
 │   ├── BreakoutSampleGame.ts             # Custom Script + BehaviorSystem で構築した 3D ブロック崩し実装例
@@ -186,14 +192,17 @@ src/
 │       ├── OcarinaKingdomScene.ts        # Blocka Ocarina（時のオカリナ風：コキリの森/ハイラル平原/時の神殿/Z注目/オカリナ演奏/ゴーマ戦＆万魔殿）
 │       ├── OdysseyKingdomScene.ts        # Blocka Odyssey（マリオ オデッセイ風：3段ジャンプ/帽子投げ/カエル変身/2D壁土管/パワームーン6個）
 │       └── OpenWorldQuestScene.ts        # 広大ハイランド恐竜探索（360m terrain3d オープンワールド）
-└── utils/
-    ├── autosave.ts                       # localStorage 自動保存・復元・不正データ耐性・時刻フォーマット
-    ├── buildInfo.ts                      # ビルド SHA 参照用ヘルパー（現在エントリポイント未接続・予備モジュール）
-    ├── exportHtml.ts                     # ProjectJSON を #blocka-project に埋め込む単一 HTML パッケージ生成
-    ├── kartBestTimes.ts                  # Blocka Kart GP のベストタイム永続化＆フォーマット
-    ├── myProjects.ts                     # IndexedDB / localStorage によるマイプロジェクト保存・一覧・サムネイル圧縮
-    ├── shareUrl.ts                       # CompressionStream('gzip') + Base64URL による #play=gz.... 共有プレイ URL
-    └── userSettings.ts                   # マウス感度・Y軸反転・FPS FOV・マスター/BGM/SE 音量の永続化＆クランプ
+├── utils/
+│   ├── aiByokClient.ts                   # Web AI Studio 用 BYOK 直接呼び出しクライアント（Gemini / OpenAI / Anthropic / OpenAI互換・sessionStorage限定・自動修復ループ）
+│   ├── autosave.ts                       # localStorage 自動保存・復元・不正データ耐性・時刻フォーマット
+│   ├── buildInfo.ts                      # ビルド SHA 参照用ヘルパー（現在エントリポイント未接続・予備モジュール）
+│   ├── exportHtml.ts                     # ProjectJSON を #blocka-project に埋め込む単一 HTML パッケージ生成
+│   ├── kartBestTimes.ts                  # Blocka Kart GP のベストタイム永続化＆フォーマット
+│   ├── myProjects.ts                     # IndexedDB / localStorage によるマイプロジェクト保存・一覧・サムネイル圧縮
+│   ├── shareUrl.ts                       # CompressionStream('gzip') + Base64URL による #play=gz.... 共有プレイ URL
+│   └── userSettings.ts                   # マウス感度・Y軸反転・FPS FOV・マスター/BGM/SE 音量の永続化＆クランプ
+└── workers/
+    └── pyodide.worker.ts                 # Vite Module Worker エントリーポイント（pyodideWorkerHandler 起動）
 ```
 
 ---
@@ -237,7 +246,7 @@ src/
 - **エディタ制作体験**: `Ctrl/Cmd+K` コマンドパレット＆オブジェクト高速検索、`Ctrl/Cmd+S` クイック保存、`Ctrl/Cmd+C/V` クリップボード（レベル跨ぎ＆親子構造維持）、`Ctrl/Cmd+G` グループ化、`Ctrl/Cmd+A` 全選択、`Q` スナップ切替、複数選択の **整列（Align X/Y/Z）＆均等配置（Distribute X/Y/Z）**、Inspector の **±90°回転／位置・回転・サイズ一発リセット**、ObjectBrowser の **インライン名前変更**、3 段階 UI モード、マイプロジェクト保存（サムネイル付き）、4 種専門スタジオ（Character / Object / VFX / Background）＋ AI Studio（Web AI ビルダー・選択エンティティ限定リミックスガード・4 種ブループリント・27 MCP ツール連携・Pyodide WebWorker 切替）。
 - **操作性＆マルチデバイス対応**: FPS ポーズメニュー＆設定永続化（マウス感度・Y軸反転・FOV・BGM/SE 音量）、PointerLock 中ヒント自動非表示＆ホットバー回避、右ドラッグ視点の解除漏れガード、フォーカス喪失時のキー張り付き防止、モバイル／タブレット向け専用タッチ UI（Kart / BlockaCraft 剣対応 / Blocka Royale 武器・視点・建築モード対応）。
 - **ゲーム・サンプル（7 大ハイライト＋全 11 厳選サンプル）**: `Blocka Ocarina`（時のオカリナ風：Z注目・オカリナ演奏・時の扉・マスターソード・ゴーマ戦＆万魔殿）、`Blocka Odyssey`（オデッセイ風：3段ジャンプ・帽子投げ・カエル変身・2D 壁土管・パワームーン 6 個）、`BlockaCraft`（52×52 広大ボクセル谷・町・洞窟・要塞）、`Blocka Royale`（バトルバス降下・3武器・建築・ストーム・Bot 3体・肩越し視点）、`Blocka Kart GP`（12台・3周レース・ベストラップ記録）、`広大ハイランド恐竜探索`（360m `terrain3d` オープンワールド）、3D ブロック崩し、ほか全 11 サンプル（STEP 1〜3）。
-- **品質保証＆CI**: `npm run typecheck`（エラー 0 件）、`npm run lint`（`eslint src --max-warnings 0` 警告 0 件）、Vitest **40 ファイル / 218 テスト** 全 Pass、`npm run test:mcp`（27 ツール・Resources/Prompts・ヘッドレス直結検証）、`npm run verify:scene`、`npm run eval:ai`（AI 生成ベンチマーク 6 ケース / 29 Goal Contracts）、`npm run build` / `npm run build:app`、GitHub Actions CI & Tauri v2 EXE ビルドワークフロー。
+- **品質保証＆CI**: `npm run typecheck`（エラー 0 件）、`npm run lint`（`eslint src --max-warnings 0` 警告 0 件）、Vitest **41 ファイル / 225 テスト** 全 Pass、`npm run test:mcp`（27 ツール・Resources/Prompts・ヘッドレス直結検証）、`npm run verify:scene`、`npm run eval:ai`（AI 生成ベンチマーク 6 ケース / 29 Goal Contracts）、`npm run build` / `npm run build:app`、GitHub Actions CI & Tauri v2 EXE ビルドワークフロー。
 
 ### 今後の拡張余地
 1. **単体 HTML 書き出し（`src/utils/exportHtml.ts`）のフル機能化**

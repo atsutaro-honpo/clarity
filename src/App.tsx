@@ -10,6 +10,7 @@ import {
   GameEngine,
   type GizmoMode,
   type HudState,
+  type ScriptBehavior,
   SimpleAABBPhysics,
   ThreeRenderer,
   type VariableValue,
@@ -64,6 +65,7 @@ import {
   buildEditorCommandPaletteActions,
 } from './components/CommandPaletteModal';
 import { StudioModalsHost } from './components/StudioModalsHost';
+import type { AIStudioLaunchIntent } from './studios/aiStudioLaunch';
 import { SHOW_LEGACY_TUTORIALS, STAGE1_STORAGE_KEY } from './tutorials/tutorialConfig';
 import { createBaseplateSceneJSON } from './tutorials/baseplateScene';
 import type { Stage1StepId } from './tutorials/Stage1Tutorial';
@@ -118,6 +120,7 @@ export const App: React.FC = () => {
     }
   });
   const [showAIStudio, setShowAIStudio] = useState(false);
+  const [aiStudioIntent, setAiStudioIntent] = useState<AIStudioLaunchIntent | null>(null);
   const [scriptModalEntityId, setScriptModalEntityId] = useState<string | null>(null);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [editorToast, setEditorToast] = useState<string | null>(null);
@@ -969,6 +972,57 @@ export const App: React.FC = () => {
     setScriptModalEntityId(entityId);
   };
 
+  const handleOpenAIStudio = useCallback((intent?: AIStudioLaunchIntent): void => {
+    setAiStudioIntent(intent ?? null);
+    setShowAIStudio(true);
+  }, []);
+
+  const handleOpenAIStudioForEntity = useCallback(
+    (entityId: string, repairError?: string): void => {
+      const ent = engineRef.current?.scene.get(entityId);
+      const entName = ent?.name ?? entityId;
+      const code = (ent?.components.script as ScriptBehavior | undefined)?.code;
+      if (repairError) {
+        handleOpenAIStudio({
+          mode: 'scoped_remix',
+          targetEntityId: entityId,
+          initialIdeaJa: `「${entName}」の Python エラーを修正して、意図通りに動くよう整えて`,
+          repairContext: {
+            entityId,
+            entityName: entName,
+            error: repairError,
+            code,
+          },
+        });
+      } else {
+        handleOpenAIStudio({
+          mode: 'scoped_remix',
+          targetEntityId: entityId,
+          initialIdeaJa: `「${entName}」の見た目・動き・スクリプトをアップグレードして`,
+        });
+      }
+    },
+    [handleOpenAIStudio]
+  );
+
+  const handleOpenAIRepairFromLog = useCallback(
+    (entry: ConsoleLogEntry): void => {
+      const ent = entry.entityId ? engineRef.current?.scene.get(entry.entityId) : undefined;
+      const code = (ent?.components.script as ScriptBehavior | undefined)?.code;
+      handleOpenAIStudio({
+        mode: ent ? 'scoped_remix' : 'remix',
+        targetEntityId: ent?.id,
+        repairContext: {
+          entityId: ent?.id,
+          entityName: ent?.name ?? entry.source,
+          error: entry.message,
+          code,
+        },
+      });
+    },
+    [handleOpenAIStudio]
+  );
+
   const handleExitPlayOnly = (): void => {
     setPlayOnlyMode(false);
     setShowEditorPanel(!isMobile);
@@ -1408,6 +1462,7 @@ export const App: React.FC = () => {
             onSpawnAsset={handleSpawnAsset}
             onSpawnPrefab={(name) => engineRef.current?.spawnPrefab(name)}
             onOpenCharacterStudio={() => handleOpenCharacterStudio(null)}
+            onOpenAIRepair={handleOpenAIRepairFromLog}
             onClose={() => {
               setStampTarget(null);
               setShowAssetBrowser(false);
@@ -1454,6 +1509,7 @@ export const App: React.FC = () => {
         onOpenObjectStudio={() => setShowObjectStudio(true)}
         onOpenBackgroundStudio={() => setShowBackgroundStudio(true)}
         onOpenVfxStudio={() => setShowVfxStudio(true)}
+        onOpenAIRepair={handleOpenAIRepairFromLog}
         onClearConsole={() => engineRef.current?.clearConsoleLogs()}
         onSetStampTarget={setStampTarget}
         onSpawnAsset={handleSpawnAsset}
@@ -1660,6 +1716,7 @@ export const App: React.FC = () => {
           onToggleObjectBrowser={() => setShowObjectBrowser((v) => !v)}
           onOpenCharacterStudio={(entityId) => handleOpenCharacterStudio(entityId ?? null)}
           onOpenScriptModal={handleOpenScriptModal}
+          onOpenAIStudioForEntity={handleOpenAIStudioForEntity}
           onSelectEntities={(ids) => engineRef.current?.selectEntities(ids)}
           onFocusEntity={(id) => engineRef.current?.focusEntity(id)}
           onGroupSelected={() => engineRef.current?.groupSelectedEntities()}
@@ -1722,11 +1779,16 @@ export const App: React.FC = () => {
         onLoadMyProject={handleLoadMyProject}
         onCloseMyProjectsModal={() => setShowMyProjectsModal(false)}
         showAIStudio={showAIStudio}
+        aiStudioIntent={aiStudioIntent}
         aiBridgeState={aiBridgeState}
         mcpRequireConfirm={mcpRequireConfirm}
         onSetMcpRequireConfirm={setMcpRequireConfirm}
         onLoadWorldPreset={handleLoadWorldPreset}
-        onCloseAIStudio={() => setShowAIStudio(false)}
+        onOpenAIStudio={handleOpenAIStudio}
+        onCloseAIStudio={() => {
+          setShowAIStudio(false);
+          setAiStudioIntent(null);
+        }}
         scriptModalEntityId={scriptModalEntityId}
         onSelectScriptEntity={(id) => setScriptModalEntityId(id)}
         onCloseScriptModal={() => setScriptModalEntityId(null)}

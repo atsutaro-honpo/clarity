@@ -4,7 +4,18 @@ import {
   normalizeCharacterAppearance,
   type CharacterAppearance,
 } from './CharacterModel';
-import type { SceneJSON, SerializedEntityV2 } from './Scene';
+import {
+  createEntity,
+  type CreateEntityOptions,
+  type EntityComponentData,
+} from './Entity';
+import {
+  Scene,
+  type SceneJSON,
+  type SerializedEntityV2,
+  type VariableValue,
+  type WorldEnvironment,
+} from './Scene';
 import {
   generateAISpecMarkdown,
   type AISpecAssetEntry,
@@ -12,6 +23,8 @@ import {
   type SceneDiagnosticsResult,
   type SceneSummary,
 } from './sceneSchema';
+import { generateTerrainScatterPoints } from './Terrain';
+import { createUIWidget, type CreateUIWidgetOptions } from './UIWidget';
 
 const CHARACTER_PRESET_MAP = new Map(CHARACTER_PRESETS.map((p) => [p.id, p]));
 
@@ -605,4 +618,383 @@ export function buildAISelfRepairPrompt(options: AISelfRepairPromptOptions): str
   }
 
   return lines.join('\n');
+}
+
+export interface PreviewBatchOpsOptions {
+  resolveAsset?: (assetId: string, x: number, y: number, z: number) => CreateEntityOptions[] | null;
+}
+
+/**
+ * 実際のシーンを破壊せずに `{ "ops": [...] }` をスクラッチ Scene へ仮適用し、
+ * 適用前プレビュー Diff や事前 AST 検証用の SceneJSON を生成する。
+ */
+export function previewBatchOpsOnScene(
+  baseScene: SceneJSON,
+  ops: ReadonlyArray<Record<string, unknown>>,
+  options: PreviewBatchOpsOptions = {}
+): { ok: true; previewScene: SceneJSON } | { ok: false; error: string } {
+  const tmp = new Scene();
+  try {
+    tmp.fromJSON(structuredClone(baseScene));
+  } catch (err) {
+    return {
+      ok: false,
+      error: `ベースシーンの読込に失敗しました: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+
+  const removeWithChildren = (rootId: string, includeChildren: boolean): boolean => {
+    if (!tmp.has(rootId)) return false;
+    if (includeChildren) {
+      const stack = [rootId];
+      const toRemove: string[] = [];
+      const seen = new Set<string>();
+      while (stack.length > 0) {
+        const cur = stack.pop()!;
+        if (seen.has(cur) || !tmp.has(cur)) continue;
+        seen.add(cur);
+        toRemove.push(cur);
+        for (const child of tmp.getChildren(cur)) {
+          if (!seen.has(child.id)) stack.push(child.id);
+        }
+      }
+      for (const rid of toRemove) {
+        tmp.remove(rid);
+      }
+      return true;
+    }
+    return tmp.remove(rootId);
+  };
+
+  for (let i = 0; i < ops.length; i++) {
+    const entry = ops[i];
+    if (!isPlainObject(entry)) {
+      return { ok: false, error: `ops[${i}] はオブジェクトで指定してください。` };
+    }
+    const op = typeof entry.op === 'string' ? entry.op.trim() : '';
+    if (!op) {
+      return { ok: false, error: `ops[${i}].op が未指定です。` };
+    }
+
+    switch (op) {
+      case 'clear':
+      case 'clear_scene': {
+        for (const ent of tmp.getAll()) {
+          tmp.remove(ent.id);
+        }
+        if (entry.all === true) {
+          for (const w of tmp.getUIWidgets()) {
+            tmp.removeUIWidget(w.id);
+          }
+          for (const key of Object.keys(tmp.getVariables())) {
+            tmp.deleteVariable(key);
+          }
+        }
+        break;
+      }
+
+      case 'spawn':
+      case 'spawn_entities': {
+        let toSpawn: CreateEntityOptions[] = [];
+        if (typeof entry.assetId === 'string' && entry.assetId.trim()) {
+          if (!options.resolveAsset) {
+            return { ok: false, error: `ops[${i}]: AssetCatalog リゾルバが未設定です。` };
+          }
+          const x = Number.isFinite(Number(entry.x)) ? Number(entry.x) : 0;
+          const y = Number.isFinite(Number(entry.y)) ? Number(entry.y) : 0;
+          const z = Number.isFinite(Number(entry.z)) ? Number(entry.z) : 0;
+          const resolved = options.resolveAsset(entry.assetId.trim(), x, y, z);
+          if (!resolved || resolved.length === 0) {
+            return { ok: false, error: `ops[${i}]: 未知の assetId です: "${entry.assetId}"` };
+          }
+          toSpawn = resolved;
+        } else if (Array.isArray(entry.entities)) {
+          for (let j = 0; j < entry.entities.length; j++) {
+            const rawEnt = entry.entities[j];
+            if (!isPlainObject(rawEnt)) {
+              return { ok: false, error: `ops[${i}].entities[${j}] はオブジェクトで指定してください。` };
+            }
+            const resolved = resolveCharacterPresetOnEntity(rawEnt);
+            if (!resolved.entity) {
+              return {
+                ok: false,
+                error: `ops[${i}].entities[${j}]: ${resolved.error ?? '不正な characterPreset です'}`,
+              };
+            }
+            toSpawn.push(resolved.entity as CreateEntityOptions);
+          }
+        } else {
+          return { ok: false, error: `ops[${i}]: assetId または entities 配列を指定してください。` };
+        }
+        for (const item of toSpawn) {
+          tmp.add(createEntity(structuredClone(item)));
+        }
+        break;
+      }
+
+      case 'update':
+      case 'update_entity': {
+        const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+        const existing = id ? tmp.get(id) : undefined;
+        if (!existing) {
+          return { ok: false, error: `ops[${i}]: 対象 Entity が見つかりません: "${id}"` };
+        }
+        if (!isPlainObject(entry.patch)) {
+          return { ok: false, error: `ops[${i}]: patch オブジェクトを指定してください。` };
+        }
+        const resolvedPatch = resolveCharacterPresetOnPatch(
+          entry.patch,
+          existing.renderable.character
+        );
+        if (!resolvedPatch.patch) {
+          return { ok: false, error: `ops[${i}]: ${resolvedPatch.error ?? '不正な patch です。'}` };
+        }
+        const patch = resolvedPatch.patch;
+        if (typeof patch.name === 'string') existing.name = patch.name;
+        if (typeof patch.tag === 'string') existing.tag = patch.tag;
+        if (typeof patch.isStatic === 'boolean') existing.isStatic = patch.isStatic;
+        if (typeof patch.isTrigger === 'boolean') existing.isTrigger = patch.isTrigger;
+        if (typeof patch.gravityScale === 'number' && Number.isFinite(patch.gravityScale)) {
+          existing.gravityScale = patch.gravityScale;
+        }
+        if (isPlainObject(patch.transform)) {
+          Object.assign(existing.transform, patch.transform);
+        }
+        if (isPlainObject(patch.renderable)) {
+          Object.assign(existing.renderable, patch.renderable);
+        }
+        if (isPlainObject(patch.components)) {
+          for (const [ck, cv] of Object.entries(patch.components)) {
+            if (cv === null || cv === undefined) {
+              delete existing.components[ck];
+            } else {
+              existing.components[ck] = structuredClone(cv) as EntityComponentData;
+            }
+          }
+        }
+        break;
+      }
+
+      case 'delete':
+      case 'delete_entity': {
+        const ids: string[] = [];
+        if (typeof entry.id === 'string' && entry.id.trim()) ids.push(entry.id.trim());
+        if (Array.isArray(entry.ids)) {
+          for (const rawId of entry.ids) {
+            if (typeof rawId === 'string' && rawId.trim()) ids.push(rawId.trim());
+          }
+        }
+        const uniqueIds = Array.from(new Set(ids));
+        if (uniqueIds.length === 0) {
+          return { ok: false, error: `ops[${i}]: 削除する id または ids を指定してください。` };
+        }
+        let deleted = 0;
+        for (const rid of uniqueIds) {
+          if (removeWithChildren(rid, Boolean(entry.includeChildren))) deleted++;
+        }
+        if (deleted === 0) {
+          return { ok: false, error: `ops[${i}]: 対象 Entity が見つかりません: ${uniqueIds.join(', ')}` };
+        }
+        break;
+      }
+
+      case 'set_script':
+      case 'set_entity_script': {
+        const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+        const existing = id ? tmp.get(id) : undefined;
+        if (!existing) {
+          return { ok: false, error: `ops[${i}]: 対象 Entity が見つかりません: "${id}"` };
+        }
+        if (typeof entry.code !== 'string') {
+          return { ok: false, error: `ops[${i}]: code (Python 文字列) を指定してください。` };
+        }
+        existing.components.script = {
+          enabled: entry.enabled !== false,
+          language: 'python',
+          code: entry.code,
+        };
+        break;
+      }
+
+      case 'set_variables': {
+        if (isPlainObject(entry.variables)) {
+          for (const [k, v] of Object.entries(entry.variables)) {
+            const key = k.trim();
+            if (!key) continue;
+            if (v === null) {
+              tmp.deleteVariable(key);
+            } else if (
+              typeof v === 'string' ||
+              typeof v === 'boolean' ||
+              (typeof v === 'number' && Number.isFinite(v))
+            ) {
+              tmp.setVariable(key, v as VariableValue);
+            }
+          }
+        }
+        if (Array.isArray(entry.deleteKeys)) {
+          for (const rawKey of entry.deleteKeys) {
+            if (typeof rawKey === 'string' && rawKey.trim()) {
+              tmp.deleteVariable(rawKey.trim());
+            }
+          }
+        }
+        break;
+      }
+
+      case 'set_ui':
+      case 'set_ui_widget': {
+        if (!isPlainObject(entry.widget)) {
+          return { ok: false, error: `ops[${i}]: widget オブジェクトを指定してください。` };
+        }
+        const rawWidget = entry.widget as CreateUIWidgetOptions;
+        const existingWidget =
+          typeof rawWidget.id === 'string' && rawWidget.id
+            ? tmp.getUIWidgets().find((w) => w.id === rawWidget.id)
+            : undefined;
+        if (existingWidget) {
+          tmp.updateUIWidget(existingWidget.id, rawWidget);
+        } else {
+          tmp.addUIWidget(createUIWidget(rawWidget));
+        }
+        break;
+      }
+
+      case 'delete_ui':
+      case 'delete_ui_widget': {
+        const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+        if (!id || !tmp.removeUIWidget(id)) {
+          return { ok: false, error: `ops[${i}]: 対象 UIWidget が見つかりません: "${id}"` };
+        }
+        break;
+      }
+
+      case 'set_environment': {
+        if (isPlainObject(entry.environment)) {
+          tmp.setEnvironment(entry.environment as Partial<WorldEnvironment>);
+        }
+        break;
+      }
+
+      case 'scatter_on_terrain': {
+        const terrainId =
+          typeof entry.terrainId === 'string' && entry.terrainId.trim()
+            ? entry.terrainId.trim()
+            : undefined;
+        const allEntities = tmp.getAll();
+        const terrain = terrainId
+          ? allEntities.find((e) => e.id === terrainId && e.renderable.type === 'terrain3d')
+          : allEntities.find((e) => e.renderable.type === 'terrain3d');
+        if (!terrain) {
+          return {
+            ok: false,
+            error: `ops[${i}]: シーン内に terrain3d Entity が見つかりません。`,
+          };
+        }
+        const assetId =
+          typeof entry.assetId === 'string' && entry.assetId.trim() ? entry.assetId.trim() : '';
+        const rawTemplate = isPlainObject(entry.entityTemplate) ? entry.entityTemplate : null;
+        if (!assetId && !rawTemplate) {
+          return {
+            ok: false,
+            error: `ops[${i}]: assetId または entityTemplate を指定してください。`,
+          };
+        }
+        if (assetId && !options.resolveAsset) {
+          return { ok: false, error: `ops[${i}]: AssetCatalog リゾルバが未設定です。` };
+        }
+        const count =
+          typeof entry.count === 'number' && Number.isFinite(entry.count)
+            ? Math.max(1, Math.min(200, Math.round(entry.count)))
+            : 25;
+        const yOffset =
+          typeof entry.yOffset === 'number' && Number.isFinite(entry.yOffset) ? entry.yOffset : -0.15;
+        const scaleRangeRaw = Array.isArray(entry.scaleRange) ? entry.scaleRange : undefined;
+        const scaleRange: [number, number] | undefined =
+          scaleRangeRaw &&
+          scaleRangeRaw.length >= 2 &&
+          typeof scaleRangeRaw[0] === 'number' &&
+          typeof scaleRangeRaw[1] === 'number'
+            ? [scaleRangeRaw[0], scaleRangeRaw[1]]
+            : undefined;
+        const points = generateTerrainScatterPoints(terrain, {
+          count,
+          seed: typeof entry.seed === 'number' && Number.isFinite(entry.seed) ? entry.seed : undefined,
+          minRadiusFromCenter:
+            typeof entry.minRadiusFromCenter === 'number' && Number.isFinite(entry.minRadiusFromCenter)
+              ? entry.minRadiusFromCenter
+              : undefined,
+          maxRadius:
+            typeof entry.maxRadius === 'number' && Number.isFinite(entry.maxRadius)
+              ? entry.maxRadius
+              : undefined,
+          minSpacing:
+            typeof entry.minSpacing === 'number' && Number.isFinite(entry.minSpacing)
+              ? entry.minSpacing
+              : undefined,
+          maxSlopeDeg:
+            typeof entry.maxSlopeDeg === 'number' && Number.isFinite(entry.maxSlopeDeg)
+              ? entry.maxSlopeDeg
+              : undefined,
+          minLocalHeight:
+            typeof entry.minLocalHeight === 'number' && Number.isFinite(entry.minLocalHeight)
+              ? entry.minLocalHeight
+              : undefined,
+          maxLocalHeight:
+            typeof entry.maxLocalHeight === 'number' && Number.isFinite(entry.maxLocalHeight)
+              ? entry.maxLocalHeight
+              : undefined,
+          scaleRange,
+        });
+        for (let p = 0; p < points.length; p++) {
+          const pt = points[p];
+          if (assetId && options.resolveAsset) {
+            const built = options.resolveAsset(assetId, pt.x, pt.y + yOffset, pt.z);
+            if (!built || built.length === 0) {
+              return { ok: false, error: `ops[${i}]: 未知の assetId です: "${assetId}"` };
+            }
+            for (const item of built) {
+              tmp.add(createEntity(structuredClone(item)));
+            }
+          } else if (rawTemplate) {
+            const tpl = structuredClone(rawTemplate) as CreateEntityOptions;
+            const baseTransform = tpl.transform ?? {};
+            const h = typeof baseTransform.height === 'number' ? baseTransform.height : 1;
+            const w = typeof baseTransform.width === 'number' ? baseTransform.width : 1;
+            const d = typeof baseTransform.depth === 'number' ? baseTransform.depth : 1;
+            const sc = pt.scale;
+            const resolved = resolveCharacterPresetOnEntity({
+              ...tpl,
+              id: undefined,
+              name: `${tpl.name ?? 'Scattered'}_${p + 1}`,
+              transform: {
+                ...baseTransform,
+                x: pt.x,
+                y: pt.y + h * sc * 0.5 + yOffset,
+                z: pt.z,
+                width: w * sc,
+                height: h * sc,
+                depth: d * sc,
+                rotationY: pt.rotationY,
+              },
+              isStatic: tpl.isStatic ?? true,
+            } as Record<string, unknown>);
+            if (!resolved.entity) {
+              return {
+                ok: false,
+                error: `ops[${i}].entityTemplate: ${resolved.error ?? '不正な characterPreset です'}`,
+              };
+            }
+            tmp.add(createEntity(resolved.entity as CreateEntityOptions));
+          }
+        }
+        break;
+      }
+
+      default:
+        return { ok: false, error: `ops[${i}].op が不正です: "${op}"` };
+    }
+  }
+
+  return { ok: true, previewScene: tmp.toJSON() };
 }

@@ -18,6 +18,7 @@ export interface AssetBrowserDrawerProps {
   onSpawnAsset: (assetId: string) => void;
   onSpawnPrefab: (prefabName: string) => void;
   onOpenCharacterStudio: () => void;
+  onOpenAIRepair?: (entry: ConsoleLogEntry) => void;
   onClose: () => void;
 }
 
@@ -47,6 +48,7 @@ export const AssetBrowserDrawer: React.FC<AssetBrowserDrawerProps> = React.memo(
     onSpawnAsset,
     onSpawnPrefab,
     onOpenCharacterStudio,
+    onOpenAIRepair,
     onClose,
   }) => {
     const [tab, setTab] = useState<BrowserTab>('all');
@@ -317,9 +319,34 @@ export const AssetBrowserDrawer: React.FC<AssetBrowserDrawerProps> = React.memo(
                       >
                         <span style={{ color: '#64748b', flexShrink: 0 }}>{timeStr}</span>
                         <span style={{ color: '#38bdf8', flexShrink: 0 }}>[{entry.source}]</span>
-                        <span style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                        <span style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', flex: 1 }}>
                           {entry.message}
                         </span>
+                        {entry.level === 'error' && onOpenAIRepair && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenAIRepair(entry);
+                            }}
+                            style={{
+                              flexShrink: 0,
+                              alignSelf: 'flex-start',
+                              padding: '1px 7px',
+                              borderRadius: 5,
+                              border: '1px solid #f59e0b',
+                              background: 'rgba(120, 53, 15, 0.72)',
+                              color: '#fef3c7',
+                              fontSize: 10.5,
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              whiteSpace: 'nowrap',
+                            }}
+                            title="このエラーを AI Studio で開いて修復プロンプトを生成"
+                          >
+                            🤖 AI修復
+                          </button>
+                        )}
                       </div>
                     );
                   })

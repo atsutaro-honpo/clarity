@@ -45,6 +45,12 @@ export interface ScriptEditorModalProps {
   onStopPlay?: () => void;
   onChangeCode: (nextCode: string) => void;
   onToggleEnabled: (enabled: boolean) => void;
+  onOpenAIRepair?: (info: {
+    entityId?: string;
+    entityName: string;
+    error: string;
+    code: string;
+  }) => void;
   onPlayAndClose: () => void;
   onClose: () => void;
 }
@@ -102,6 +108,7 @@ export const ScriptEditorModal: React.FC<ScriptEditorModalProps> = ({
   onStopPlay,
   onChangeCode,
   onToggleEnabled,
+  onOpenAIRepair,
   onPlayAndClose,
   onClose,
 }) => {
@@ -438,13 +445,14 @@ export const ScriptEditorModal: React.FC<ScriptEditorModalProps> = ({
   };
 
   const codeSmells = useMemo(() => analyzePythonCodeSmells(code), [code]);
+  const activeError = debugResult?.error ?? validation.error ?? runtimeError;
   const teacherAdvice = useMemo(
     () =>
       explainPythonError(
-        debugResult?.error ?? validation.error ?? runtimeError,
+        activeError,
         debugResult?.errorLine ?? validation.errorLine
       ),
-    [debugResult?.error, debugResult?.errorLine, validation.error, validation.errorLine, runtimeError]
+    [activeError, debugResult?.errorLine, validation.errorLine]
   );
 
   if (minimized && layoutMode !== 'popout') {
@@ -921,15 +929,39 @@ export const ScriptEditorModal: React.FC<ScriptEditorModalProps> = ({
                         {teacherAdvice.exampleCode}
                       </pre>
                     )}
-                    {teacherAdvice.line && (
-                      <button
-                        type="button"
-                        style={{ ...btnStyle(true), marginTop: 6, fontSize: 11 }}
-                        onClick={() => editorRef.current?.revealLine(teacherAdvice.line!)}
-                      >
-                        L{teacherAdvice.line} へ移動
-                      </button>
-                    )}
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+                      {teacherAdvice.line && (
+                        <button
+                          type="button"
+                          style={{ ...btnStyle(true), fontSize: 11 }}
+                          onClick={() => editorRef.current?.revealLine(teacherAdvice.line!)}
+                        >
+                          L{teacherAdvice.line} へ移動
+                        </button>
+                      )}
+                      {onOpenAIRepair && activeError && (
+                        <button
+                          type="button"
+                          style={{
+                            ...btnStyle(false),
+                            fontSize: 11,
+                            borderColor: '#f59e0b',
+                            background: 'rgba(120, 53, 15, 0.82)',
+                            color: '#fef3c7',
+                          }}
+                          onClick={() =>
+                            onOpenAIRepair({
+                              entityId: activeEntityId,
+                              entityName,
+                              error: activeError,
+                              code,
+                            })
+                          }
+                        >
+                          🤖 AIでエラー修復
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ) : (
                   <div
@@ -1523,6 +1555,32 @@ export const ScriptEditorModal: React.FC<ScriptEditorModalProps> = ({
             >
               Runtime: {runtimeError}
             </span>
+          )}
+          {onOpenAIRepair && activeError && (
+            <button
+              type="button"
+              onClick={() =>
+                onOpenAIRepair({
+                  entityId: activeEntityId,
+                  entityName,
+                  error: activeError,
+                  code,
+                })
+              }
+              style={{
+                padding: '2px 8px',
+                borderRadius: 5,
+                border: '1px solid #f59e0b',
+                background: 'rgba(120, 53, 15, 0.85)',
+                color: '#fef3c7',
+                fontSize: 11,
+                fontWeight: 700,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              🤖 AIでエラー修復
+            </button>
           )}
         </div>
         <div style={{ color: '#94a3b8', fontFamily: 'ui-monospace, Menlo, Consolas, monospace' }}>

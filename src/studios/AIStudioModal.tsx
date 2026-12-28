@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AI_MCP_TOOL_CATALOG,
   CHARACTER_PRESETS,
@@ -7,6 +7,7 @@ import {
   type BehaviorPackId,
   type CharacterAppearance,
   type GameEngine,
+  type ParsedAIPayload,
   type PythonWorkerStateSnapshot,
   type SceneDiagnosticsResult,
   type SceneDiffReport,
@@ -18,12 +19,14 @@ import {
   diagnoseSceneAsync,
   diffScenes,
   executeAIBridgeTool,
+  explainPythonError,
   extractAIJsonPayload,
   generateAISpecMarkdown,
   getPythonWorkerSnapshot,
   getSceneSummary,
   onPythonWorkerStatusChange,
   preloadPythonWorker,
+  previewBatchOpsOnScene,
   serializeEntity,
   setPythonWorkerPlayMode,
   validateScopedBatchOps,
@@ -35,6 +38,14 @@ import {
   type TimeOfDayKey,
   type WorldBiomeKey,
 } from '../games/WorldPresets';
+import {
+  isByokReady,
+  loadByokConfig,
+  runByokGenerateWithSelfRepair,
+  type AIByokConfig,
+} from '../utils/aiByokClient';
+import { AIByokPanel } from './AIByokPanel';
+import type { AIStudioLaunchIntent, AIStudioRepairContext } from './aiStudioLaunch';
 import { AI_STUDIO_BLUEPRINTS, type AIStudioBlueprint } from './aiStudioPresets';
 
 type AIStudioTab = 'builder' | 'mcp' | 'spec';
@@ -63,6 +74,7 @@ export interface AIStudioModalProps {
   engineRef: React.MutableRefObject<GameEngine | null>;
   selectedEntityId?: string | null;
   selectedEntityIds?: readonly string[];
+  launchIntent?: AIStudioLaunchIntent | null;
   aiBridgeState: AIBridgeStateSnapshot;
   mcpRequireConfirm: boolean;
   onConnectAIBridge: (url: string, token: string, requireConfirm: boolean) => void;
@@ -123,6 +135,7 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
   engineRef,
   selectedEntityId = null,
   selectedEntityIds = [],
+  launchIntent = null,
   aiBridgeState,
   mcpRequireConfirm,
   onConnectAIBridge,
@@ -137,12 +150,21 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
 
   // Web AI Builder state
   const [ideaJa, setIdeaJa] = useState(
-    '夕焼けの遺跡とオアシスがあり、恐竜(trex)から逃げながらコイン5枚を集めてゴールする 3D ゲームを作って'
+    () =>
+      launchIntent?.initialIdeaJa ??
+      '夕焼けの遺跡とオアシスがあり、恐竜(trex)から逃げながらコイン5枚を集めてゴールする 3D ゲームを作って'
   );
-  const [builderMode, setBuilderMode] = useState<'new' | 'remix' | 'scoped_remix'>('new');
-  const [scopedEntityId, setScopedEntityId] = useState<string>(() => selectedEntityId ?? '');
+  const [builderMode, setBuilderMode] = useState<'new' | 'remix' | 'scoped_remix'>(
+    () => launchIntent?.mode ?? 'new'
+  );
+  const [scopedEntityId, setScopedEntityId] = useState<string>(
+    () => launchIntent?.targetEntityId ?? selectedEntityId ?? ''
+  );
   const [scopedIncludeChildren, setScopedIncludeChildren] = useState(true);
   const [scopedAllowSpawn, setScopedAllowSpawn] = useState(false);
+  const [pendingRepairContext, setPendingRepairContext] = useState<AIStudioRepairContext | null>(
+    () => launchIntent?.repairContext ?? null
+  );
   const [selectedPacks, setSelectedPacks] = useState<BehaviorPackId[]>(['core']);
   const [rawPaste, setRawPaste] = useState('');
   const [busy, setBusy] = useState(false);
@@ -151,6 +173,7 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
   const [lastDiagnostics, setLastDiagnostics] = useState<SceneDiagnosticsResult | null>(null);
   const [lastScopedViolations, setLastScopedViolations] = useState<ScopedBatchViolation[] | null>(null);
   const [lastDiff, setLastDiff] = useState<SceneDiffReport | null>(null);
+  const [diffMode, setDiffMode] = useState<'preview' | 'applied'>('applied');
   const [appliedOnce, setAppliedOnce] = useState(false);
 
   // Local MCP state
@@ -166,13 +189,38 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
     getPythonWorkerSnapshot()
   );
 
+  // BYOK direct generation state
+  const [byokConfig, setByokConfig] = useState<AIByokConfig>(() => loadByokConfig());
+  const [byokExpanded, setByokExpanded] = useState(false);
+  const [byokAutoApply, setByokAutoApply] = useState(false);
+  const [byokProgress, setByokProgress] = useState<string | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
   useEffect(() => {
     const unsub = onPythonWorkerStatusChange((next) => setWorkerSnap(next));
     if (getPythonWorkerSnapshot().supported) {
       void preloadPythonWorker();
     }
-    return unsub;
+    return () => {
+      unsub();
+      abortControllerRef.current?.abort();
+    };
   }, []);
+
+  useEffect(() => {
+    if (!launchIntent) return;
+    setTab('builder');
+    if (launchIntent.mode) {
+      setBuilderMode(launchIntent.mode);
+    }
+    if (launchIntent.targetEntityId !== undefined) {
+      setScopedEntityId(launchIntent.targetEntityId);
+    }
+    if (launchIntent.initialIdeaJa !== undefined) {
+      setIdeaJa(launchIntent.initialIdeaJa);
+    }
+    setPendingRepairContext(launchIntent.repairContext ?? null);
+  }, [launchIntent]);
 
   const assetEntries = useMemo(
     () =>
@@ -349,6 +397,64 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
     setLastDiff(null);
   };
 
+  const computePreApplyDiff = (
+    engine: GameEngine,
+    payload: ParsedAIPayload
+  ): { ok: true; diff: SceneDiffReport } | { ok: false; error: string } => {
+    const before = engine.scene.toJSON();
+    if (payload.kind === 'scene') {
+      return { ok: true, diff: diffScenes(before, payload.scene) };
+    }
+    const previewRes = previewBatchOpsOnScene(before, payload.ops, {
+      resolveAsset: (assetId, x, y, z) =>
+        getAssetById(assetId)?.buildEntities(x, y, z) ?? null,
+    });
+    if (!previewRes.ok) {
+      return previewRes;
+    }
+    return { ok: true, diff: diffScenes(before, previewRes.previewScene) };
+  };
+
+  const buildRepairPromptFromPending = (ctx: AIStudioRepairContext): string => {
+    const engine = engineRef.current;
+    const advice = explainPythonError(ctx.error);
+    const targetIds =
+      builderMode === 'scoped_remix' && scopedTargets.allowedEntityIds.length > 0
+        ? scopedTargets.allowedEntityIds
+        : ctx.entityId
+          ? [ctx.entityId]
+          : undefined;
+    const basePrompt = buildAISelfRepairPrompt({
+      scriptErrors: [
+        {
+          entityName: ctx.entityName,
+          error: ctx.error,
+          teacherAdvice: advice,
+        },
+      ],
+      scopedTargetIds: targetIds,
+      allowSpawn: builderMode === 'scoped_remix' ? scopedAllowSpawn : undefined,
+      currentSummary: engine ? getSceneSummary(engine.scene) : undefined,
+    });
+    if (ctx.code && ctx.code.trim()) {
+      return `${basePrompt}\n\n## 対象スクリプト（現在コード）\n\`\`\`python\n${ctx.code}\n\`\`\``;
+    }
+    return basePrompt;
+  };
+
+  const handleCopyPendingRepairPrompt = (): void => {
+    if (!pendingRepairContext) return;
+    const prompt = buildRepairPromptFromPending(pendingRepairContext);
+    writeClipboardOrFallback(prompt, (ok) => {
+      setStatusKind(ok ? 'ok' : 'warn');
+      setStatusMsg(
+        ok
+          ? '📋 エラー修復プロンプトをコピーしました！外部 AI に貼って修正パッチを受け取ってください。'
+          : 'クリップボードへの自動コピーが制限されたため、テキストを選択してコピーしてください。'
+      );
+    });
+  };
+
   const handleQuickPlayBlueprint = async (bp: AIStudioBlueprint): Promise<void> => {
     const engine = engineRef.current;
     if (!engine) {
@@ -380,6 +486,7 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
       applyVisualsObj(engine, bp.visuals);
       engine.setCameraMode('3d');
       setLastDiff(diffScenes(beforeSnap, engine.scene.toJSON()));
+      setDiffMode('applied');
       setAppliedOnce(true);
       setStatusKind('ok');
       setStatusMsg(`🚀「${bp.title}」を反映しました！`);
@@ -425,9 +532,10 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
       return;
     }
 
+    const engine = engineRef.current;
     setBusy(true);
     setStatusKind('idle');
-    setStatusMsg('Python 安全検証（Pyodide WebWorker AST）とスキーマ診断を実行中...');
+    setStatusMsg('Python 安全検証（Pyodide WebWorker AST）と適用前 Diff 計算を実行中...');
     try {
       if (builderMode === 'scoped_remix') {
         if (scopedTargets.allowedEntityIds.length === 0) {
@@ -467,9 +575,19 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
           return;
         }
         setLastScopedViolations(null);
+        if (engine) {
+          const previewRes = computePreApplyDiff(engine, extracted.payload);
+          if (!previewRes.ok) {
+            setStatusKind('error');
+            setStatusMsg(`パッチ検証エラー: ${previewRes.error}`);
+            return;
+          }
+          setLastDiff(previewRes.diff);
+          setDiffMode('preview');
+        }
         setStatusKind('ok');
         setStatusMsg(
-          `✅ 選択エンティティ限定チェック OK！（${extracted.payload.ops.length} 件の差分パッチ / 対象: ${scopeCheck.touchedEntityIds.join(', ') || 'spawn'}）`
+          `✅ 選択エンティティ限定チェック OK！（${extracted.payload.ops.length} 件の差分パッチ / 対象: ${scopeCheck.touchedEntityIds.join(', ') || 'spawn'}）下の適用前 Diff を確認して反映してください。`
         );
         return;
       }
@@ -478,28 +596,125 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
       if (extracted.payload.kind === 'scene') {
         const report = await diagnoseSceneAsync(extracted.payload.scene, { checkPythonSafety: true });
         setLastDiagnostics(report);
+        if (engine) {
+          const previewRes = computePreApplyDiff(engine, extracted.payload);
+          if (previewRes.ok) {
+            setLastDiff(previewRes.diff);
+            setDiffMode('preview');
+          }
+        }
         if (!report.valid) {
           setStatusKind('error');
           setStatusMsg(`検証エラー ${report.errors.length} 件。修正依頼プロンプトをコピーして AI に修復させられます。`);
         } else if (report.diagnostics.length > 0 || report.warnings.length > 0) {
           setStatusKind('warn');
           setStatusMsg(
-            `✅ AST/スキーマ検証 OK！（改善提案 ${report.diagnostics.length + report.warnings.length} 件）`
+            `✅ AST/スキーマ検証 OK！（改善提案 ${report.diagnostics.length + report.warnings.length} 件）下の適用前 Diff を確認して反映できます。`
           );
         } else {
           setStatusKind('ok');
-          setStatusMsg('✅ AST 安全検証・スキーマ検証・空間診断すべて問題なし！');
+          setStatusMsg('✅ AST 安全検証・スキーマ検証・空間診断すべて問題なし！下の適用前 Diff を確認して反映できます。');
         }
       } else {
         setLastDiagnostics(null);
+        if (engine) {
+          const previewRes = previewBatchOpsOnScene(engine.scene.toJSON(), extracted.payload.ops, {
+            resolveAsset: (assetId, x, y, z) =>
+              getAssetById(assetId)?.buildEntities(x, y, z) ?? null,
+          });
+          if (!previewRes.ok) {
+            setStatusKind('error');
+            setStatusMsg(`バッチ事前検証エラー: ${previewRes.error}`);
+            return;
+          }
+          const report = await diagnoseSceneAsync(previewRes.previewScene, { checkPythonSafety: true });
+          setLastDiagnostics(report);
+          setLastDiff(diffScenes(engine.scene.toJSON(), previewRes.previewScene));
+          setDiffMode('preview');
+          if (!report.valid) {
+            setStatusKind('error');
+            setStatusMsg(`バッチ適用後にエラー ${report.errors.length} 件が検出されました。修正依頼プロンプトで修復できます。`);
+            return;
+          }
+        }
         setStatusKind('ok');
         setStatusMsg(
-          `✅ バッチ操作 JSON（${extracted.payload.ops.length} 件）を検出しました。「反映」時にアトミック検証＆Undo 適用されます。`
+          `✅ バッチ操作 JSON（${extracted.payload.ops.length} 件）を検証しました！下の適用前 Diff を確認して反映してください。`
         );
       }
     } finally {
       setBusy(false);
     }
+  };
+
+  const applyValidatedPayload = async (
+    engine: GameEngine,
+    payload: ParsedAIPayload,
+    prefixMsg?: string
+  ): Promise<boolean> => {
+    if (engine.getSnapshot().mode === 'play') {
+      engine.stopPlay();
+    }
+    const beforeSnap: SceneJSON = engine.scene.toJSON();
+
+    if (payload.kind === 'scene') {
+      const report = await diagnoseSceneAsync(payload.scene, { checkPythonSafety: true });
+      setLastDiagnostics(report);
+      if (!report.valid) {
+        setStatusKind('error');
+        setStatusMsg(
+          `安全/スキーマエラー ${report.errors.length} 件のため反映を中止しました。下の修正依頼プロンプトを AI に渡せます。`
+        );
+        return false;
+      }
+      engine.importSceneJSON(JSON.stringify(payload.scene));
+      applyVisualsObj(engine, payload.visuals);
+      engine.setCameraMode('3d');
+      const afterSnap = engine.scene.toJSON();
+      const diff = diffScenes(beforeSnap, afterSnap);
+      setLastDiff(diff);
+      setDiffMode('applied');
+      setAppliedOnce(true);
+      setStatusKind(report.diagnostics.length > 0 ? 'warn' : 'ok');
+      setStatusMsg(
+        `${prefixMsg ? `${prefixMsg} ` : ''}🚀 シーンへ反映しました！（${afterSnap.entities.length} Entity）`
+      );
+      return true;
+    }
+
+    const res = await executeAIBridgeTool(
+      engine,
+      'apply_batch',
+      { ops: payload.ops },
+      {
+        resolveAsset: (assetId, x, y, z) =>
+          getAssetById(assetId)?.buildEntities(x, y, z) ?? null,
+        listAssets: () => assetEntries,
+        listWorldPresets: () => worldPresetEntries,
+        requireConfirm: false,
+      }
+    );
+    if (!res.ok) {
+      setStatusKind('error');
+      setStatusMsg(`バッチ反映ロールバック: ${res.error ?? 'エラー'}`);
+      return false;
+    }
+    const afterSnap = engine.scene.toJSON();
+    const diff = diffScenes(beforeSnap, afterSnap);
+    const report = await diagnoseSceneAsync(engine.scene, { checkPythonSafety: true });
+    setLastDiagnostics(report);
+    setLastDiff(diff);
+    setDiffMode('applied');
+    setAppliedOnce(true);
+    setStatusKind('ok');
+    setStatusMsg(
+      `${prefixMsg ? `${prefixMsg} ` : ''}${
+        builderMode === 'scoped_remix'
+          ? `🎯 選択エンティティ限定パッチ ${payload.ops.length} 件を安全反映しました！（他エンティティ保護済み）`
+          : `🚀 バッチ操作 ${payload.ops.length} 件をアトミック反映しました！`
+      }`
+    );
+    return true;
   };
 
   const handleApplyPayload = async (): Promise<void> => {
@@ -563,62 +778,237 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
     setStatusKind('idle');
     setStatusMsg('Pyodide WebWorker 安全ゲートとシーン検証を実行中...');
     try {
-      if (engine.getSnapshot().mode === 'play') {
-        engine.stopPlay();
-      }
-      const beforeSnap: SceneJSON = engine.scene.toJSON();
+      await applyValidatedPayload(engine, extracted.payload);
+    } finally {
+      setBusy(false);
+    }
+  };
 
-      if (extracted.payload.kind === 'scene') {
-        const report = await diagnoseSceneAsync(extracted.payload.scene, { checkPythonSafety: true });
-        setLastDiagnostics(report);
-        if (!report.valid) {
-          setStatusKind('error');
-          setStatusMsg(
-            `安全/スキーマエラー ${report.errors.length} 件のため反映を中止しました。下の修正依頼プロンプトを AI に渡せます。`
+  const handleCancelByok = (): void => {
+    abortControllerRef.current?.abort();
+  };
+
+  const handleDirectByokRun = async (overridePrompt?: string): Promise<void> => {
+    if (!isByokReady(byokConfig)) {
+      setByokExpanded(true);
+      setStatusKind('warn');
+      setStatusMsg(
+        '🔑 直接生成を使うには、上の「BYOK 直接生成設定」で API キー（または Ollama 互換エンドポイント）を設定してください。'
+      );
+      return;
+    }
+
+    const engine = engineRef.current;
+    if (!overridePrompt && builderMode === 'scoped_remix' && scopedTargets.targetEntities.length === 0) {
+      setStatusKind('error');
+      setStatusMsg('選択エンティティ限定モードでは、対象エンティティを 1 つ以上選択してください。');
+      return;
+    }
+
+    const initialPrompt =
+      overridePrompt ??
+      buildWebAIBuilderPrompt({
+        goalJa: ideaJa,
+        mode: builderMode,
+        includePacks: selectedPacks,
+        includeAssets: true,
+        assets: assetEntries,
+        worldPresets: worldPresetEntries,
+        currentSummary:
+          (builderMode === 'remix' || builderMode === 'scoped_remix') && engine
+            ? getSceneSummary(engine.scene)
+            : undefined,
+        ...(builderMode === 'scoped_remix'
+          ? {
+              targetEntities: scopedTargets.targetEntities,
+              allowSpawn: scopedAllowSpawn,
+            }
+          : {}),
+      });
+
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    setBusy(true);
+    setStatusKind('idle');
+    setLastScopedViolations(null);
+    setByokProgress('🤖 AI 直接生成を開始します...');
+    setStatusMsg('BYOK 直接生成と Pyodide AST 自動検証・修復ループを実行中...');
+
+    try {
+      const result = await runByokGenerateWithSelfRepair<ParsedAIPayload>({
+        config: byokConfig,
+        initialPrompt,
+        signal: controller.signal,
+        onProgress: (msg) => {
+          setByokProgress(msg);
+        },
+        validateCandidate: async (rawText) => {
+          const extracted = extractAIJsonPayload(rawText);
+          if (!extracted.ok) {
+            return {
+              ok: false,
+              error: extracted.error,
+              repairPrompt:
+                '前回の出力から有効な JSON を抽出できませんでした。説明文を省き、`SceneJSON (version: 2)` または `{ "ops": [...] }` を **1 つの ```json コードブロックだけ** で出力してください。',
+            };
+          }
+
+          const currentSummary = engine ? getSceneSummary(engine.scene) : undefined;
+          const scopedIds =
+            builderMode === 'scoped_remix' ? scopedTargets.allowedEntityIds : undefined;
+
+          if (builderMode === 'scoped_remix') {
+            if (extracted.payload.kind !== 'batch') {
+              const violations: ScopedBatchViolation[] = [
+                {
+                  index: 0,
+                  op: 'import_scene',
+                  reason:
+                    '選択エンティティ限定モードでは SceneJSON 全体置換は禁止です。`{ "ops": [...] }` 形式で出力してください。',
+                },
+              ];
+              return {
+                ok: false,
+                error: violations[0].reason,
+                scopedViolations: violations,
+                repairPrompt: buildAISelfRepairPrompt({
+                  scopedViolations: violations,
+                  scopedTargetIds: scopedIds,
+                  allowSpawn: scopedAllowSpawn,
+                  currentSummary,
+                }),
+              };
+            }
+            const scopeCheck = validateScopedBatchOps(extracted.payload.ops, {
+              allowedEntityIds: scopedTargets.allowedEntityIds,
+              allowSpawn: scopedAllowSpawn,
+            });
+            if (!scopeCheck.allowed) {
+              return {
+                ok: false,
+                error: `スコープガード違反 ${scopeCheck.violations.length} 件`,
+                scopedViolations: scopeCheck.violations,
+                repairPrompt: buildAISelfRepairPrompt({
+                  scopedViolations: scopeCheck.violations,
+                  scopedTargetIds: scopedIds,
+                  allowSpawn: scopedAllowSpawn,
+                  currentSummary,
+                }),
+              };
+            }
+          }
+
+          if (extracted.payload.kind === 'scene') {
+            const report = await diagnoseSceneAsync(extracted.payload.scene, {
+              checkPythonSafety: true,
+            });
+            if (!report.valid) {
+              return {
+                ok: false,
+                error: `スキーマ/安全検証エラー ${report.errors.length} 件`,
+                diagnostics: report,
+                repairPrompt: buildAISelfRepairPrompt({
+                  diagnostics: report,
+                  currentSummary,
+                }),
+              };
+            }
+            return { ok: true, payload: extracted.payload, diagnostics: report };
+          }
+
+          if (engine) {
+            const previewRes = previewBatchOpsOnScene(
+              engine.scene.toJSON(),
+              extracted.payload.ops,
+              {
+                resolveAsset: (assetId, x, y, z) =>
+                  getAssetById(assetId)?.buildEntities(x, y, z) ?? null,
+              }
+            );
+            if (!previewRes.ok) {
+              return {
+                ok: false,
+                error: previewRes.error,
+                repairPrompt: `前回のバッチパッチは仮適用エラーで失敗しました: ${previewRes.error}\n修正した \`{ "ops": [...] }\` を 1 つの \`\`\`json コードブロックだけで出力してください。`,
+              };
+            }
+            const report = await diagnoseSceneAsync(previewRes.previewScene, {
+              checkPythonSafety: true,
+            });
+            if (!report.valid) {
+              return {
+                ok: false,
+                error: `バッチ適用後の検証エラー ${report.errors.length} 件`,
+                diagnostics: report,
+                repairPrompt: buildAISelfRepairPrompt({
+                  diagnostics: report,
+                  scopedTargetIds: scopedIds,
+                  allowSpawn: builderMode === 'scoped_remix' ? scopedAllowSpawn : undefined,
+                  currentSummary,
+                }),
+              };
+            }
+            return { ok: true, payload: extracted.payload, diagnostics: report };
+          }
+
+          return { ok: true, payload: extracted.payload };
+        },
+      });
+
+      if (result.rawText) {
+        setRawPaste(result.rawText);
+      }
+      setLastDiagnostics(result.diagnostics ?? null);
+      setLastScopedViolations(result.scopedViolations ?? null);
+
+      if (!result.ok || !result.payload) {
+        setStatusKind('error');
+        setStatusMsg(result.error ?? 'AI 直接生成に失敗しました。');
+        return;
+      }
+
+      if (engine) {
+        const previewDiff = computePreApplyDiff(engine, result.payload);
+        if (previewDiff.ok) {
+          setLastDiff(previewDiff.diff);
+          setDiffMode('preview');
+        }
+        if (byokAutoApply) {
+          await applyValidatedPayload(
+            engine,
+            result.payload,
+            `✅ ${result.attempts} 回目で検証通過！`
           );
           return;
         }
-        engine.importSceneJSON(JSON.stringify(extracted.payload.scene));
-        applyVisualsObj(engine, extracted.payload.visuals);
-        engine.setCameraMode('3d');
-        const afterSnap = engine.scene.toJSON();
-        const diff = diffScenes(beforeSnap, afterSnap);
-        setLastDiff(diff);
-        setAppliedOnce(true);
-        setStatusKind(report.diagnostics.length > 0 ? 'warn' : 'ok');
-        setStatusMsg(`🚀 シーンへ反映しました！（${afterSnap.entities.length} Entity）`);
+      }
+
+      const diagCount =
+        (result.diagnostics?.diagnostics.length ?? 0) + (result.diagnostics?.warnings.length ?? 0);
+      setStatusKind(diagCount > 0 ? 'warn' : 'ok');
+      setStatusMsg(
+        `✅ ${result.attempts} 回目で AST/スキーマ検証を通過しました！${
+          diagCount > 0 ? `（改善提案 ${diagCount} 件）` : ''
+        }下の適用前 Diff を確認し「検証してシーンへ反映」を押してください。`
+      );
+    } catch (err) {
+      if (
+        (err instanceof DOMException && err.name === 'AbortError') ||
+        (err instanceof Error && err.name === 'AbortError')
+      ) {
+        setStatusKind('warn');
+        setStatusMsg('⏹ AI 直接生成を中止しました。');
       } else {
-        const res = await executeAIBridgeTool(
-          engine,
-          'apply_batch',
-          { ops: extracted.payload.ops },
-          {
-            resolveAsset: (assetId, x, y, z) =>
-              getAssetById(assetId)?.buildEntities(x, y, z) ?? null,
-            listAssets: () => assetEntries,
-            listWorldPresets: () => worldPresetEntries,
-            requireConfirm: false,
-          }
-        );
-        if (!res.ok) {
-          setStatusKind('error');
-          setStatusMsg(`バッチ反映ロールバック: ${res.error ?? 'エラー'}`);
-          return;
-        }
-        const afterSnap = engine.scene.toJSON();
-        const diff = diffScenes(beforeSnap, afterSnap);
-        const report = await diagnoseSceneAsync(engine.scene, { checkPythonSafety: true });
-        setLastDiagnostics(report);
-        setLastDiff(diff);
-        setAppliedOnce(true);
-        setStatusKind('ok');
-        setStatusMsg(
-          builderMode === 'scoped_remix'
-            ? `🎯 選択エンティティ限定パッチ ${extracted.payload.ops.length} 件を安全反映しました！（他エンティティ保護済み）`
-            : `🚀 バッチ操作 ${extracted.payload.ops.length} 件をアトミック反映しました！`
-        );
+        setStatusKind('error');
+        setStatusMsg(err instanceof Error ? err.message : String(err));
       }
     } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+      setByokProgress(null);
       setBusy(false);
     }
   };
@@ -1001,6 +1391,104 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
                 </div>
               </div>
 
+              {/* Error Repair Banner (opened from Inspector / ScriptEditor / Console) */}
+              {pendingRepairContext && (
+                <div
+                  style={{
+                    ...cardStyle,
+                    borderColor: 'rgba(245, 158, 11, 0.65)',
+                    background: 'rgba(69, 26, 3, 0.45)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                    }}
+                  >
+                    <span style={{ fontSize: 12.5, fontWeight: 700, color: '#fde68a' }}>
+                      🩹 エラー修復モード: {pendingRepairContext.entityName}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setPendingRepairContext(null)}
+                      style={{
+                        border: '1px solid rgba(251, 191, 36, 0.4)',
+                        background: 'rgba(15, 23, 42, 0.7)',
+                        color: '#fef3c7',
+                        borderRadius: 6,
+                        padding: '2px 7px',
+                        fontSize: 11,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      ✕ 解除
+                    </button>
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 11.5,
+                      color: '#fecaca',
+                      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                      wordBreak: 'break-word',
+                    }}
+                  >
+                    {pendingRepairContext.error}
+                  </div>
+                  {(() => {
+                    const advice = explainPythonError(pendingRepairContext.error);
+                    if (!advice) return null;
+                    return (
+                      <div style={{ fontSize: 11, color: '#fef3c7' }}>
+                        💡 {advice.summaryJa}
+                      </div>
+                    );
+                  })()}
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 2 }}>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void handleDirectByokRun(
+                          buildRepairPromptFromPending(pendingRepairContext)
+                        )
+                      }
+                      style={actionBtn(
+                        'linear-gradient(135deg, #7c3aed, #0284c7)',
+                        '#a78bfa',
+                        '#ffffff'
+                      )}
+                    >
+                      🩹 AI で直接エラー修復
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCopyPendingRepairPrompt}
+                      style={actionBtn('rgba(180, 83, 9, 0.9)', '#f59e0b', '#fef3c7')}
+                    >
+                      📋 修復プロンプトをコピー
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* BYOK Direct Generation Settings */}
+              <AIByokPanel
+                config={byokConfig}
+                expanded={byokExpanded}
+                autoApply={byokAutoApply}
+                busy={busy}
+                isMobile={isMobile}
+                onToggleExpanded={() => setByokExpanded((v) => !v)}
+                onChangeConfig={setByokConfig}
+                onChangeAutoApply={setByokAutoApply}
+              />
+
               {/* Step 1: Prompt builder */}
               <div style={cardStyle}>
                 <div
@@ -1258,21 +1746,67 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
                       );
                     })}
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleCopyBuilderPrompt}
-                    style={actionBtn(
-                      builderMode === 'scoped_remix'
-                        ? 'linear-gradient(135deg, #059669, #0284c7)'
-                        : 'linear-gradient(135deg, #0284c7, #4f46e5)',
-                      builderMode === 'scoped_remix' ? '#34d399' : '#38bdf8'
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    {byokProgress ? (
+                      <button
+                        type="button"
+                        onClick={handleCancelByok}
+                        style={{
+                          ...actionBtn('rgba(153, 27, 27, 0.9)', '#ef4444', '#fee2e2'),
+                          cursor: 'pointer',
+                          opacity: 1,
+                        }}
+                      >
+                        ⏹ 中止
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleDirectByokRun()}
+                        style={actionBtn(
+                          'linear-gradient(135deg, #7c3aed, #0284c7)',
+                          '#a78bfa'
+                        )}
+                      >
+                        ✨ AI で直接生成（自動修復付き）
+                      </button>
                     )}
-                  >
-                    {builderMode === 'scoped_remix'
-                      ? '📋 選択限定プロンプトをコピー'
-                      : '📋 AI プロンプトをコピー'}
-                  </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={handleCopyBuilderPrompt}
+                      style={actionBtn(
+                        builderMode === 'scoped_remix'
+                          ? 'linear-gradient(135deg, #059669, #0284c7)'
+                          : 'linear-gradient(135deg, #0284c7, #4f46e5)',
+                        builderMode === 'scoped_remix' ? '#34d399' : '#38bdf8'
+                      )}
+                    >
+                      {builderMode === 'scoped_remix'
+                        ? '📋 選択限定プロンプトをコピー'
+                        : '📋 AI プロンプトをコピー'}
+                    </button>
+                  </div>
                 </div>
+                {byokProgress && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    style={{
+                      marginTop: 8,
+                      padding: '7px 10px',
+                      borderRadius: 8,
+                      border: '1px solid rgba(167, 139, 250, 0.55)',
+                      background: 'rgba(76, 29, 149, 0.35)',
+                      fontSize: 11.5,
+                      color: '#ede9fe',
+                      fontWeight: 600,
+                    }}
+                  >
+                    {byokProgress}
+                  </div>
+                )}
               </div>
 
               {/* Step 2: Paste & Apply */}
@@ -1446,9 +1980,57 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
                         gap: 4,
                       }}
                     >
-                      <div style={{ fontSize: 12, fontWeight: 700, color: '#7dd3fc' }}>
-                        🔍 日本語 Diff: {lastDiff.summaryJa}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span
+                          style={{
+                            fontSize: 10.5,
+                            fontWeight: 700,
+                            padding: '1px 7px',
+                            borderRadius: 999,
+                            background:
+                              diffMode === 'preview'
+                                ? 'rgba(14, 165, 233, 0.22)'
+                                : 'rgba(16, 185, 129, 0.22)',
+                            border: `1px solid ${
+                              diffMode === 'preview'
+                                ? 'rgba(56, 189, 248, 0.55)'
+                                : 'rgba(52, 211, 153, 0.55)'
+                            }`,
+                            color: diffMode === 'preview' ? '#7dd3fc' : '#6ee7b7',
+                          }}
+                        >
+                          {diffMode === 'preview'
+                            ? '👀 適用前プレビュー Diff（未反映）'
+                            : '✅ 反映済み Diff'}
+                        </span>
+                        <span style={{ fontSize: 12, fontWeight: 700, color: '#7dd3fc' }}>
+                          {lastDiff.summaryJa}
+                        </span>
                       </div>
+                      {diffMode === 'preview' && lastDiff.removedEntities.length > 0 && (
+                        <div
+                          style={{
+                            marginTop: 2,
+                            marginBottom: 2,
+                            padding: '6px 9px',
+                            borderRadius: 7,
+                            border: '1px solid rgba(245, 158, 11, 0.6)',
+                            background: 'rgba(120, 53, 15, 0.42)',
+                            fontSize: 11.5,
+                            color: '#fde68a',
+                            fontWeight: 700,
+                          }}
+                        >
+                          ⚠️ 削除予定 Entity ({lastDiff.removedEntities.length}件):{' '}
+                          {lastDiff.removedEntities
+                            .slice(0, 8)
+                            .map((e) => `${e.name} (${e.id})`)
+                            .join(', ')}
+                          {lastDiff.removedEntities.length > 8
+                            ? ` ...ほか ${lastDiff.removedEntities.length - 8} 件`
+                            : ''}
+                        </div>
+                      )}
                       {lastDiff.explanationsJa.slice(0, 12).map((line, idx) => (
                         <div key={`exp-${idx}`} style={{ fontSize: 11, color: '#cbd5e1' }}>
                           ・{line}

@@ -13,6 +13,7 @@ import {
 } from '../engine';
 import type { TutorialDefinition } from '../games/TutorialScenes';
 import type { TimeOfDayKey, WorldBiomeKey } from '../games/WorldPresets';
+import type { AIStudioLaunchIntent } from '../studios/aiStudioLaunch';
 import type { SavedProjectRecord } from '../utils/myProjects';
 import { ModalErrorBoundary } from './ModalErrorBoundary';
 
@@ -100,10 +101,12 @@ export interface StudioModalsHostProps {
   onLoadMyProject: (record: SavedProjectRecord, options?: { autoPlay?: boolean }) => void;
   onCloseMyProjectsModal: () => void;
   showAIStudio: boolean;
+  aiStudioIntent?: AIStudioLaunchIntent | null;
   aiBridgeState: AIBridgeStateSnapshot;
   mcpRequireConfirm: boolean;
   onSetMcpRequireConfirm: (requireConfirm: boolean) => void;
   onLoadWorldPreset: (biome: WorldBiomeKey, timeOfDay: TimeOfDayKey) => void;
+  onOpenAIStudio?: (intent?: AIStudioLaunchIntent) => void;
   onCloseAIStudio: () => void;
   scriptModalEntityId: string | null;
   onSelectScriptEntity: (entityId: string) => void;
@@ -140,10 +143,12 @@ export const StudioModalsHost: React.FC<StudioModalsHostProps> = ({
   onLoadMyProject,
   onCloseMyProjectsModal,
   showAIStudio,
+  aiStudioIntent = null,
   aiBridgeState,
   mcpRequireConfirm,
   onSetMcpRequireConfirm,
   onLoadWorldPreset,
+  onOpenAIStudio,
   onCloseAIStudio,
   scriptModalEntityId,
   onSelectScriptEntity,
@@ -347,6 +352,7 @@ export const StudioModalsHost: React.FC<StudioModalsHostProps> = ({
               engineRef={engineRef}
               selectedEntityId={snapshot.selectedEntityId}
               selectedEntityIds={snapshot.selectedEntityIds}
+              launchIntent={aiStudioIntent}
               aiBridgeState={aiBridgeState}
               mcpRequireConfirm={mcpRequireConfirm}
               onConnectAIBridge={(url, token, requireConfirm) => {
@@ -458,6 +464,18 @@ export const StudioModalsHost: React.FC<StudioModalsHostProps> = ({
                   ...modalScriptComp,
                   enabled,
                 })
+              }
+              onOpenAIRepair={
+                onOpenAIStudio
+                  ? (info) => {
+                      onCloseScriptModal();
+                      onOpenAIStudio({
+                        mode: info.entityId ? 'scoped_remix' : 'remix',
+                        targetEntityId: info.entityId,
+                        repairContext: info,
+                      });
+                    }
+                  : undefined
               }
               onPlayAndClose={() => {
                 engineRef.current?.play();
