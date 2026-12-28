@@ -1306,4 +1306,103 @@ def on_update(self, ctx, dt, collisions, state):
     expect(names).toContain('sample_terrain_height');
     expect(names).toContain('scatter_on_terrain');
   });
+
+  it('evaluates Goal Contract assertions in play_and_inspect (PASS and FAIL reporting)', async () => {
+    const engine = new GameEngine({
+      container: {} as HTMLElement,
+      renderer: createMockRenderer(),
+      physics: new SimpleAABBPhysics(),
+      game: new SandboxGame(),
+    });
+    engine.setGame(new SandboxGame());
+
+    const batchRes = await executeAIBridgeTool(engine, 'apply_batch', {
+      ops: [
+        { op: 'clear', all: true },
+        { op: 'set_variables', variables: { picked: 0 } },
+        {
+          op: 'spawn',
+          entities: [
+            {
+              id: 'gc_ground',
+              name: 'Ground',
+              tag: 'terrain',
+              isStatic: true,
+              transform: { x: 0, y: -0.5, z: 0, width: 30, height: 1, depth: 30 },
+              renderable: { type: 'box3d', color: '#4ade80' },
+            },
+            {
+              id: 'gc_hero',
+              name: 'Hero',
+              tag: 'player',
+              isStatic: false,
+              transform: { x: 0, y: 1.0, z: 4, width: 1, height: 1.8, depth: 1 },
+              renderable: { type: 'box3d', color: '#38bdf8' },
+              components: { playerControl: { mode: '3d', moveSpeed: 8, jumpForce: 10 } },
+            },
+            {
+              id: 'gc_coin',
+              name: 'Coin',
+              tag: 'coin',
+              isStatic: true,
+              isTrigger: true,
+              transform: { x: 0, y: 1.0, z: 1.5, width: 1.2, height: 1.2, depth: 1.2 },
+              renderable: { type: 'sphere3d', color: '#facc15' },
+              components: { collectible: { score: 150, destroyOnCollect: true } },
+            },
+          ],
+        },
+        {
+          op: 'set_script',
+          id: 'gc_hero',
+          code: `
+def on_collide(self, other, ctx, state):
+    if other.tag == "coin":
+        ctx.set_variable("picked", 1)
+`,
+        },
+      ],
+    });
+    expect(batchRes.ok, batchRes.error).toBe(true);
+
+    const passRes = await executeAIBridgeTool(engine, 'play_and_inspect', {
+      frames: 45,
+      stopAfter: true,
+      inputs: [{ key: 'KeyW', startFrame: 0, endFrame: 45 }],
+      assertions: [
+        { label: 'コイン獲得スコア', target: 'score', op: '>=', expected: 150 },
+        { target: 'var.picked', op: '==', expected: 1 },
+        { target: 'entity.gc_hero.distanceMoved', op: '>', expected: 1.5 },
+        { target: 'entity.gc_coin.removed', op: '==', expected: true },
+        { target: 'collision.player:coin', op: '==', expected: true },
+        { target: 'scriptErrors', op: '==', expected: 0 },
+      ],
+    });
+    expect(passRes.ok, passRes.error).toBe(true);
+    const passData = passRes.data as {
+      assertionsPassed: boolean;
+      assertions: Array<{ passed: boolean; target: string }>;
+    };
+    expect(passData.assertionsPassed).toBe(true);
+    expect(passData.assertions).toHaveLength(6);
+    expect(passData.assertions.every((a) => a.passed)).toBe(true);
+
+    const failRes = await executeAIBridgeTool(engine, 'play_and_inspect', {
+      frames: 15,
+      stopAfter: true,
+      assertions: [
+        { label: '未移動で高スコアは失敗するはず', target: 'score', op: '>=', expected: 999 },
+      ],
+    });
+    expect(failRes.ok).toBe(true);
+    const failData = failRes.data as {
+      assertionsPassed: boolean;
+      assertions: Array<{ passed: boolean; message: string }>;
+    };
+    expect(failData.assertionsPassed).toBe(false);
+    expect(failData.assertions[0].passed).toBe(false);
+    expect(failData.assertions[0].message).toContain('失敗');
+
+    engine.dispose();
+  });
 });

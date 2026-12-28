@@ -17,6 +17,7 @@ import {
   TERRAIN_BIOMES,
   isTerrainBiome,
   normalizeTerrainConfig,
+  sampleTerrainLocalHeight,
   type TerrainBiome,
 } from './Terrain';
 import type { UIWidgetType } from './UIWidget';
@@ -1044,6 +1045,164 @@ export function diagnoseScene(
     }
   }
 
+  // 8. terrain3d 地表めり込み・浮遊チェック（他ソリッド足場上は除外）
+  const terrainEntries = entities
+    .filter((e) => e?.renderable?.type === 'terrain3d' && e.renderable.terrain && e.transform)
+    .map((e) => ({
+      id: e.id,
+      x: e.transform.x,
+      y: e.transform.y,
+      z: e.transform.z,
+      cfg: normalizeTerrainConfig(e.renderable.terrain!),
+    }));
+
+  if (terrainEntries.length > 0) {
+    const GROUNDED_CHECK_TAGS = new Set([
+      'player',
+      'enemy',
+      'coin',
+      'goal',
+      'npc',
+      'animal',
+      'jumppad',
+      'boostpad',
+    ]);
+    for (const e of entities) {
+      if (!e || !e.transform || !e.renderable) continue;
+      if (e.renderable.type === 'terrain3d' || e.renderable.type === 'empty' || e.renderable.type === 'pointLight') continue;
+      if (e.renderable.visible === false || e.parentId) continue;
+      const tagLower = typeof e.tag === 'string' ? e.tag.trim().toLowerCase() : '';
+      if (tagLower === 'water' || tagLower === 'terrain' || tagLower === 'ground') continue;
+      const comps = isPlainObject(e.components) ? e.components : {};
+      const isFlyPlayer = Boolean((comps.playerControl as { flyMode?: unknown } | undefined)?.flyMode);
+      const t = e.transform;
+      const hy = (Math.abs(t.height * (t.scaleY ?? 1)) || 0.5) * 0.5;
+      const entityBottom = t.y - hy;
+
+      // 別のソリッド構造物（橋・台座・建築物等）の上に乗っている場合はスキップ
+      let supportedBySolid = false;
+      for (const s of solidBounds) {
+        if (s.id === e.id || s.type === 'terrain3d') continue;
+        const withinXZ = Math.abs(t.x - s.x) <= s.hx + 0.6 && Math.abs(t.z - s.z) <= s.hz + 0.6;
+        const floorTop = s.y + s.hy;
+        const gap = entityBottom - floorTop;
+        if (withinXZ && gap >= -0.6 && gap <= 3.5) {
+          supportedBySolid = true;
+          break;
+        }
+      }
+      if (supportedBySolid) continue;
+
+      for (const ter of terrainEntries) {
+        const lx = t.x - ter.x;
+        const lz = t.z - ter.z;
+        if (Math.abs(lx) > ter.cfg.width * 0.5 || Math.abs(lz) > ter.cfg.depth * 0.5) continue;
+        const surfaceY = ter.y + sampleTerrainLocalHeight(ter.cfg, lx, lz);
+        const clearance = entityBottom - surfaceY;
+        const embedLimit = -Math.max(1.5, hy * 0.9);
+        if (clearance < embedLimit) {
+          diagnostics.push({
+            severity: 'warning',
+            code: 'terrain_embedded',
+            path: `$.entities[id=${e.id}].transform`,
+            entityId: e.id,
+            message: `"${e.name}" の足元 (y=${round2(entityBottom)}) が terrain3d 地表 (y=${round2(surfaceY)}) の下に約 ${round2(-clearance)}m めり込んでいます。sample_terrain_height で地表 Y を取得して配置してください。`,
+          });
+        } else if (GROUNDED_CHECK_TAGS.has(tagLower) && !isFlyPlayer && clearance > 5.0) {
+          diagnostics.push({
+            severity: 'warning',
+            code: 'terrain_floating',
+            path: `$.entities[id=${e.id}].transform`,
+            entityId: e.id,
+            message: `"${e.name}" (tag=${e.tag}) が terrain3d 地表 (y=${round2(surfaceY)}) から ${round2(clearance)}m 上空に浮いています。`,
+          });
+        }
+        break;
+      }
+    }
+  }
+
+  // 9. プラットフォーム到達可能性チェック（単純な段差コースでゴールがジャンプ不能な高さにある場合を検出）
+  const hasJumpPadOrMover = entities.some((e) => {
+    if (!e || !isPlainObject(e.components)) return false;
+    return Boolean(e.components.jumpPad || e.components.patrol || e.components.pathFollower);
+  });
+  if (!hasSplineRoad && terrainEntries.length === 0 && !hasJumpPadOrMover && solidBounds.length > 0) {
+    const playerEntity = entities.find(
+      (e) =>
+        e &&
+        isPlainObject(e.components) &&
+        isPlainObject(e.components.playerControl) &&
+        !(e.components.playerControl as { flyMode?: unknown }).flyMode &&
+        !e.components.script
+    );
+    const goalEntities = entities.filter(
+      (e) =>
+        e &&
+        ((typeof e.tag === 'string' && e.tag.trim().toLowerCase() === 'goal') ||
+          (isPlainObject(e.components) && Boolean(e.components.goal)))
+    );
+    if (playerEntity && playerEntity.transform && goalEntities.length > 0) {
+      const pc = (playerEntity.components as Record<string, Record<string, unknown>>).playerControl;
+      const jumpForce = typeof pc.jumpForce === 'number' && Number.isFinite(pc.jumpForce) ? pc.jumpForce : 10;
+      const gScale =
+        typeof playerEntity.gravityScale === 'number' && Number.isFinite(playerEntity.gravityScale)
+          ? Math.max(0.1, playerEntity.gravityScale)
+          : 1;
+      const maxJumpHeight = (jumpForce * jumpForce) / (2 * 24 * gScale);
+      const stepAllowance = maxJumpHeight + 0.65;
+
+      // プレイヤー初期位置の足元床（または最寄りの下方床）を起点に、ステップ到達可能なソリッド集合を BFS で求める
+      const pT = playerEntity.transform;
+      const pHy = (Math.abs(pT.height * (pT.scaleY ?? 1)) || 1) * 0.5;
+      const pBottom = pT.y - pHy;
+      const startIndices: number[] = [];
+      for (let i = 0; i < solidBounds.length; i++) {
+        const s = solidBounds[i];
+        const withinXZ = Math.abs(pT.x - s.x) <= s.hx + 1.5 && Math.abs(pT.z - s.z) <= s.hz + 1.5;
+        if (withinXZ && pBottom >= s.y + s.hy - 1.5) {
+          startIndices.push(i);
+        }
+      }
+      if (startIndices.length > 0) {
+        const visited = new Set<number>(startIndices);
+        const queue = [...startIndices];
+        while (queue.length > 0) {
+          const curIdx = queue.shift()!;
+          const curTop = solidBounds[curIdx].y + solidBounds[curIdx].hy;
+          for (let j = 0; j < solidBounds.length; j++) {
+            if (visited.has(j)) continue;
+            const nextTop = solidBounds[j].y + solidBounds[j].hy;
+            if (nextTop <= curTop + stepAllowance) {
+              visited.add(j);
+              queue.push(j);
+            }
+          }
+        }
+        let maxReachableTop = -Infinity;
+        for (const idx of visited) {
+          const top = solidBounds[idx].y + solidBounds[idx].hy;
+          if (top > maxReachableTop) maxReachableTop = top;
+        }
+        const playerReachTop = maxReachableTop + maxJumpHeight + pHy * 2 + 0.5;
+        for (const g of goalEntities) {
+          if (!g.transform) continue;
+          const gHy = (Math.abs(g.transform.height * (g.transform.scaleY ?? 1)) || 0.5) * 0.5;
+          const gBottom = g.transform.y - gHy;
+          if (gBottom > playerReachTop) {
+            diagnostics.push({
+              severity: 'warning',
+              code: 'unreachable_goal',
+              path: `$.entities[id=${g.id}].transform`,
+              entityId: g.id,
+              message: `ゴール "${g.name}" の高さ (y=${round2(gBottom)}) はプレイヤーの最大ジャンプ到達高度 (約 ${round2(playerReachTop)}m, jumpForce=${round2(jumpForce)}) を超えています。中間足場または jumpPad を追加してください。`,
+            });
+          }
+        }
+      }
+    }
+  }
+
   return {
     ...base,
     diagnostics,
@@ -1368,6 +1527,7 @@ ${worldPresetLines}
   - 対応 \`op\`: \`clear\` / \`set_environment\` / \`set_variables\` / \`spawn\` / \`scatter_on_terrain\` / \`update\` / \`delete\` / \`set_script\` / \`set_ui\` / \`delete_ui\`
   - 例: \`{ "ops": [{ "op": "clear", "all": true }, { "op": "set_variables", "variables": { "coins": 0 } }, { "op": "spawn", "entities": [{ "id": "hero", "name": "Hero", "tag": "player", "characterPreset": "heroic_knight", "transform": { "x": 0, "y": 1.2, "z": 0, "width": 1, "height": 1.8, "depth": 1 } }] }, { "op": "set_script", "id": "hero", "code": "def on_start(self, ctx, state):\\n    ctx.set_variable(\\"coins\\", 0)\\n" }, { "op": "set_ui", "widget": { "id": "ui_coins", "type": "label", "label": "Coins", "bindVariable": "coins", "x": 16, "y": 16 } }] }\`
 - **長時間プレイ検証のコツ**: \`play_and_inspect\` は 1 回あたり最大 180 フレーム（3 秒）。続きを検証したいときは \`stopAfter: false\` で連続実行し、\`capture_viewport\` 確認後に \`stop_play\` で Edit モードへ戻します。
+- **自動合否判定（Goal Contract）**: \`play_and_inspect\` に \`assertions: [{ target: "score", op: ">=", expected: 100 }, { target: "entity.hero.y", op: ">", expected: -5 }, { target: "collision.player:coin", op: "==", expected: true }, { target: "scriptErrors", op: "==", expected: 0 }]\` を渡すと、\`assertionsPassed\` と項目別合否が自動返却されます。
 
 ${coreSection}${genreWrapper}${characterSection}${environmentSection}${assetSection}
 ## スクリプト仕様（Python 3.14 / Pyodide 一本化・snake_case API）

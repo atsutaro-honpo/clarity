@@ -53,6 +53,7 @@ function parseArgs(argv) {
     frames: 60,
     traceEvery: 15,
     inputsPath: null,
+    assertionsPath: null,
     json: false,
     skipPlay: false,
   };
@@ -64,6 +65,8 @@ function parseArgs(argv) {
       opts.traceEvery = Number(argv[++i]);
     } else if (a === '--inputs' && argv[i + 1]) {
       opts.inputsPath = argv[++i];
+    } else if (a === '--assertions' && argv[i + 1]) {
+      opts.assertionsPath = argv[++i];
     } else if (a === '--json') {
       opts.json = true;
     } else if (a === '--skip-play') {
@@ -123,7 +126,7 @@ async function main() {
   warnIfDistStale();
   const opts = parseArgs(process.argv.slice(2));
   if (!opts.scenePath) {
-    console.error('Usage: npm run verify:scene -- <scene.json> [--frames 60] [--trace-every 15] [--inputs inputs.json] [--skip-play] [--json]');
+    console.error('Usage: npm run verify:scene -- <scene.json> [--frames 60] [--trace-every 15] [--inputs inputs.json] [--assertions assertions.json] [--skip-play] [--json]');
     process.exit(2);
   }
 
@@ -137,18 +140,29 @@ async function main() {
     process.exit(1);
   }
 
-  let inputConfig = { inputs: [], axes: [] };
+  let inputConfig = { inputs: [], axes: [], assertions: [] };
   if (opts.inputsPath) {
     const fullInputsPath = path.resolve(process.cwd(), opts.inputsPath);
     const parsedInputs = JSON.parse(fs.readFileSync(fullInputsPath, 'utf8'));
     if (Array.isArray(parsedInputs)) {
-      inputConfig = { inputs: parsedInputs, axes: [] };
+      inputConfig = { inputs: parsedInputs, axes: [], assertions: [] };
     } else if (parsedInputs && typeof parsedInputs === 'object') {
       inputConfig = {
         inputs: Array.isArray(parsedInputs.inputs) ? parsedInputs.inputs : [],
         axes: Array.isArray(parsedInputs.axes) ? parsedInputs.axes : [],
+        assertions: Array.isArray(parsedInputs.assertions) ? parsedInputs.assertions : [],
       };
     }
+  }
+  if (opts.assertionsPath) {
+    const fullAssertionsPath = path.resolve(process.cwd(), opts.assertionsPath);
+    const parsedAssertions = JSON.parse(fs.readFileSync(fullAssertionsPath, 'utf8'));
+    const extra = Array.isArray(parsedAssertions)
+      ? parsedAssertions
+      : Array.isArray(parsedAssertions?.assertions)
+        ? parsedAssertions.assertions
+        : [];
+    inputConfig.assertions = [...inputConfig.assertions, ...extra];
   }
 
   const hasScripts =
@@ -161,6 +175,7 @@ async function main() {
   const diagnostics = diagnoseScene(parsedScene, { checkPythonSafety: hasScripts });
   let playResult = null;
   let scriptErrors = [];
+  let assertionsPassed = true;
 
   if (!opts.skipPlay && diagnostics.valid) {
     const engine = new GameEngine({
@@ -177,20 +192,25 @@ async function main() {
         traceEvery: Math.max(1, Math.floor(opts.traceEvery || 15)),
         inputs: inputConfig.inputs,
         axes: inputConfig.axes,
+        ...(inputConfig.assertions.length > 0 ? { assertions: inputConfig.assertions } : {}),
       });
       if (!res.ok) {
         playResult = { ok: false, error: res.error };
         scriptErrors = [{ entityId: 'engine', error: res.error }];
+        assertionsPassed = false;
       } else {
         playResult = res.data;
         scriptErrors = Array.isArray(res.data?.scriptErrors) ? res.data.scriptErrors : [];
+        if (typeof res.data?.assertionsPassed === 'boolean') {
+          assertionsPassed = res.data.assertionsPassed;
+        }
       }
     } finally {
       engine.dispose();
     }
   }
 
-  const ok = diagnostics.valid && scriptErrors.length === 0;
+  const ok = diagnostics.valid && scriptErrors.length === 0 && assertionsPassed;
   const report = {
     ok,
     scenePath: opts.scenePath,
@@ -222,6 +242,14 @@ async function main() {
       }
       if (playResult.variables && Object.keys(playResult.variables).length > 0) {
         console.log(`  variables: ${JSON.stringify(playResult.variables)}`);
+      }
+      if (Array.isArray(playResult.assertions) && playResult.assertions.length > 0) {
+        console.log(
+          `  assertions (${playResult.assertionsPassed ? 'PASS' : 'FAIL'}):`
+        );
+        for (const a of playResult.assertions) {
+          console.log(`    - [${a.passed ? 'PASS' : 'FAIL'}] ${a.message}`);
+        }
       }
     }
     if (scriptErrors.length > 0) {

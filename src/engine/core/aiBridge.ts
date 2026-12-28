@@ -105,6 +105,25 @@ export interface AIBridgeToolOptions {
   confirmAction?: (toolName: string, summaryJa: string) => boolean | Promise<boolean>;
 }
 
+export type PlayAssertionOperator = '==' | '!=' | '>' | '>=' | '<' | '<=' | 'contains';
+
+export interface PlayAssertion {
+  label?: string;
+  target: string;
+  op: PlayAssertionOperator;
+  expected: string | number | boolean;
+}
+
+export interface PlayAssertionResult {
+  label: string;
+  target: string;
+  op: PlayAssertionOperator;
+  expected: string | number | boolean;
+  actual: string | number | boolean | null;
+  passed: boolean;
+  message: string;
+}
+
 export interface AIMcpToolCatalogItem {
   name: string;
   label: string;
@@ -482,6 +501,209 @@ function parseAxisSchedules(
   return { schedules };
 }
 
+const VALID_ASSERTION_OPS = new Set<PlayAssertionOperator>([
+  '==',
+  '!=',
+  '>',
+  '>=',
+  '<',
+  '<=',
+  'contains',
+]);
+
+function parsePlayAssertions(raw: unknown): { assertions: PlayAssertion[]; error?: string } {
+  if (raw === undefined || raw === null) return { assertions: [] };
+  if (!Array.isArray(raw)) {
+    return { assertions: [], error: 'assertions は配列で指定してください。' };
+  }
+  if (raw.length > 30) {
+    return { assertions: [], error: 'assertions は最大 30 件までです。' };
+  }
+  const assertions: PlayAssertion[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return { assertions: [], error: `assertions[${i}] はオブジェクトで指定してください。` };
+    }
+    const obj = item as Record<string, unknown>;
+    const target = typeof obj.target === 'string' ? obj.target.trim() : '';
+    if (!target) {
+      return { assertions: [], error: `assertions[${i}].target は空でない文字列で指定してください。` };
+    }
+    const op = typeof obj.op === 'string' ? (obj.op.trim() as PlayAssertionOperator) : ('' as PlayAssertionOperator);
+    if (!VALID_ASSERTION_OPS.has(op)) {
+      return {
+        assertions: [],
+        error: `assertions[${i}].op は ==, !=, >, >=, <, <=, contains のいずれかで指定してください。`,
+      };
+    }
+    const expected = obj.expected;
+    if (
+      typeof expected !== 'string' &&
+      typeof expected !== 'boolean' &&
+      !(typeof expected === 'number' && Number.isFinite(expected))
+    ) {
+      return {
+        assertions: [],
+        error: `assertions[${i}].expected は string / boolean / 有限 number で指定してください。`,
+      };
+    }
+    const label = typeof obj.label === 'string' && obj.label.trim() ? obj.label.trim() : undefined;
+    assertions.push({ label, target, op, expected });
+  }
+  return { assertions };
+}
+
+function compareAssertionValue(
+  actual: string | number | boolean | null,
+  op: PlayAssertionOperator,
+  expected: string | number | boolean
+): boolean {
+  if (actual === null) {
+    return op === '!=' ? true : false;
+  }
+  switch (op) {
+    case '==':
+      return actual === expected;
+    case '!=':
+      return actual !== expected;
+    case '>':
+      return typeof actual === 'number' && typeof expected === 'number' && actual > expected;
+    case '>=':
+      return typeof actual === 'number' && typeof expected === 'number' && actual >= expected;
+    case '<':
+      return typeof actual === 'number' && typeof expected === 'number' && actual < expected;
+    case '<=':
+      return typeof actual === 'number' && typeof expected === 'number' && actual <= expected;
+    case 'contains':
+      return String(actual).includes(String(expected));
+  }
+}
+
+function evaluatePlayAssertions(
+  assertions: readonly PlayAssertion[],
+  ctx: {
+    engine: GameEngine;
+    hud: { phase: string; score: number; timeLeft: number; message: string };
+    variables: Record<string, unknown>;
+    entityStates: ReadonlyArray<{
+      id: string;
+      removed: boolean;
+      after: EntityKinematicsSnapshot | null;
+      deltaPos: [number, number, number] | null;
+    }>;
+    collisionSummary: ReadonlyArray<{
+      aId: string;
+      aTag: string;
+      bId: string;
+      bTag: string;
+    }>;
+    scriptErrorCount: number;
+  }
+): { passed: boolean; results: PlayAssertionResult[] } {
+  const stateById = new Map(ctx.entityStates.map((s) => [s.id, s]));
+  const results: PlayAssertionResult[] = [];
+
+  for (const a of assertions) {
+    const t = a.target;
+    let actual: string | number | boolean | null = null;
+
+    if (t === 'score' || t === 'hud.score') {
+      actual = ctx.hud.score;
+    } else if (t === 'hud.phase') {
+      actual = ctx.hud.phase;
+    } else if (t === 'hud.timeLeft') {
+      actual = round3(ctx.hud.timeLeft);
+    } else if (t === 'hud.message') {
+      actual = ctx.hud.message;
+    } else if (t === 'scriptErrors') {
+      actual = ctx.scriptErrorCount;
+    } else if (t.startsWith('var.')) {
+      const varName = t.slice(4);
+      const rawVal = ctx.variables[varName];
+      if (typeof rawVal === 'string' || typeof rawVal === 'number' || typeof rawVal === 'boolean') {
+        actual = rawVal;
+      }
+    } else if (t.startsWith('collision.')) {
+      const pair = t.slice('collision.'.length);
+      const sepIdx = pair.indexOf(':');
+      if (sepIdx > 0) {
+        const keyA = pair.slice(0, sepIdx);
+        const keyB = pair.slice(sepIdx + 1);
+        actual = ctx.collisionSummary.some(
+          (c) =>
+            ((c.aId === keyA || c.aTag === keyA) && (c.bId === keyB || c.bTag === keyB)) ||
+            ((c.aId === keyB || c.aTag === keyB) && (c.bId === keyA || c.bTag === keyA))
+        );
+      } else {
+        actual = false;
+      }
+    } else if (t.startsWith('entity.')) {
+      const rest = t.slice('entity.'.length);
+      const lastDot = rest.lastIndexOf('.');
+      if (lastDot > 0) {
+        const entityId = rest.slice(0, lastDot);
+        const prop = rest.slice(lastDot + 1);
+        const tracked = stateById.get(entityId);
+        const live = ctx.engine.scene.get(entityId);
+        if (prop === 'exists') {
+          actual = Boolean(live) && !tracked?.removed;
+        } else if (prop === 'removed') {
+          actual = Boolean(tracked?.removed || !live);
+        } else if (prop === 'x') {
+          actual = tracked?.after ? tracked.after.pos[0] : live ? round3(live.transform.x) : null;
+        } else if (prop === 'y') {
+          actual = tracked?.after ? tracked.after.pos[1] : live ? round3(live.transform.y) : null;
+        } else if (prop === 'z') {
+          actual = tracked?.after ? tracked.after.pos[2] : live ? round3(live.transform.z) : null;
+        } else if (prop === 'vx') {
+          actual = tracked?.after ? tracked.after.vel[0] : live ? round3(live.vx) : null;
+        } else if (prop === 'vy') {
+          actual = tracked?.after ? tracked.after.vel[1] : live ? round3(live.vy) : null;
+        } else if (prop === 'vz') {
+          actual = tracked?.after ? tracked.after.vel[2] : live ? round3(live.vz) : null;
+        } else if (prop === 'grounded') {
+          actual = tracked?.after ? tracked.after.grounded : live ? Boolean(live.grounded) : null;
+        } else if (prop === 'deltaX') {
+          actual = tracked?.deltaPos ? tracked.deltaPos[0] : null;
+        } else if (prop === 'deltaY') {
+          actual = tracked?.deltaPos ? tracked.deltaPos[1] : null;
+        } else if (prop === 'deltaZ') {
+          actual = tracked?.deltaPos ? tracked.deltaPos[2] : null;
+        } else if (prop === 'distanceMoved') {
+          actual = tracked?.deltaPos
+            ? round3(Math.hypot(tracked.deltaPos[0], tracked.deltaPos[1], tracked.deltaPos[2]))
+            : null;
+        } else if (prop === 'hp' || prop === 'shield') {
+          const health = live?.components?.health as { hp?: unknown; shield?: unknown } | undefined;
+          const hv = prop === 'hp' ? health?.hp : health?.shield;
+          actual = typeof hv === 'number' && Number.isFinite(hv) ? round3(hv) : null;
+        }
+      }
+    }
+
+    const passed = compareAssertionValue(actual, a.op, a.expected);
+    const label = a.label ?? `${a.target} ${a.op} ${String(a.expected)}`;
+    const message = passed
+      ? `${label} (actual=${String(actual)})`
+      : `${label} に失敗: actual=${String(actual)}, expected ${a.op} ${String(a.expected)}`;
+    results.push({
+      label,
+      target: a.target,
+      op: a.op,
+      expected: a.expected,
+      actual,
+      passed,
+      message,
+    });
+  }
+
+  return {
+    passed: results.every((r) => r.passed),
+    results,
+  };
+}
+
 export function isLocalhostWebSocketUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl.trim());
@@ -493,7 +715,7 @@ export function isLocalhostWebSocketUrl(rawUrl: string): boolean {
 }
 
 /**
- * 外部 AI (MCP) から受け取った 24 種の AI 制作・検証ツール要求を、
+ * 外部 AI (MCP) から受け取った 27 種の AI 制作・検証ツール要求を、
  * 安全ゲート（Python AST / Scene スキーマ / Undo 記録 / 非ブロッキング確認）経由で実行する。
  */
 export async function executeAIBridgeTool(
@@ -1643,8 +1865,13 @@ export async function executeAIBridgeTool(
       if (parsedAxes.error) {
         return { ok: false, error: parsedAxes.error };
       }
+      const parsedAssertions = parsePlayAssertions(args.assertions);
+      if (parsedAssertions.error) {
+        return { ok: false, error: parsedAssertions.error };
+      }
       const inputSchedules = parsedInputs.schedules;
       const axisSchedules = parsedAxes.schedules;
+      const assertionSpecs = parsedAssertions.assertions;
       const wasEdit = engine.getSnapshot().mode === 'edit';
 
       if (wasEdit) {
@@ -1654,27 +1881,32 @@ export async function executeAIBridgeTool(
         await preloadPythonRuntime();
       }
 
-      // 追跡対象エンティティ（未指定時は playerControl / player タグを最大 8 件自動追跡）
+      // 追跡対象エンティティ（未指定時は playerControl / player タグを最大 8 件自動追跡 + assertions 参照 ID）
+      const assertionEntityIds: string[] = [];
+      for (const a of assertionSpecs) {
+        if (a.target.startsWith('entity.')) {
+          const rest = a.target.slice('entity.'.length);
+          const lastDot = rest.lastIndexOf('.');
+          if (lastDot > 0) {
+            assertionEntityIds.push(rest.slice(0, lastDot));
+          }
+        }
+      }
       const trackedMeta: Array<{
         id: string;
         name: string;
         tag: string;
         before: EntityKinematicsSnapshot;
       }> = [];
-      const targetIds = Array.isArray(args.trackEntityIds)
-        ? Array.from(
-            new Set(
-              args.trackEntityIds
-                .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
-                .map((v) => v.trim())
-            )
-          )
-        : Array.from(
-            new Set([
-              ...engine.scene.findByComponent('playerControl').map((e) => e.id),
-              ...engine.scene.findByTag('player').map((e) => e.id),
-            ])
-          ).slice(0, 8);
+      const baseTargetIds = Array.isArray(args.trackEntityIds)
+        ? args.trackEntityIds
+            .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+            .map((v) => v.trim())
+        : [
+            ...engine.scene.findByComponent('playerControl').map((e) => e.id),
+            ...engine.scene.findByTag('player').map((e) => e.id),
+          ].slice(0, 8);
+      const targetIds = Array.from(new Set([...baseTargetIds, ...assertionEntityIds]));
       for (const tid of targetIds) {
         const ent = engine.scene.get(tid);
         if (ent) {
@@ -1867,6 +2099,17 @@ export async function executeAIBridgeTool(
       const consoleLogs = engine.getConsoleLogs().slice(-25);
       const entityCount = engine.scene.getAll().length;
       const summary = includeSummary ? getSceneSummary(engine.scene) : undefined;
+      const assertionEval =
+        assertionSpecs.length > 0
+          ? evaluatePlayAssertions(assertionSpecs, {
+              engine,
+              hud,
+              variables,
+              entityStates,
+              collisionSummary,
+              scriptErrorCount: scriptErrors.length,
+            })
+          : null;
 
       if (stopAfter && engine.getSnapshot().mode === 'play') {
         engine.stopPlay();
@@ -1883,6 +2126,12 @@ export async function executeAIBridgeTool(
         ...(collisionSummary.length > 0 ? { collisionSummary } : {}),
         scriptErrors,
         consoleLogs,
+        ...(assertionEval
+          ? {
+              assertionsPassed: assertionEval.passed,
+              assertions: assertionEval.results,
+            }
+          : {}),
         ...(inputSchedules.length > 0 ? { inputsApplied: inputSchedules } : {}),
         ...(axisSchedules.length > 0 ? { axesApplied: axisSchedules } : {}),
         ...(summary ? { summary } : {}),

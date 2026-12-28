@@ -571,7 +571,7 @@ const MCP_TOOLS = [
   {
     name: 'play_and_inspect',
     description:
-      'Play モードで指定フレーム数（1〜180）をステップ実行し、仮想キー/軸入力の注入結果・対象 Entity の移動差分（entityStates）・任意間隔の軌道トレース（traceEvery）・衝突要約（collisionSummary）・HUD・変数・scriptErrors・ログを取得する。stopAfter: false の場合は capture_viewport で状態確認した後に stop_play で Edit へ戻せる。',
+      'Play モードで指定フレーム数（1〜180）をステップ実行し、仮想キー/軸入力の注入結果・対象 Entity の移動差分（entityStates）・任意間隔の軌道トレース（traceEvery）・衝突要約（collisionSummary）・HUD・変数・scriptErrors・Goal Contract アサーション合否（assertions / assertionsPassed）を取得する。stopAfter: false の場合は capture_viewport で状態確認した後に stop_play で Edit へ戻せる。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -612,6 +612,27 @@ const MCP_TOOLS = [
         traceEvery: {
           type: 'number',
           description: '指定フレーム間隔ごとに [frame, x, y, z, vy, grounded] 軌道サンプルを entityStates[].trace へ記録する（最大 32 件）',
+        },
+        assertions: {
+          type: 'array',
+          description:
+            'プレイ完了後に自動検証する Goal Contract アサーション配列（最大 30 件）。target 例: "score", "hud.phase", "var.boss_hp", "entity.hero.y", "entity.hero.distanceMoved", "entity.boss.hp", "collision.player:coin", "scriptErrors"',
+          items: {
+            type: 'object',
+            required: ['target', 'op', 'expected'],
+            properties: {
+              label: { type: 'string', description: '任意の説明ラベル' },
+              target: { type: 'string', description: '評価対象キー' },
+              op: {
+                type: 'string',
+                enum: ['==', '!=', '>', '>=', '<', '<=', 'contains'],
+                description: '比較演算子',
+              },
+              expected: {
+                description: '期待値（number / string / boolean）',
+              },
+            },
+          },
         },
         includeSummary: { type: 'boolean', description: '応答に全 scene summary を含めるか（デフォルト false、全体確認は get_scene_summary を推奨）' },
       },

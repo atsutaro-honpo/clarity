@@ -624,4 +624,216 @@ def on_update(self, ctx, dt, collisions, state):
     expect(cleanDiag.valid).toBe(true);
     expect(cleanDiag.diagnostics).toEqual([]);
   });
+
+  it('detects terrain_embedded, terrain_floating, and unreachable_goal playability issues without false positives', () => {
+    const terrainScene: SceneJSON = {
+      version: 2,
+      entities: [
+        {
+          id: 'ter',
+          name: 'Highlands',
+          tag: 'ground',
+          isStatic: true,
+          isTrigger: false,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          gravityScale: 0,
+          transform: {
+            x: 0,
+            y: 0,
+            z: 0,
+            rotationX: 0,
+            rotationY: 0,
+            rotationZ: 0,
+            scaleX: 1,
+            scaleY: 1,
+            scaleZ: 1,
+            width: 120,
+            height: 1,
+            depth: 120,
+          },
+          renderable: {
+            type: 'terrain3d',
+            color: '#4ade80',
+            terrain: { seed: 42, width: 120, depth: 120, heightScale: 12, flatCenterRadius: 15 },
+          },
+        },
+        {
+          id: 'ok_player',
+          name: 'Hero',
+          tag: 'player',
+          isStatic: false,
+          isTrigger: false,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          gravityScale: 1,
+          transform: {
+            x: 0,
+            y: 0.9,
+            z: 0,
+            rotationX: 0,
+            rotationY: 0,
+            rotationZ: 0,
+            scaleX: 1,
+            scaleY: 1,
+            scaleZ: 1,
+            width: 1,
+            height: 1.8,
+            depth: 1,
+          },
+          renderable: { type: 'box3d', color: '#38bdf8' },
+          components: { playerControl: { mode: '3d', moveSpeed: 7, jumpForce: 10, flyMode: false } },
+        },
+        {
+          id: 'buried_coin',
+          name: 'Buried Coin',
+          tag: 'coin',
+          isStatic: true,
+          isTrigger: true,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          gravityScale: 0,
+          transform: {
+            x: 2,
+            y: -5,
+            z: 2,
+            rotationX: 0,
+            rotationY: 0,
+            rotationZ: 0,
+            scaleX: 1,
+            scaleY: 1,
+            scaleZ: 1,
+            width: 1,
+            height: 1,
+            depth: 1,
+          },
+          renderable: { type: 'sphere3d', color: '#facc15' },
+          components: { collectible: { score: 100, destroyOnCollect: true } },
+        },
+        {
+          id: 'sky_coin',
+          name: 'Sky Coin',
+          tag: 'coin',
+          isStatic: true,
+          isTrigger: true,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          gravityScale: 0,
+          transform: {
+            x: -2,
+            y: 12,
+            z: 2,
+            rotationX: 0,
+            rotationY: 0,
+            rotationZ: 0,
+            scaleX: 1,
+            scaleY: 1,
+            scaleZ: 1,
+            width: 1,
+            height: 1,
+            depth: 1,
+          },
+          renderable: { type: 'sphere3d', color: '#facc15' },
+          components: { collectible: { score: 100, destroyOnCollect: true } },
+        },
+      ],
+    };
+
+    const terDiag = diagnoseScene(terrainScene);
+    expect(terDiag.diagnostics.some((d) => d.code === 'terrain_embedded' && d.entityId === 'buried_coin')).toBe(true);
+    expect(terDiag.diagnostics.some((d) => d.code === 'terrain_floating' && d.entityId === 'sky_coin')).toBe(true);
+    expect(terDiag.diagnostics.some((d) => d.entityId === 'ok_player')).toBe(false);
+
+    // Unreachable platform goal (jumpForce=10 => maxJumpHeight ~2.08m, goal at y=15m)
+    const highGoalScene: SceneJSON = {
+      version: 2,
+      entities: [
+        {
+          id: 'base_floor',
+          name: 'Base Floor',
+          tag: 'terrain',
+          isStatic: true,
+          isTrigger: false,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          gravityScale: 0,
+          transform: { x: 0, y: -0.5, z: 0, rotationX: 0, rotationY: 0, rotationZ: 0, scaleX: 1, scaleY: 1, scaleZ: 1, width: 20, height: 1, depth: 20 },
+          renderable: { type: 'box3d', color: '#4ade80' },
+        },
+        {
+          id: 'high_ledge',
+          name: 'High Ledge',
+          tag: 'terrain',
+          isStatic: true,
+          isTrigger: false,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          gravityScale: 0,
+          transform: { x: 0, y: 14, z: -8, rotationX: 0, rotationY: 0, rotationZ: 0, scaleX: 1, scaleY: 1, scaleZ: 1, width: 6, height: 1, depth: 6 },
+          renderable: { type: 'box3d', color: '#94a3b8' },
+        },
+        {
+          id: 'jumper',
+          name: 'Jumper',
+          tag: 'player',
+          isStatic: false,
+          isTrigger: false,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          gravityScale: 1,
+          transform: { x: 0, y: 1, z: 0, rotationX: 0, rotationY: 0, rotationZ: 0, scaleX: 1, scaleY: 1, scaleZ: 1, width: 1, height: 1.8, depth: 1 },
+          renderable: { type: 'box3d', color: '#38bdf8' },
+          components: { playerControl: { mode: '3d', moveSpeed: 7, jumpForce: 10, flyMode: false } },
+        },
+        {
+          id: 'high_goal',
+          name: 'High Goal',
+          tag: 'goal',
+          isStatic: true,
+          isTrigger: true,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          gravityScale: 0,
+          transform: { x: 0, y: 15.5, z: -8, rotationX: 0, rotationY: 0, rotationZ: 0, scaleX: 1, scaleY: 1, scaleZ: 1, width: 2, height: 2, depth: 2 },
+          renderable: { type: 'box3d', color: '#10b981' },
+          components: { goal: { requireAllCollectibles: false, bonusScore: 500, nextLevel: '' } },
+        },
+      ],
+    };
+
+    const reachDiag = diagnoseScene(highGoalScene);
+    expect(reachDiag.diagnostics.some((d) => d.code === 'unreachable_goal' && d.entityId === 'high_goal')).toBe(true);
+
+    // Adding a jumpPad suppresses unreachable_goal since player can launch up
+    const withPadScene: SceneJSON = {
+      ...highGoalScene,
+      entities: [
+        ...highGoalScene.entities,
+        {
+          id: 'pad_1',
+          name: 'Jump Pad',
+          tag: 'jumppad',
+          isStatic: true,
+          isTrigger: false,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          gravityScale: 0,
+          transform: { x: 0, y: 0.25, z: -3, rotationX: 0, rotationY: 0, rotationZ: 0, scaleX: 1, scaleY: 1, scaleZ: 1, width: 2, height: 0.5, depth: 2 },
+          renderable: { type: 'cylinder3d', color: '#f59e0b' },
+          components: { jumpPad: { bounceForce: 28 } },
+        },
+      ],
+    };
+    const padDiag = diagnoseScene(withPadScene);
+    expect(padDiag.diagnostics.some((d) => d.code === 'unreachable_goal')).toBe(false);
+  });
 });

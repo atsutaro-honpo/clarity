@@ -214,6 +214,9 @@ export {
   type AIBridgeToolOptions,
   type AIBridgeToolResult,
   type AILoadWorldPresetResult,
+  type PlayAssertion,
+  type PlayAssertionOperator,
+  type PlayAssertionResult,
 } from './core/aiBridge';
 export {
   createBlankChallenge,

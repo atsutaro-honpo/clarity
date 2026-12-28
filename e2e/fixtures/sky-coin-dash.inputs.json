@@ -2,5 +2,12 @@
   "inputs": [
     { "key": "KeyW", "startFrame": 0, "endFrame": 180 }
   ],
-  "axes": []
+  "axes": [],
+  "assertions": [
+    { "label": "コイン6枚獲得スコア", "target": "score", "op": ">=", "expected": 600 },
+    { "label": "コイン進捗HUD変数", "target": "var.coins_status", "op": "==", "expected": "Coins: 6 / 6" },
+    { "label": "ジャンプ台起動", "target": "collision.dash_hero:dash_jumppad", "op": "==", "expected": true },
+    { "label": "プレイヤー落下なし", "target": "entity.dash_hero.y", "op": ">", "expected": 0 },
+    { "label": "Pythonエラー0件", "target": "scriptErrors", "op": "==", "expected": 0 }
+  ]
 }
