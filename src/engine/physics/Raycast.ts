@@ -6,6 +6,7 @@ import {
   sampleTerrainHeight,
   sampleTerrainNormal,
 } from '../core/Terrain';
+import { getOrCreateVoxelChunkWorld } from '../packs/voxel/VoxelWorldRegistry';
 import { getEntityAABB, getEntitySphere } from './Collision';
 
 export interface Vec3 {
@@ -331,6 +332,15 @@ export function raycastScene(
     let hit: { distance: number; normal: Vec3 } | null;
     if (entity.renderable.type === 'terrain3d') {
       hit = intersectRayTerrain(origin.x, origin.y, origin.z, dx, dy, dz, entity, bestDist);
+    } else if (entity.renderable.type === 'voxelWorld') {
+      const vw = getOrCreateVoxelChunkWorld(entity);
+      const vHit = vw ? vw.raycastVoxel(origin, { x: dx, y: dy, z: dz }, bestDist) : null;
+      hit = vHit
+        ? {
+            distance: vHit.distance,
+            normal: { x: vHit.normalX, y: vHit.normalY, z: vHit.normalZ },
+          }
+        : null;
     } else if (entity.colliderShape === 'sphere') {
       const s = getEntitySphere(entity);
       hit = intersectRaySphere(

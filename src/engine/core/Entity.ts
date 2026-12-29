@@ -1,3 +1,4 @@
+import type { VoxelWorldData } from '../packs/voxel/VoxelWorldRegistry';
 import type { VoxelBlockPreset } from '../renderer/VoxelTextures';
 import type { CharacterAppearance } from './CharacterModel';
 import type { SplineControlPoint } from './Path';
@@ -61,6 +62,7 @@ export type RenderableType =
   | 'torus3d'
   | 'splineRoad3d'
   | 'terrain3d'
+  | 'voxelWorld'
   | 'model3d'
   | 'pointLight'
   | 'character3d'
@@ -118,7 +120,11 @@ export type VisualPresetId =
   | 'grass_tuft'
   | 'kokiri_signpost'
   | 'forest_lantern_arch'
-  | 'z_target_reticle';
+  | 'z_target_reticle'
+  | 'slash_arc'
+  | 'shockwave_ring'
+  | 'story_beacon'
+  | 'aura_pillar';
 
 export interface Transform {
   x: number;
@@ -170,6 +176,8 @@ export interface Renderable {
   splineRoad?: SplineRoadConfig;
   /** 起伏のある広大ハイトマップ地形設定（terrain3d 用） */
   terrain?: TerrainConfig;
+  /** 16×16 チャンク分割ボクセルワールド設定（voxelWorld 用） */
+  voxelWorld?: VoxelWorldData;
   pixelated?: boolean;
   spriteSheet?: SpriteSheetConfig;
   animationClip?: string;

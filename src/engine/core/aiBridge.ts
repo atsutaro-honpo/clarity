@@ -1,10 +1,29 @@
 import { BGM_PRESET_IDS, type BgmPreset } from '../audio/SoundManager';
 import type { CameraPose } from '../renderer/IRenderer';
+import { autoFixSceneIssues } from './aiAutoFix';
+import {
+  compareSceneCheckpoints,
+  deleteSceneCheckpoint,
+  listSceneCheckpoints,
+  restoreSceneCheckpoint,
+  saveSceneCheckpoint,
+} from './aiCheckpoints';
 import { diffScenes, type SceneDiffReport } from './aiEducation';
 import {
   resolveCharacterPresetOnEntity,
   resolveCharacterPresetOnPatch,
 } from './aiPayload';
+import {
+  evaluatePlayAssertions,
+  parseAxisSchedules,
+  parseInputSchedules,
+  parsePlayAssertions,
+  type PlayAssertion,
+  type PlayAssertionOperator,
+  type PlayAssertionResult,
+} from './aiPlayAssertions';
+import { querySceneEntities } from './aiQuery';
+import { applyScriptPatches } from './aiScriptPatch';
 import { ALL_BEHAVIOR_PACKS, CORE_BEHAVIOR_CATALOG } from './behaviors/catalog';
 import type { BehaviorPackId } from './behaviors/types';
 import { CHARACTER_PRESETS, type CharacterProportions } from './CharacterModel';
@@ -28,7 +47,11 @@ import {
   getSceneSummary,
   validateSceneJSON,
 } from './sceneSchema';
-import { preloadPythonRuntime, validatePythonSafety } from './ScriptRuntime';
+import {
+  diagnosePythonApiUsage,
+  preloadPythonRuntime,
+  validatePythonSafety,
+} from './ScriptRuntime';
 import {
   generateTerrainScatterPoints,
   sampleSceneTerrainHeight,
@@ -105,24 +128,7 @@ export interface AIBridgeToolOptions {
   confirmAction?: (toolName: string, summaryJa: string) => boolean | Promise<boolean>;
 }
 
-export type PlayAssertionOperator = '==' | '!=' | '>' | '>=' | '<' | '<=' | 'contains';
-
-export interface PlayAssertion {
-  label?: string;
-  target: string;
-  op: PlayAssertionOperator;
-  expected: string | number | boolean;
-}
-
-export interface PlayAssertionResult {
-  label: string;
-  target: string;
-  op: PlayAssertionOperator;
-  expected: string | number | boolean;
-  actual: string | number | boolean | null;
-  passed: boolean;
-  message: string;
-}
+export type { PlayAssertion, PlayAssertionOperator, PlayAssertionResult };
 
 export interface AIMcpToolCatalogItem {
   name: string;
@@ -139,10 +145,13 @@ export const AI_MCP_TOOL_CATALOG: readonly AIMcpToolCatalogItem[] = [
   { name: 'validate_scene', label: 'AST・診断', kind: 'read' },
   { name: 'export_scene', label: 'JSON書出', kind: 'read' },
   { name: 'get_entity', label: '個体詳細', kind: 'read' },
+  { name: 'query_entities', label: '空間/依存検索', kind: 'read' },
   { name: 'spawn_entities', label: '一括配置', kind: 'write' },
   { name: 'update_entity', label: '個体更新', kind: 'write' },
   { name: 'delete_entity', label: '削除', kind: 'write' },
   { name: 'set_entity_script', label: 'Python書込', kind: 'write' },
+  { name: 'patch_entity_script', label: 'Python差分', kind: 'write' },
+  { name: 'auto_fix_scene', label: '自動修復', kind: 'write' },
   { name: 'set_variables', label: 'グローバル変数', kind: 'write' },
   { name: 'set_ui_widget', label: 'UI追加/更新', kind: 'write' },
   { name: 'delete_ui_widget', label: 'UI削除', kind: 'write' },
@@ -153,6 +162,7 @@ export const AI_MCP_TOOL_CATALOG: readonly AIMcpToolCatalogItem[] = [
   { name: 'scatter_on_terrain', label: '地形自動配置', kind: 'write' },
   { name: 'set_environment', label: '環境/シェーダー', kind: 'write' },
   { name: 'manage_levels', label: 'ステージ管理', kind: 'write' },
+  { name: 'manage_checkpoints', label: '実験スナップ', kind: 'write' },
   { name: 'apply_batch', label: '一括Undo適用', kind: 'write' },
   { name: 'play_and_inspect', label: '自動プレイ検証', kind: 'run' },
   { name: 'stop_play', label: 'Play終了', kind: 'run' },
@@ -165,6 +175,8 @@ const MUTATING_TOOLS = new Set([
   'update_entity',
   'delete_entity',
   'set_entity_script',
+  'patch_entity_script',
+  'auto_fix_scene',
   'set_variables',
   'set_ui_widget',
   'delete_ui_widget',
@@ -174,12 +186,16 @@ const MUTATING_TOOLS = new Set([
   'load_world_preset',
   'scatter_on_terrain',
   'manage_levels',
+  'manage_checkpoints',
   'apply_batch',
   'undo_last_action',
 ]);
 
 function isMutatingToolCall(name: string, args: Record<string, unknown> = {}): boolean {
   if (name === 'manage_levels' && args.action === 'list') {
+    return false;
+  }
+  if (name === 'manage_checkpoints' && (args.action === 'list' || args.action === 'compare')) {
     return false;
   }
   return MUTATING_TOOLS.has(name);
@@ -198,6 +214,8 @@ const BATCH_OP_TO_TOOL: Record<string, string> = {
   delete_entity: 'delete_entity',
   set_script: 'set_entity_script',
   set_entity_script: 'set_entity_script',
+  patch_script: 'patch_entity_script',
+  patch_entity_script: 'patch_entity_script',
   set_variables: 'set_variables',
   set_ui: 'set_ui_widget',
   set_ui_widget: 'set_ui_widget',
@@ -233,19 +251,6 @@ const ALLOWED_VISUAL_KEYS = new Set([
   'waveScale',
   'fresnelScale',
 ]);
-
-interface InputKeySchedule {
-  key: string;
-  startFrame: number;
-  endFrame: number;
-}
-
-interface InputAxisSchedule {
-  name: string;
-  value: number;
-  startFrame: number;
-  endFrame: number;
-}
 
 interface EntityKinematicsSnapshot {
   pos: [number, number, number];
@@ -436,279 +441,6 @@ function parseVisualsPatch(raw: unknown): { patch?: VisualsPatch; error?: string
     }
   }
   return { patch };
-}
-
-function parseInputSchedules(
-  raw: unknown,
-  frames: number
-): { schedules: InputKeySchedule[]; error?: string } {
-  if (raw === undefined || raw === null) return { schedules: [] };
-  if (!Array.isArray(raw)) {
-    return { schedules: [], error: 'inputs は配列で指定してください。' };
-  }
-  const schedules: InputKeySchedule[] = [];
-  for (let i = 0; i < raw.length; i++) {
-    const item = raw[i];
-    if (!item || typeof item !== 'object' || Array.isArray(item)) {
-      return { schedules: [], error: `inputs[${i}] はオブジェクトで指定してください。` };
-    }
-    const obj = item as Record<string, unknown>;
-    const key = typeof obj.key === 'string' ? obj.key.trim() : '';
-    if (!key) {
-      return { schedules: [], error: `inputs[${i}].key は空でない文字列で指定してください。` };
-    }
-    const startRaw = obj.startFrame === undefined ? 0 : Number(obj.startFrame);
-    const endRaw = obj.endFrame === undefined ? frames : Number(obj.endFrame);
-    if (!Number.isFinite(startRaw) || !Number.isFinite(endRaw)) {
-      return { schedules: [], error: `inputs[${i}] の startFrame / endFrame は有限数値で指定してください。` };
-    }
-    const startFrame = Math.max(0, Math.min(frames, Math.floor(startRaw)));
-    const endFrame = Math.max(startFrame, Math.min(frames, Math.floor(endRaw)));
-    schedules.push({ key, startFrame, endFrame });
-  }
-  return { schedules };
-}
-
-function parseAxisSchedules(
-  raw: unknown,
-  frames: number
-): { schedules: InputAxisSchedule[]; error?: string } {
-  if (raw === undefined || raw === null) return { schedules: [] };
-  if (!Array.isArray(raw)) {
-    return { schedules: [], error: 'axes は配列で指定してください。' };
-  }
-  const schedules: InputAxisSchedule[] = [];
-  for (let i = 0; i < raw.length; i++) {
-    const item = raw[i];
-    if (!item || typeof item !== 'object' || Array.isArray(item)) {
-      return { schedules: [], error: `axes[${i}] はオブジェクトで指定してください。` };
-    }
-    const obj = item as Record<string, unknown>;
-    const name = typeof obj.name === 'string' ? obj.name.trim() : '';
-    if (!name) {
-      return { schedules: [], error: `axes[${i}].name は空でない文字列で指定してください。` };
-    }
-    if (typeof obj.value !== 'number' || !Number.isFinite(obj.value)) {
-      return { schedules: [], error: `axes[${i}].value は有限数値で指定してください。` };
-    }
-    const startRaw = obj.startFrame === undefined ? 0 : Number(obj.startFrame);
-    const endRaw = obj.endFrame === undefined ? frames : Number(obj.endFrame);
-    if (!Number.isFinite(startRaw) || !Number.isFinite(endRaw)) {
-      return { schedules: [], error: `axes[${i}] の startFrame / endFrame は有限数値で指定してください。` };
-    }
-    const startFrame = Math.max(0, Math.min(frames, Math.floor(startRaw)));
-    const endFrame = Math.max(startFrame, Math.min(frames, Math.floor(endRaw)));
-    schedules.push({
-      name,
-      value: Math.max(-1, Math.min(1, obj.value)),
-      startFrame,
-      endFrame,
-    });
-  }
-  return { schedules };
-}
-
-const VALID_ASSERTION_OPS = new Set<PlayAssertionOperator>([
-  '==',
-  '!=',
-  '>',
-  '>=',
-  '<',
-  '<=',
-  'contains',
-]);
-
-function parsePlayAssertions(raw: unknown): { assertions: PlayAssertion[]; error?: string } {
-  if (raw === undefined || raw === null) return { assertions: [] };
-  if (!Array.isArray(raw)) {
-    return { assertions: [], error: 'assertions は配列で指定してください。' };
-  }
-  if (raw.length > 30) {
-    return { assertions: [], error: 'assertions は最大 30 件までです。' };
-  }
-  const assertions: PlayAssertion[] = [];
-  for (let i = 0; i < raw.length; i++) {
-    const item = raw[i];
-    if (!item || typeof item !== 'object' || Array.isArray(item)) {
-      return { assertions: [], error: `assertions[${i}] はオブジェクトで指定してください。` };
-    }
-    const obj = item as Record<string, unknown>;
-    const target = typeof obj.target === 'string' ? obj.target.trim() : '';
-    if (!target) {
-      return { assertions: [], error: `assertions[${i}].target は空でない文字列で指定してください。` };
-    }
-    const op = typeof obj.op === 'string' ? (obj.op.trim() as PlayAssertionOperator) : ('' as PlayAssertionOperator);
-    if (!VALID_ASSERTION_OPS.has(op)) {
-      return {
-        assertions: [],
-        error: `assertions[${i}].op は ==, !=, >, >=, <, <=, contains のいずれかで指定してください。`,
-      };
-    }
-    const expected = obj.expected;
-    if (
-      typeof expected !== 'string' &&
-      typeof expected !== 'boolean' &&
-      !(typeof expected === 'number' && Number.isFinite(expected))
-    ) {
-      return {
-        assertions: [],
-        error: `assertions[${i}].expected は string / boolean / 有限 number で指定してください。`,
-      };
-    }
-    const label = typeof obj.label === 'string' && obj.label.trim() ? obj.label.trim() : undefined;
-    assertions.push({ label, target, op, expected });
-  }
-  return { assertions };
-}
-
-function compareAssertionValue(
-  actual: string | number | boolean | null,
-  op: PlayAssertionOperator,
-  expected: string | number | boolean
-): boolean {
-  if (actual === null) {
-    return op === '!=' ? true : false;
-  }
-  switch (op) {
-    case '==':
-      return actual === expected;
-    case '!=':
-      return actual !== expected;
-    case '>':
-      return typeof actual === 'number' && typeof expected === 'number' && actual > expected;
-    case '>=':
-      return typeof actual === 'number' && typeof expected === 'number' && actual >= expected;
-    case '<':
-      return typeof actual === 'number' && typeof expected === 'number' && actual < expected;
-    case '<=':
-      return typeof actual === 'number' && typeof expected === 'number' && actual <= expected;
-    case 'contains':
-      return String(actual).includes(String(expected));
-  }
-}
-
-function evaluatePlayAssertions(
-  assertions: readonly PlayAssertion[],
-  ctx: {
-    engine: GameEngine;
-    hud: { phase: string; score: number; timeLeft: number; message: string };
-    variables: Record<string, unknown>;
-    entityStates: ReadonlyArray<{
-      id: string;
-      removed: boolean;
-      after: EntityKinematicsSnapshot | null;
-      deltaPos: [number, number, number] | null;
-    }>;
-    collisionSummary: ReadonlyArray<{
-      aId: string;
-      aTag: string;
-      bId: string;
-      bTag: string;
-    }>;
-    scriptErrorCount: number;
-  }
-): { passed: boolean; results: PlayAssertionResult[] } {
-  const stateById = new Map(ctx.entityStates.map((s) => [s.id, s]));
-  const results: PlayAssertionResult[] = [];
-
-  for (const a of assertions) {
-    const t = a.target;
-    let actual: string | number | boolean | null = null;
-
-    if (t === 'score' || t === 'hud.score') {
-      actual = ctx.hud.score;
-    } else if (t === 'hud.phase') {
-      actual = ctx.hud.phase;
-    } else if (t === 'hud.timeLeft') {
-      actual = round3(ctx.hud.timeLeft);
-    } else if (t === 'hud.message') {
-      actual = ctx.hud.message;
-    } else if (t === 'scriptErrors') {
-      actual = ctx.scriptErrorCount;
-    } else if (t.startsWith('var.')) {
-      const varName = t.slice(4);
-      const rawVal = ctx.variables[varName];
-      if (typeof rawVal === 'string' || typeof rawVal === 'number' || typeof rawVal === 'boolean') {
-        actual = rawVal;
-      }
-    } else if (t.startsWith('collision.')) {
-      const pair = t.slice('collision.'.length);
-      const sepIdx = pair.indexOf(':');
-      if (sepIdx > 0) {
-        const keyA = pair.slice(0, sepIdx);
-        const keyB = pair.slice(sepIdx + 1);
-        actual = ctx.collisionSummary.some(
-          (c) =>
-            ((c.aId === keyA || c.aTag === keyA) && (c.bId === keyB || c.bTag === keyB)) ||
-            ((c.aId === keyB || c.aTag === keyB) && (c.bId === keyA || c.bTag === keyA))
-        );
-      } else {
-        actual = false;
-      }
-    } else if (t.startsWith('entity.')) {
-      const rest = t.slice('entity.'.length);
-      const lastDot = rest.lastIndexOf('.');
-      if (lastDot > 0) {
-        const entityId = rest.slice(0, lastDot);
-        const prop = rest.slice(lastDot + 1);
-        const tracked = stateById.get(entityId);
-        const live = ctx.engine.scene.get(entityId);
-        if (prop === 'exists') {
-          actual = Boolean(live) && !tracked?.removed;
-        } else if (prop === 'removed') {
-          actual = Boolean(tracked?.removed || !live);
-        } else if (prop === 'x') {
-          actual = tracked?.after ? tracked.after.pos[0] : live ? round3(live.transform.x) : null;
-        } else if (prop === 'y') {
-          actual = tracked?.after ? tracked.after.pos[1] : live ? round3(live.transform.y) : null;
-        } else if (prop === 'z') {
-          actual = tracked?.after ? tracked.after.pos[2] : live ? round3(live.transform.z) : null;
-        } else if (prop === 'vx') {
-          actual = tracked?.after ? tracked.after.vel[0] : live ? round3(live.vx) : null;
-        } else if (prop === 'vy') {
-          actual = tracked?.after ? tracked.after.vel[1] : live ? round3(live.vy) : null;
-        } else if (prop === 'vz') {
-          actual = tracked?.after ? tracked.after.vel[2] : live ? round3(live.vz) : null;
-        } else if (prop === 'grounded') {
-          actual = tracked?.after ? tracked.after.grounded : live ? Boolean(live.grounded) : null;
-        } else if (prop === 'deltaX') {
-          actual = tracked?.deltaPos ? tracked.deltaPos[0] : null;
-        } else if (prop === 'deltaY') {
-          actual = tracked?.deltaPos ? tracked.deltaPos[1] : null;
-        } else if (prop === 'deltaZ') {
-          actual = tracked?.deltaPos ? tracked.deltaPos[2] : null;
-        } else if (prop === 'distanceMoved') {
-          actual = tracked?.deltaPos
-            ? round3(Math.hypot(tracked.deltaPos[0], tracked.deltaPos[1], tracked.deltaPos[2]))
-            : null;
-        } else if (prop === 'hp' || prop === 'shield') {
-          const health = live?.components?.health as { hp?: unknown; shield?: unknown } | undefined;
-          const hv = prop === 'hp' ? health?.hp : health?.shield;
-          actual = typeof hv === 'number' && Number.isFinite(hv) ? round3(hv) : null;
-        }
-      }
-    }
-
-    const passed = compareAssertionValue(actual, a.op, a.expected);
-    const label = a.label ?? `${a.target} ${a.op} ${String(a.expected)}`;
-    const message = passed
-      ? `${label} (actual=${String(actual)})`
-      : `${label} に失敗: actual=${String(actual)}, expected ${a.op} ${String(a.expected)}`;
-    results.push({
-      label,
-      target: a.target,
-      op: a.op,
-      expected: a.expected,
-      actual,
-      passed,
-      message,
-    });
-  }
-
-  return {
-    passed: results.every((r) => r.passed),
-    results,
-  };
 }
 
 export function isLocalhostWebSocketUrl(rawUrl: string): boolean {
@@ -1173,6 +905,95 @@ export async function executeAIBridgeTool(
         code: args.code,
       });
       return { ok: true, data: { entityId: id, safety } };
+    }
+
+    case 'patch_entity_script': {
+      const id = typeof args.id === 'string' ? args.id.trim() : '';
+      const entity = id ? engine.scene.get(id) : undefined;
+      if (!entity) {
+        return { ok: false, error: `対象 Entity が見つかりません: "${id}"` };
+      }
+      const existingScript = entity.components?.script as
+        | { enabled?: unknown; code?: unknown }
+        | undefined;
+      const originalCode =
+        typeof existingScript?.code === 'string' ? existingScript.code : '';
+      const patchRes = applyScriptPatches(originalCode, args.edits);
+      if (!patchRes.ok) {
+        return {
+          ok: false,
+          error: `スクリプトパッチ適用失敗: ${patchRes.error}`,
+          data: { failedIndex: patchRes.failedIndex },
+        };
+      }
+
+      const shouldValidate = args.autoValidate !== false;
+      await preloadPythonRuntime();
+      const safety = validatePythonSafety(patchRes.code);
+      if (shouldValidate && !safety.safe) {
+        const first = safety.issues[0];
+        const teacher = explainPythonError(first?.message, first?.line);
+        return {
+          ok: false,
+          error: `パッチ後の Python 安全/構文エラー: ${safety.issues.map((i) => `${i.line ? `L${i.line} ` : ''}${i.message}`).join('; ')}`,
+          data: {
+            issues: safety.issues,
+            teacherAdvice: teacher,
+            diffSummary: patchRes.diffSummary,
+          },
+        };
+      }
+
+      const apiDiagnostics = diagnosePythonApiUsage(patchRes.code);
+      const nextEnabled =
+        args.enabled !== undefined
+          ? Boolean(args.enabled)
+          : existingScript?.enabled !== false;
+      engine.setEntityComponent(id, 'script', {
+        enabled: nextEnabled,
+        language: 'python',
+        code: patchRes.code,
+      });
+      return {
+        ok: true,
+        data: {
+          entityId: id,
+          appliedEdits: patchRes.appliedEdits,
+          diffSummary: patchRes.diffSummary,
+          safety,
+          apiDiagnostics,
+        },
+      };
+    }
+
+    case 'auto_fix_scene': {
+      const dryRun = args.dryRun === true;
+      const fixRes = autoFixSceneIssues(engine.scene, {
+        fixPythonApi: args.fixPythonApi !== false,
+        fixStaticFloors: args.fixStaticFloors !== false,
+        fixTerrainBuried: args.fixTerrainBuried !== false,
+        snapFloating: args.snapFloating === true,
+        fixPresetTypos: args.fixPresetTypos !== false,
+        fixInvalidTransforms: args.fixInvalidTransforms !== false,
+      });
+      if (!dryRun && fixRes.fixed) {
+        await engine.runAtomicBatch(() => {
+          engine.scene.fromJSON(fixRes.scene);
+        });
+      }
+      return {
+        ok: true,
+        data: {
+          dryRun,
+          fixed: fixRes.fixed,
+          applied: !dryRun && fixRes.fixed,
+          changeCount: fixRes.changes.length,
+          changes: fixRes.changes,
+          unfixedHints: fixRes.unfixedHints,
+          summaryJa: fixRes.summaryJa,
+          ...(includeSummary ? { summary: getSceneSummary(engine.scene) } : {}),
+        },
+      };
     }
 
     case 'set_variables': {
@@ -1676,6 +1497,92 @@ export async function executeAIBridgeTool(
           ...(includeSummary ? { summary: getSceneSummary(engine.scene) } : {}),
         },
       };
+    }
+
+    case 'query_entities': {
+      let near: { x: number; y?: number; z: number; radius: number } | undefined;
+      if (args.near !== undefined && args.near !== null) {
+        if (typeof args.near !== 'object' || Array.isArray(args.near)) {
+          return { ok: false, error: 'near は { x, z, radius, y? } オブジェクトで指定してください。' };
+        }
+        const nObj = args.near as Record<string, unknown>;
+        const x = Number(nObj.x);
+        const z = Number(nObj.z);
+        const radius = Number(nObj.radius);
+        if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(radius) || radius < 0) {
+          return { ok: false, error: 'near.x / near.z は有限数値、near.radius は 0 以上の有限数値で指定してください。' };
+        }
+        const y = nObj.y !== undefined && nObj.y !== null ? Number(nObj.y) : undefined;
+        near = { x, z, radius, ...(y !== undefined && Number.isFinite(y) ? { y } : {}) };
+      }
+
+      const result = querySceneEntities(engine.scene, {
+        near,
+        tag: typeof args.tag === 'string' ? args.tag : undefined,
+        nameContains: typeof args.nameContains === 'string' ? args.nameContains : undefined,
+        component: typeof args.component === 'string' ? args.component : undefined,
+        renderableType: typeof args.renderableType === 'string' ? args.renderableType : undefined,
+        hasScript: typeof args.hasScript === 'boolean' ? args.hasScript : undefined,
+        referencesVariable:
+          typeof args.referencesVariable === 'string' ? args.referencesVariable : undefined,
+        referencesEntityId:
+          typeof args.referencesEntityId === 'string' ? args.referencesEntityId : undefined,
+        includeScriptCode: Boolean(args.includeScriptCode),
+        includeDependencies: args.includeDependencies !== false,
+        limit: typeof args.limit === 'number' && Number.isFinite(args.limit) ? args.limit : undefined,
+      });
+      return { ok: true, data: result };
+    }
+
+    case 'manage_checkpoints': {
+      const action = typeof args.action === 'string' ? args.action.trim() : '';
+      switch (action) {
+        case 'list': {
+          return {
+            ok: true,
+            data: { action: 'list', checkpoints: listSceneCheckpoints(engine) },
+          };
+        }
+        case 'save': {
+          const name = typeof args.name === 'string' ? args.name : '';
+          const note = typeof args.note === 'string' ? args.note : undefined;
+          const res = saveSceneCheckpoint(engine, name, note);
+          if (!res.ok) return { ok: false, error: res.error };
+          return { ok: true, data: { action: 'save', ...res } };
+        }
+        case 'restore': {
+          const name = typeof args.name === 'string' ? args.name : '';
+          const res = await restoreSceneCheckpoint(engine, name);
+          if (!res.ok) return { ok: false, error: res.error };
+          return {
+            ok: true,
+            data: {
+              action: 'restore',
+              checkpoint: res.checkpoint,
+              entityCount: engine.scene.getAll().length,
+              ...(includeSummary ? { summary: getSceneSummary(engine.scene) } : {}),
+            },
+          };
+        }
+        case 'delete': {
+          const name = typeof args.name === 'string' ? args.name : '';
+          const res = deleteSceneCheckpoint(engine, name);
+          if (!res.ok) return { ok: false, error: res.error };
+          return { ok: true, data: { action: 'delete', ...res } };
+        }
+        case 'compare': {
+          const from = typeof args.from === 'string' ? args.from : '';
+          const to = typeof args.to === 'string' ? args.to : undefined;
+          const res = compareSceneCheckpoints(engine, from, to);
+          if (!res.ok) return { ok: false, error: res.error };
+          return { ok: true, data: { action: 'compare', ...res.comparison } };
+        }
+        default:
+          return {
+            ok: false,
+            error: `manage_checkpoints の action が不正です: "${action}" (list / save / restore / delete / compare)`,
+          };
+      }
     }
 
     case 'manage_levels': {

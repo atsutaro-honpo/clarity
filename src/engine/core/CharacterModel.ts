@@ -9,6 +9,9 @@ export type CharacterFaceStyle =
   | 'cute'
   | 'anime_sparkle'
   | 'anime_pout'
+  | 'surprised'
+  | 'angry'
+  | 'sad'
   | 'visor'
   | 'cyclops'
   | 'cat'
@@ -29,6 +32,8 @@ export type CharacterHatStyle =
 export type CharacterAccessoryStyle =
   | 'none'
   | 'cape'
+  | 'hero_cape_sword'
+  | 'royal_scarf'
   | 'backpack'
   | 'sword'
   | 'sword_shield'
@@ -80,6 +85,7 @@ export interface CharacterRig {
   leftLegPivot: THREE.Group;
   rightLegPivot: THREE.Group;
   capePivot?: THREE.Group;
+  capeLowerPivot?: THREE.Group;
   leftWingPivot?: THREE.Group;
   rightWingPivot?: THREE.Group;
   tailPivot?: THREE.Group;
@@ -676,9 +682,9 @@ export function createRandomCharacterAppearance(): CharacterAppearance {
   const pants = ['#1e293b', '#334155', '#1e3a8a', '#7c2d12', '#3f6212', '#4c1d95'];
   const accents = ['#facc15', '#38bdf8', '#f472b6', '#4ade80', '#fb923c', '#f8fafc'];
   const hairs = ['#451a03', '#111827', '#eab308', '#dc2626', '#f8fafc', '#0284c7'];
-  const faces: CharacterFaceStyle[] = ['smile', 'determined', 'cute', 'anime_sparkle', 'anime_pout', 'visor', 'cyclops', 'cat'];
+  const faces: CharacterFaceStyle[] = ['smile', 'determined', 'cute', 'anime_sparkle', 'anime_pout', 'surprised', 'angry', 'sad', 'visor', 'cyclops', 'cat'];
   const hats: CharacterHatStyle[] = ['none', 'halo', 'cap', 'helmet', 'crown', 'ears', 'antenna', 'wizard'];
-  const accs: CharacterAccessoryStyle[] = ['none', 'cape', 'backpack', 'sword', 'wings'];
+  const accs: CharacterAccessoryStyle[] = ['none', 'cape', 'hero_cape_sword', 'royal_scarf', 'backpack', 'sword', 'wings'];
   const pick = <T,>(arr: readonly T[]): T => arr[Math.floor(Math.random() * arr.length)];
   const r = Math.random();
   const proportions: CharacterProportions = r < 0.4 ? 'anime' : r < 0.7 ? 'heroic' : 'blocky';
@@ -987,6 +993,89 @@ function createCharacterFaceTexture(appearance: CharacterAppearance): THREE.Text
       ctx.beginPath();
       ctx.moveTo(98, 184);
       ctx.quadraticCurveTo(128, 174, 158, 184);
+      ctx.stroke();
+    } else if (appearance.faceStyle === 'surprised') {
+      // 大きく見開いた強調ハイライト＆驚きの丸口
+      ctx.fillStyle = 'rgba(251,113,133,0.3)';
+      ctx.beginPath();
+      ctx.ellipse(46, 154, 16, 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(210, 154, 16, 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = appearance.hairColor;
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.moveTo(48, 70);
+      ctx.quadraticCurveTo(76, 52, 104, 68);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(208, 70);
+      ctx.quadraticCurveTo(180, 52, 152, 68);
+      ctx.stroke();
+
+      ctx.fillStyle = '#e11d48';
+      ctx.beginPath();
+      ctx.ellipse(128, 184, 14, 19, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#261d2e';
+      ctx.lineWidth = 4.5;
+      ctx.stroke();
+    } else if (appearance.faceStyle === 'angry') {
+      // 鋭く吊り上がった怒り眉＆食いしばり口
+      ctx.strokeStyle = appearance.hairColor;
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.moveTo(40, 64);
+      ctx.lineTo(108, 96);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(216, 64);
+      ctx.lineTo(148, 96);
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(96, 174);
+      ctx.lineTo(160, 174);
+      ctx.lineTo(154, 194);
+      ctx.lineTo(102, 194);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#261d2e';
+      ctx.lineWidth = 5;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(100, 184);
+      ctx.lineTo(156, 184);
+      ctx.stroke();
+    } else if (appearance.faceStyle === 'sad') {
+      // 垂れ眉＆潤んだ瞳の雫＋小さな哀しみ口
+      ctx.fillStyle = 'rgba(125,211,252,0.75)';
+      ctx.beginPath();
+      ctx.ellipse(60, 144, 7, 11, -0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(196, 144, 7, 11, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = appearance.hairColor;
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.moveTo(46, 94);
+      ctx.quadraticCurveTo(76, 82, 108, 72);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(210, 94);
+      ctx.quadraticCurveTo(180, 82, 148, 72);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 6.5;
+      ctx.beginPath();
+      ctx.moveTo(102, 190);
+      ctx.quadraticCurveTo(128, 174, 154, 190);
       ctx.stroke();
     } else if (appearance.faceStyle === 'cute' || appearance.faceStyle === 'anime_sparkle') {
       // ふんわりアニメチーク
@@ -3223,7 +3312,10 @@ export function buildCharacterRig(
     );
     forearm.position.y = -armLen * 0.56;
     pivot.add(shoulder, sleeve, forearm, hand);
-    const isHeroOfTime = a.hatStyle === 'hero_cap' || a.accessory === 'sword_shield';
+    const isHeroOfTime =
+      a.hatStyle === 'hero_cap' ||
+      a.accessory === 'sword_shield' ||
+      a.accessory === 'hero_cape_sword';
     if (isHeroOfTime) {
       // Classic Hylian Hero cream undershirt sleeve + warm brown leather gauntlet bracer!
       const leatherBracerMat = makeMat(a.shoeColor || '#78350f', { roughness: 0.72, metalness: 0.08 });
@@ -3380,32 +3472,83 @@ export function buildCharacterRig(
   const leftLegPivot = createLeg(-1);
   const rightLegPivot = createLeg(1);
 
-  // 装備／アクセサリー（丸みのある滑らかなパーツ）
+  // 装備／アクセサリー（丸みのある滑らかなパーツ＋2段揺れマント＆王家スカーフ）
   let capePivot: THREE.Group | undefined;
+  let capeLowerPivot: THREE.Group | undefined;
   let leftWingPivot: THREE.Group | undefined;
   let rightWingPivot: THREE.Group | undefined;
 
-  if (a.accessory === 'cape') {
+  const buildArticulatedCape = (): void => {
     capePivot = new THREE.Group();
     capePivot.position.set(0, neckY - 0.06, -torsoD * 0.46);
-    const capeH = torsoH + legLen * 0.42;
-    const capeMesh = new THREE.Mesh(
-      new RoundedBoxGeometry(torsoW * 0.96, capeH, 0.065, 3, 0.03),
+    const upperH = (torsoH + legLen * 0.42) * 0.56;
+    const lowerH = (torsoH + legLen * 0.42) * 0.52;
+    const upperCape = new THREE.Mesh(
+      new RoundedBoxGeometry(torsoW * 0.96, upperH, 0.065, 3, 0.03),
       accentMat
     );
-    capeMesh.position.set(0, -capeH * 0.5, -0.02);
-    capePivot.add(capeMesh);
+    upperCape.position.set(0, -upperH * 0.5, -0.02);
+    capePivot.add(upperCape);
+
+    capeLowerPivot = new THREE.Group();
+    capeLowerPivot.position.set(0, -upperH + 0.03, -0.02);
+    const lowerCape = new THREE.Mesh(
+      new RoundedBoxGeometry(torsoW * 1.12, lowerH, 0.055, 3, 0.028),
+      accentMat
+    );
+    lowerCape.position.set(0, -lowerH * 0.5, 0);
+    capeLowerPivot.add(lowerCape);
+    capePivot.add(capeLowerPivot);
+
     // マント留め金具（左右ツインクラスプ）
     const claspMat = makeMat('#f8fafc', { metalness: 0.78, roughness: 0.22 });
     for (const side of [-1, 1] as const) {
       const clasp = new THREE.Mesh(
-        new THREE.SphereGeometry(0.045, 10, 8),
+        new THREE.SphereGeometry(0.048, 10, 8),
         claspMat
       );
       clasp.scale.set(1.1, 0.85, 0.65);
       clasp.position.set(side * torsoW * 0.34, 0.01, 0.03);
       capePivot.add(clasp);
     }
+    bodyGroup.add(capePivot);
+  };
+
+  if (a.accessory === 'cape') {
+    buildArticulatedCape();
+  } else if (a.accessory === 'royal_scarf') {
+    // 首周りの厚手カラー＋後ろで2本に分かれてたなびく王家スカーフ
+    const collarRing = new THREE.Mesh(
+      new THREE.TorusGeometry(torsoW * 0.36, 0.085, 10, 20),
+      accentMat
+    );
+    collarRing.rotation.x = Math.PI * 0.5;
+    collarRing.position.set(0, neckY - 0.03, 0);
+    bodyGroup.add(collarRing);
+
+    capePivot = new THREE.Group();
+    capePivot.position.set(0, neckY - 0.05, -torsoD * 0.44);
+    for (const side of [-1, 1] as const) {
+      const tailUpper = new THREE.Mesh(
+        new RoundedBoxGeometry(0.18, 0.48, 0.045, 2, 0.018),
+        accentMat
+      );
+      tailUpper.position.set(side * 0.14, -0.22, -0.02);
+      tailUpper.rotation.z = side * 0.16;
+      capePivot.add(tailUpper);
+    }
+    capeLowerPivot = new THREE.Group();
+    capeLowerPivot.position.set(0, -0.44, -0.02);
+    for (const side of [-1, 1] as const) {
+      const tailLower = new THREE.Mesh(
+        new RoundedBoxGeometry(0.16, 0.46, 0.038, 2, 0.016),
+        accentMat
+      );
+      tailLower.position.set(side * 0.21, -0.22, 0);
+      tailLower.rotation.z = side * 0.24;
+      capeLowerPivot.add(tailLower);
+    }
+    capePivot.add(capeLowerPivot);
     bodyGroup.add(capePivot);
   } else if (a.accessory === 'backpack') {
     const gearMat = makeMat('#334155', { roughness: 0.42, metalness: 0.45 });
@@ -3461,7 +3604,10 @@ export function buildCharacterRig(
     blade.scale.set(0.65, 1, 1.35);
     blade.position.set(0, -armLen * 0.84, 0.64);
     rightArmPivot.add(hilt, guard, blade);
-  } else if (a.accessory === 'sword_shield') {
+  } else if (a.accessory === 'sword_shield' || a.accessory === 'hero_cape_sword') {
+    if (a.accessory === 'hero_cape_sword') {
+      buildArticulatedCape();
+    }
     // Master / Hero Sword in right hand (royal-blue winged crossguard + polished steel blade)
     const swordGuardMat = makeMat('#1d4ed8', { metalness: 0.62, roughness: 0.28 });
     const swordGemMat = makeMat('#facc15', { emissive: '#eab308', emissiveIntensity: 0.45, metalness: 0.75, roughness: 0.2 });
@@ -3602,6 +3748,7 @@ export function buildCharacterRig(
   mergeDirectMeshesByMaterial(leftLegPivot);
   mergeDirectMeshesByMaterial(rightLegPivot);
   if (capePivot) mergeDirectMeshesByMaterial(capePivot);
+  if (capeLowerPivot) mergeDirectMeshesByMaterial(capeLowerPivot);
 
   tagMesh(root, entityId, castShadow, receiveShadow);
 
@@ -3614,6 +3761,7 @@ export function buildCharacterRig(
     leftLegPivot,
     rightLegPivot,
     capePivot,
+    capeLowerPivot,
     leftWingPivot,
     rightWingPivot,
     baseBodyY,
@@ -3661,6 +3809,9 @@ export function animateCharacterRig(
     if (rig.capePivot) {
       rig.capePivot.rotation.x = 0.86 + Math.sin(time * 8) * 0.1;
     }
+    if (rig.capeLowerPivot) {
+      rig.capeLowerPivot.rotation.x = 0.28 + Math.sin(time * 10 - 0.7) * 0.16;
+    }
     if (rig.leftWingPivot && rig.rightWingPivot) {
       const flap = Math.sin(time * 12) * 0.35;
       rig.leftWingPivot.rotation.y = 0.3 + flap;
@@ -3695,6 +3846,7 @@ export function animateCharacterRig(
     rig.bodyGroup.rotation.x = 0.08;
     rig.headPivot.rotation.x = -0.05;
     if (rig.capePivot) rig.capePivot.rotation.x = 0.72;
+    if (rig.capeLowerPivot) rig.capeLowerPivot.rotation.x = 0.24 + Math.sin(time * 11) * 0.14;
     if (rig.leftWingPivot && rig.rightWingPivot) {
       const flap = Math.sin(time * 16) * 0.45;
       rig.leftWingPivot.rotation.y = 0.35 + flap;
@@ -3726,6 +3878,10 @@ export function animateCharacterRig(
     if (rig.capePivot) {
       rig.capePivot.rotation.x = (isRun ? 0.62 : 0.34) + Math.sin(phase * 1.4) * 0.09;
     }
+    if (rig.capeLowerPivot) {
+      rig.capeLowerPivot.rotation.x =
+        (isRun ? 0.28 : 0.12) + Math.sin(phase * 1.4 - 0.8) * (isRun ? 0.18 : 0.1);
+    }
     if (rig.leftWingPivot && rig.rightWingPivot) {
       const flap = Math.sin(time * (isRun ? 14 : 9)) * 0.28;
       rig.leftWingPivot.rotation.y = 0.25 + flap;
@@ -3747,6 +3903,9 @@ export function animateCharacterRig(
     rig.headPivot.rotation.x = breath * 0.025;
     if (rig.capePivot) {
       rig.capePivot.rotation.x = 0.08 + Math.sin(time * 2) * 0.03;
+    }
+    if (rig.capeLowerPivot) {
+      rig.capeLowerPivot.rotation.x = 0.04 + Math.sin(time * 2 - 0.6) * 0.05;
     }
     if (rig.leftWingPivot && rig.rightWingPivot) {
       const flap = Math.sin(time * 3.5) * 0.12;

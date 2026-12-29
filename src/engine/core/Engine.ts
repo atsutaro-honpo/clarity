@@ -34,6 +34,10 @@ import { ThreeRenderer } from '../renderer/ThreeRenderer';
 import type { SkyShaderLabParams } from '../renderer/SkyDome';
 import type { WaterShaderLabParams } from '../renderer/WaterShader';
 import {
+  getOrCreateVoxelChunkWorld,
+  syncVoxelWorldEditsToEntity,
+} from '../packs/voxel/VoxelWorldRegistry';
+import {
   VOXEL_BLOCK_META,
   type VoxelBlockPreset,
 } from '../renderer/VoxelTextures';
@@ -65,6 +69,14 @@ import type {
   HudState,
   IGameLogic,
 } from './GameContext';
+import {
+  ACHIEVEMENT_TOAST_VAR_KEY,
+  DIALOGUE_VAR_KEY,
+  RESULT_VAR_KEY,
+  buildAchievementToastPayload,
+  buildDialoguePayload,
+  buildResultPayload,
+} from './gameFoundation';
 import { HistoryManager, type HistoryState } from './HistoryManager';
 import { InputManager } from './InputManager';
 import {
@@ -328,6 +340,17 @@ export class GameEngine {
       },
       getTerrainHeight: (x, z, terrainEntityId) =>
         sampleSceneTerrainHeight(this.scene.getAll(), x, z, terrainEntityId)?.y ?? null,
+      showDialogue: (lines, options) => {
+        const json = buildDialoguePayload(lines, options);
+        if (json) this.setVariable(DIALOGUE_VAR_KEY, json);
+      },
+      clearDialogue: () => this.setVariable(DIALOGUE_VAR_KEY, ''),
+      setResult: (payload) => this.setVariable(RESULT_VAR_KEY, buildResultPayload(payload)),
+      unlockAchievement: (achievement, gameId) =>
+        this.setVariable(
+          ACHIEVEMENT_TOAST_VAR_KEY,
+          buildAchievementToastPayload(achievement, gameId)
+        ),
       log: (message, level = 'info', source = 'Script', entityId) =>
         this.appendConsoleLog(message, level, source, entityId),
     };
@@ -543,6 +566,54 @@ export class GameEngine {
       ? getComponent<VoxelBuilderBehavior>(builderEntity, 'voxelBuilder')
       : undefined;
     if (!vb) return;
+
+    // voxelWorld チャンクエンティティへの破壊 / 設置（DDA レイキャスト＋差分同期）
+    if (hitEntity.renderable.type === 'voxelWorld') {
+      const world = getOrCreateVoxelChunkWorld(hitEntity);
+      const aimRay = this.renderer.getCameraAimRay?.();
+      if (!world || !aimRay) return;
+      const vHit = world.raycastVoxel(aimRay.origin, aimRay.direction, 9);
+      if (!vHit) return;
+
+      if (payload.action === 'break') {
+        if (!vb.allowBreak) return;
+        if (VOXEL_BLOCK_META[vHit.preset]?.unbreakable) return;
+        if (!world.setBlock(vHit.x, vHit.y, vHit.z, null)) return;
+        syncVoxelWorldEditsToEntity(hitEntity, world);
+        this.sound.playHit();
+        this.particles.emit({
+          x: vHit.x + 0.5,
+          y: vHit.y + 0.5,
+          z: vHit.z + 0.5,
+          color: VOXEL_BLOCK_META[vHit.preset].particleColor,
+          count: 14,
+          speedMax: 5.5,
+          spreadZ: 3,
+        });
+        const prevFire = Number(this.scene.getVariable('weapon_fired_at') ?? 0);
+        this.scene.setVariable('weapon_fired_at', (Number.isFinite(prevFire) ? prevFire : 0) + 1);
+        this.notifySnapshot();
+        return;
+      }
+
+      if (payload.action === 'place' && vb.allowPlace) {
+        if (builderEntity) {
+          const dx = Math.abs(vHit.nx + 0.5 - builderEntity.transform.x);
+          const dy = Math.abs(vHit.ny + 0.5 - builderEntity.transform.y);
+          const dz = Math.abs(vHit.nz + 0.5 - builderEntity.transform.z);
+          if (dx < 0.85 && dy < 1.15 && dz < 0.85) return;
+        }
+        const preset = vb.activeBlock;
+        if (!world.setBlock(vHit.nx, vHit.ny, vHit.nz, preset)) return;
+        syncVoxelWorldEditsToEntity(hitEntity, world);
+        this.sound.playCoin();
+        const prevFire = Number(this.scene.getVariable('weapon_fired_at') ?? 0);
+        this.scene.setVariable('weapon_fired_at', (Number.isFinite(prevFire) ? prevFire : 0) + 1);
+        this.notifySnapshot();
+        return;
+      }
+      return;
+    }
 
     if (payload.action === 'break') {
       if (!vb.allowBreak) return;

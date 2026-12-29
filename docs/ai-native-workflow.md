@@ -2,7 +2,7 @@
 
 Clarity Engine は、外部 AI（MCP クライアント）が **仕様取得 → シーン構築 → 静的診断 → 仮想入力プレイ検証 → 視点キャプチャ → 自己修復** を 1 ループで回せる AI-Native 3D ゲームエンジンです。
 
-## 1. MCP ツール一覧（27 ツール）
+## 1. MCP ツール一覧（31 ツール）
 
 | カテゴリ | ツール | 概要 |
 |---|---|---|
@@ -14,16 +14,20 @@ Clarity Engine は、外部 AI（MCP クライアント）が **仕様取得 →
 | 取得・診断 | `validate_scene` | スキーマ + Python AST 安全検証 + Python API 誤用（dict 属性アクセス・camelCase・未存在 ID/変数）+ 空間/地形めり込み/浮遊/到達可能性診断 |
 | 取得・診断 | `export_scene` | `SceneJSON (version: 2)` をそのまま取得 |
 | 取得・診断 | `get_entity` | 単一 Entity の詳細と Python スクリプト全文 |
+| 取得・診断 | `query_entities` | 空間（`near`）・タグ・コンポーネント・Python 変数/ID 参照検索＋親子/スクリプト/UI 依存グラフ |
 | 取得・診断 | `sample_terrain_height` | シーン内 `terrain3d` ハイトマップ地形から指定座標 `(x, z)` の地表高さ `y` と法線を取得（読み取り専用） |
 | 編集 | `spawn_entities` | `assetId` または Entity 配列（`characterPreset` ショートカット対応）の一括配置 |
 | 編集 | `update_entity` | Transform / Renderable / `characterPreset` / 物理設定の更新（スキーマ検証付き） |
 | 編集 | `delete_entity` | ID / IDs 削除（`includeChildren` 対応） |
 | 編集 | `set_entity_script` | Python 3.14 スクリプト設定（AST 安全・構文検証付き） |
+| 編集 | `patch_entity_script` | Python 3.14 スクリプトの差分パッチ編集（検索置換 / 行範囲・原子的適用・AST 検証・API 診断付き） |
+| 編集 | `auto_fix_scene` | LLM 不要・0ms の決定論的オートフィクス（camelCase API / 無効 Transform / 床 `isStatic` / 地形めり込み / プリセット誤字） |
 | 編集 | `set_variables` | シーンのグローバル変数（UI `bindVariable` 初期値等）を一括設定・削除 |
 | 編集 | `set_ui_widget` / `delete_ui_widget` | HUD・ミニマップ等の追加/更新/削除（スキーマ検証付き） |
 | 編集 | `set_environment` | 空・霧・BGM（全 9 種）・環境光・`visuals`（Bloom / 水面 / 空シェーダー）の設定 |
 | 編集 | `scatter_on_terrain` | `terrain3d` 斜面に沿って木・岩・コイン・任意テンプレートを決定的に自動配置（1 Undo 記録付き） |
 | 編集 | `manage_levels` | 複数ステージの `list` / `add` / `switch` / `rename` / `delete`（`list` は確認不要） |
+| 編集 | `manage_checkpoints` | A/B 実験用の名前付きチェックポイント `save` / `list` / `restore` / `delete` / `compare`（`list` / `compare` は確認不要） |
 | 編集 | `apply_batch` | `clear` / `set_variables` 含む最大 50 操作を 1 Undo 単位・失敗時自動ロールバックでアトミック実行 |
 | 編集 | `clear_scene` | Entity 一括消去（`all: true` で UI/変数/環境も初期化） |
 | 編集 | `load_sample` | 内蔵サンプル（例: `blocka-ocarina`, `blocka-odyssey`, `kart-grand-prix`, `br-battle-royale`）を直接読込 |

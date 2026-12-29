@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  autoFixPythonApiCode,
+  autoFixSceneIssues,
   buildAISelfRepairPrompt,
   buildWebAIBuilderPrompt,
   diagnoseSceneAsync,
@@ -321,6 +323,89 @@ export const AIBuilderTab: React.FC<AIBuilderTabProps> = ({
     } catch {
       return null;
     }
+  };
+
+  /**
+   * 3D→2D 連動ビジュアル QA 向けに、メイン視点に加えて
+   * 斜め俯瞰（Overview）および問題 Entity / プレイヤーのフォーカス視点（Focus）を撮影する。
+   */
+  const captureMultiAngleContext = async (
+    engine: GameEngine
+  ): Promise<{
+    main: string | null;
+    extras: Array<{ label: string; dataUrl: string }>;
+    diagnosticHints: string[];
+  }> => {
+    const main = await captureSceneScreenshot(engine);
+    if (!main) return { main: null, extras: [], diagnosticHints: [] };
+
+    const extras: Array<{ label: string; dataUrl: string }> = [];
+    const diagnosticHints: string[] = [];
+
+    try {
+      const diag = await diagnoseSceneAsync(engine.scene.toJSON(), { checkPythonSafety: false });
+      const all = engine.scene.getAll();
+      let focusTarget = all.find(
+        (e) => e.tag.toLowerCase() === 'player' || Boolean(e.components?.playerControl)
+      );
+
+      for (const d of diag.diagnostics.slice(0, 4)) {
+        const match = d.path.match(/entities\[(\d+)\]/);
+        const ent = match ? engine.scene.toJSON().entities[Number(match[1])] : undefined;
+        if (ent) {
+          diagnosticHints.push(
+            `[${d.code}] ${ent.name} (id=${ent.id}, pos=[${Math.round(ent.transform.x * 10) / 10}, ${Math.round(ent.transform.y * 10) / 10}, ${Math.round(ent.transform.z * 10) / 10}]): ${d.message}`
+          );
+          if (!focusTarget || d.severity === 'warning') {
+            const liveEnt = engine.scene.get(ent.id);
+            if (liveEnt) focusTarget = liveEnt;
+          }
+        } else {
+          diagnosticHints.push(`[${d.code}] ${d.message}`);
+        }
+      }
+
+      const cx = focusTarget ? focusTarget.transform.x : 0;
+      const cy = focusTarget ? focusTarget.transform.y : 1;
+      const cz = focusTarget ? focusTarget.transform.z : 0;
+
+      const overview = engine.captureViewport('image/jpeg', {
+        x: cx + 16,
+        y: cy + 14,
+        z: cz + 18,
+        lookAtX: cx,
+        lookAtY: cy,
+        lookAtZ: cz,
+      });
+      if (overview) {
+        extras.push({ label: '斜め俯瞰（Overview）', dataUrl: overview });
+      }
+
+      if (focusTarget) {
+        const dist = Math.max(
+          5,
+          Math.max(focusTarget.transform.width, focusTarget.transform.height, focusTarget.transform.depth) * 3.2
+        );
+        const focusShot = engine.captureViewport('image/jpeg', {
+          x: cx + dist * 0.7,
+          y: cy + dist * 0.35,
+          z: cz + dist,
+          lookAtX: cx,
+          lookAtY: cy,
+          lookAtZ: cz,
+        });
+        if (focusShot) {
+          extras.push({
+            label: `注目対象フォーカス（${focusTarget.name} / id=${focusTarget.id}）`,
+            dataUrl: focusShot,
+          });
+        }
+      }
+    } catch {
+      // ignore optional multi-angle capture errors
+    }
+
+    return { main, extras, diagnosticHints };
   };
 
   const buildCompactConversationHistory = (turns: readonly AIChatTurn[]): AIByokMessage[] => {
@@ -826,8 +911,9 @@ export const AIBuilderTab: React.FC<AIBuilderTabProps> = ({
     }
   ): Promise<VisualInspectionResult | null> => {
     setStreamStats(null);
-    setByokProgress('📸 ビューポート画像を撮影して AI 視覚チェック中...');
-    const screenshot = await captureSceneScreenshot(engine);
+    setByokProgress('📸 複数アングル画像を撮影して AI 視覚チェック中...');
+    const shotCtx = await captureMultiAngleContext(engine);
+    const screenshot = shotCtx.main;
     if (!screenshot) {
       return null;
     }
@@ -835,6 +921,8 @@ export const AIBuilderTab: React.FC<AIBuilderTabProps> = ({
     const inspection = await inspectViewportScreenshotWithByok({
       config: byokConfig,
       screenshotDataUrl: screenshot,
+      additionalScreenshots: shotCtx.extras,
+      diagnosticHints: shotCtx.diagnosticHints,
       sceneSummary: summaryText,
       goalJa: opts.goalJa,
       signal: opts.signal,
@@ -852,7 +940,12 @@ export const AIBuilderTab: React.FC<AIBuilderTabProps> = ({
       return inspection;
     }
 
-    const repairPrompt = buildVisualRepairPrompt(inspection, summaryText, opts.goalJa);
+    const repairPrompt = buildVisualRepairPrompt(
+      inspection,
+      summaryText,
+      opts.goalJa,
+      shotCtx.diagnosticHints
+    );
     const enablePlaytest = byokConfig.enableRuntimePlaytest !== false;
     const playtestFrames = clampPlaytestFrames(byokConfig.playtestFrames);
     setByokProgress(
@@ -883,11 +976,32 @@ export const AIBuilderTab: React.FC<AIBuilderTabProps> = ({
         }
         let candidateScene: SceneJSON | null;
         let diagnostics: SceneDiagnosticsResult | undefined;
+        let effectivePayload: ParsedAIPayload = extracted.payload;
+        let autoFixSummary: string | undefined;
         if (extracted.payload.kind === 'scene') {
-          candidateScene = extracted.payload.scene;
+          const autoFix = autoFixSceneIssues(extracted.payload.scene);
+          if (autoFix.fixed) {
+            autoFixSummary = autoFix.changes.map((c) => `- ${c.summaryJa}`).join('\n');
+            effectivePayload = { ...extracted.payload, scene: autoFix.scene };
+            setByokProgress(`🛠️ 決定論的オートフィクス ${autoFix.changes.length}件を適用して検証中...`);
+          }
+          candidateScene = autoFix.scene;
           diagnostics = await diagnoseSceneAsync(candidateScene, { checkPythonSafety: true });
         } else {
-          const previewRes = previewBatchOpsOnScene(engine.scene.toJSON(), extracted.payload.ops, {
+          const fixedOps = extracted.payload.ops.map((op) => {
+            if (
+              (op.op === 'set_script' || op.op === 'set_entity_script') &&
+              typeof op.code === 'string'
+            ) {
+              const pyFix = autoFixPythonApiCode(op.code);
+              if (pyFix.changed) {
+                return { ...op, code: pyFix.code };
+              }
+            }
+            return op;
+          });
+          effectivePayload = { ...extracted.payload, ops: fixedOps };
+          const previewRes = previewBatchOpsOnScene(engine.scene.toJSON(), fixedOps, {
             resolveAsset: (assetId, x, y, z) =>
               getAssetById(assetId)?.buildEntities(x, y, z) ?? null,
           });
@@ -908,13 +1022,17 @@ export const AIBuilderTab: React.FC<AIBuilderTabProps> = ({
             diagnostics,
             repairPrompt: buildAISelfRepairPrompt({
               diagnostics,
+              autoFixSummary,
               currentSummary: getSceneSummary(engine.scene),
             }),
           };
         }
         let playtest: RuntimePlaytestResult | undefined;
         if (enablePlaytest && candidateScene) {
-          playtest = await verifySceneRuntimePlaytest(candidateScene, { frames: playtestFrames });
+          playtest = await verifySceneRuntimePlaytest(candidateScene, {
+            frames: playtestFrames,
+            playtestPlan: effectivePayload.playtestPlan,
+          });
           if (!playtest.ok) {
             return {
               ok: false,
@@ -925,12 +1043,14 @@ export const AIBuilderTab: React.FC<AIBuilderTabProps> = ({
                 diagnostics,
                 scriptErrors: playtest.scriptErrors,
                 runtimeIssues: playtest.issues,
+                assertionResults: playtest.assertionResults,
+                autoFixSummary,
                 currentSummary: getSceneSummary(engine.scene),
               }),
             };
           }
         }
-        return { ok: true, payload: extracted.payload, diagnostics, playtest };
+        return { ok: true, payload: effectivePayload, diagnostics, playtest };
       },
     });
 
@@ -1159,9 +1279,19 @@ export const AIBuilderTab: React.FC<AIBuilderTabProps> = ({
 
           let candidateScene: SceneJSON | null = null;
           let diagnostics: SceneDiagnosticsResult | undefined;
+          let effectivePayload: ParsedAIPayload = extracted.payload;
+          let autoFixSummary: string | undefined;
 
           if (extracted.payload.kind === 'scene') {
-            candidateScene = extracted.payload.scene;
+            const autoFix = autoFixSceneIssues(extracted.payload.scene);
+            if (autoFix.fixed) {
+              autoFixSummary = autoFix.changes.map((c) => `- ${c.summaryJa}`).join('\n');
+              effectivePayload = { ...extracted.payload, scene: autoFix.scene };
+              setByokProgress(
+                `🛠️ 決定論的オートフィクス ${autoFix.changes.length}件を自動適用して検証中...`
+              );
+            }
+            candidateScene = autoFix.scene;
             diagnostics = await diagnoseSceneAsync(candidateScene, { checkPythonSafety: true });
             if (!diagnostics.valid) {
               return {
@@ -1170,19 +1300,39 @@ export const AIBuilderTab: React.FC<AIBuilderTabProps> = ({
                 diagnostics,
                 repairPrompt: buildAISelfRepairPrompt({
                   diagnostics,
+                  autoFixSummary,
                   currentSummary,
                 }),
               };
             }
           } else if (engine) {
-            const previewRes = previewBatchOpsOnScene(
-              engine.scene.toJSON(),
-              extracted.payload.ops,
-              {
-                resolveAsset: (assetId, x, y, z) =>
-                  getAssetById(assetId)?.buildEntities(x, y, z) ?? null,
+            const pyFixLogs: string[] = [];
+            const fixedOps = extracted.payload.ops.map((op) => {
+              if (
+                (op.op === 'set_script' || op.op === 'set_entity_script') &&
+                typeof op.code === 'string'
+              ) {
+                const pyFix = autoFixPythonApiCode(op.code);
+                if (pyFix.changed) {
+                  for (const ch of pyFix.changes) {
+                    pyFixLogs.push(`- Python "${ch.from}" → "${ch.to}" (${ch.count}箇所)`);
+                  }
+                  return { ...op, code: pyFix.code };
+                }
               }
-            );
+              return op;
+            });
+            if (pyFixLogs.length > 0) {
+              autoFixSummary = pyFixLogs.join('\n');
+              setByokProgress(
+                `🛠️ Python camelCase API ${pyFixLogs.length}件を自動修正して検証中...`
+              );
+            }
+            effectivePayload = { ...extracted.payload, ops: fixedOps };
+            const previewRes = previewBatchOpsOnScene(engine.scene.toJSON(), fixedOps, {
+              resolveAsset: (assetId, x, y, z) =>
+                getAssetById(assetId)?.buildEntities(x, y, z) ?? null,
+            });
             if (!previewRes.ok) {
               return {
                 ok: false,
@@ -1199,6 +1349,7 @@ export const AIBuilderTab: React.FC<AIBuilderTabProps> = ({
                 diagnostics,
                 repairPrompt: buildAISelfRepairPrompt({
                   diagnostics,
+                  autoFixSummary,
                   scopedTargetIds: scopedIds,
                   allowSpawn: activeMode === 'scoped_remix' ? scopedAllowSpawn : undefined,
                   currentSummary,
@@ -1207,11 +1358,12 @@ export const AIBuilderTab: React.FC<AIBuilderTabProps> = ({
             }
           }
 
-          // 項目1: 裏での 60〜180 フレーム自動プレイ検証ゲート
+          // 項目1: 裏での 60〜180 フレーム自動プレイ検証ゲート（Goal Contract playtestPlan 対応）
           let playtest: RuntimePlaytestResult | undefined;
           if (enablePlaytest && candidateScene) {
             playtest = await verifySceneRuntimePlaytest(candidateScene, {
               frames: playtestFrames,
+              playtestPlan: effectivePayload.playtestPlan,
             });
             if (!playtest.ok) {
               return {
@@ -1223,6 +1375,8 @@ export const AIBuilderTab: React.FC<AIBuilderTabProps> = ({
                   diagnostics,
                   scriptErrors: playtest.scriptErrors,
                   runtimeIssues: playtest.issues,
+                  assertionResults: playtest.assertionResults,
+                  autoFixSummary,
                   scopedTargetIds: scopedIds,
                   allowSpawn: activeMode === 'scoped_remix' ? scopedAllowSpawn : undefined,
                   currentSummary,
@@ -1231,7 +1385,7 @@ export const AIBuilderTab: React.FC<AIBuilderTabProps> = ({
             }
           }
 
-          return { ok: true, payload: extracted.payload, diagnostics, playtest };
+          return { ok: true, payload: effectivePayload, diagnostics, playtest };
         },
       });
 

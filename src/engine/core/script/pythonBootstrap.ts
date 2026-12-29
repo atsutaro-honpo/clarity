@@ -314,6 +314,8 @@ class _SoundProxy:
     def set_master_volume(self, volume):
         _js_sound_set_master_volume_str(self._raw, repr(float(volume)))
 
+_clarity_dialogue_seq = 0
+
 class _ContextProxy:
     def __init__(self, raw):
         self._raw = raw
@@ -377,6 +379,52 @@ class _ContextProxy:
         if _is_js_nil(val):
             return None
         return float(val)
+    def show_dialogue(self, lines, mode="modal", dialogue_id=None):
+        if isinstance(lines, dict):
+            seq = [lines]
+        else:
+            seq = list(lines)
+        clean = []
+        for item in seq:
+            if not isinstance(item, dict):
+                continue
+            text = str(item.get("text", "")).strip()
+            if not text:
+                continue
+            clean.append({
+                "speaker": str(item.get("speaker", "???")),
+                "text": text,
+                "portrait": str(item["portrait"]) if item.get("portrait") is not None else None,
+                "accentColor": str(item.get("accentColor", item.get("accent_color", "#38bdf8"))),
+                "side": "right" if item.get("side") == "right" else "left",
+                "mood": str(item.get("mood", "neutral")),
+                "duration": float(item["duration"]) if item.get("duration") is not None else None,
+            })
+        if not clean:
+            return
+        global _clarity_dialogue_seq
+        _clarity_dialogue_seq += 1
+        payload = {
+            "id": str(dialogue_id) if dialogue_id is not None else f"dlg_{_clarity_dialogue_seq}",
+            "mode": "comms" if mode == "comms" else "modal",
+            "lines": clean,
+            "startedAt": _clarity_dialogue_seq,
+        }
+        self.set_variable("clarity_dialogue", _safe_json_dumps(payload))
+    def clear_dialogue(self):
+        self.set_variable("clarity_dialogue", "")
+    def set_result(self, payload):
+        if isinstance(payload, dict):
+            self.set_variable("clarity_result", _safe_json_dumps(payload))
+    def unlock_achievement(self, achievement, game_id=None):
+        if isinstance(achievement, dict):
+            global _clarity_dialogue_seq
+            _clarity_dialogue_seq += 1
+            data = dict(achievement)
+            data.setdefault("timestamp", _clarity_dialogue_seq)
+            if game_id is not None:
+                data["gameId"] = str(game_id)
+            self.set_variable("clarity_achievement_toast", _safe_json_dumps(data))
     def log(self, message, level="info", source="Script", entity_id=None):
         fn = getattr(self._raw, "log", None)
         if fn is not None:

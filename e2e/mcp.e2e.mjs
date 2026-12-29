@@ -107,10 +107,13 @@ async function main() {
       'validate_scene',
       'export_scene',
       'get_entity',
+      'query_entities',
       'spawn_entities',
       'update_entity',
       'delete_entity',
       'set_entity_script',
+      'patch_entity_script',
+      'auto_fix_scene',
       'set_variables',
       'set_ui_widget',
       'delete_ui_widget',
@@ -121,6 +124,7 @@ async function main() {
       'scatter_on_terrain',
       'set_environment',
       'manage_levels',
+      'manage_checkpoints',
       'apply_batch',
       'play_and_inspect',
       'stop_play',
@@ -132,6 +136,25 @@ async function main() {
       toolNames,
       engineMod.AI_MCP_TOOL_CATALOG.map((t) => t.name),
       'MCP server TOOLS and AI_MCP_TOOL_CATALOG must stay in sync'
+    );
+    const toolByName = new Map(listRes.result.tools.map((t) => [t.name, t]));
+    assert.deepEqual(
+      toolByName.get('set_environment').inputSchema.properties.environment.properties.bgmPreset.enum,
+      [...engineMod.BGM_PRESET_IDS],
+      'set_environment.bgmPreset enum must match BGM_PRESET_IDS'
+    );
+    assert.ok(
+      toolByName.get('spawn_entities').inputSchema.properties.entities.items.properties.renderable.properties.type.enum.includes('terrain3d'),
+      'spawn_entities renderable.type enum must include terrain3d'
+    );
+    assert.deepEqual(
+      toolByName.get('list_character_presets').inputSchema.properties.proportions.enum,
+      ['blocky', 'heroic', 'chibi', 'anime', 'beast', 'animal'],
+      'list_character_presets proportions enum must match engine presets'
+    );
+    assert.ok(
+      toolByName.get('list_character_presets').description.includes('全 20 プリセット'),
+      'list_character_presets description must mention 20 presets'
     );
 
     // 2. Reject invalid token (401)
@@ -347,7 +370,7 @@ async function main() {
     assert.equal(JSON.parse(hExp.result.content[0].text).scene.version, 2);
 
     console.log(
-      'MCP bridge smoke test PASSED (27 tools, Resources/Prompts, 401/403/101 WS relay, fragmented PNG, headless direct mode).'
+      'MCP bridge smoke test PASSED (31 tools, Resources/Prompts, 401/403/101 WS relay, fragmented PNG, headless direct mode).'
     );
   } finally {
     headlessChild.stdin.end();

@@ -89,6 +89,7 @@ import {
   VisualPresetInstancer,
   getVisualPresetInstanceKey,
 } from './VisualPresetInstancer';
+import { VoxelWorldRenderer } from './VoxelWorldRenderer';
 
 const MIN_FOV_DEG = 4;
 const MAX_FOV_DEG = 50;
@@ -166,6 +167,8 @@ export class ThreeRenderer implements IRenderer {
   private readonly batcher = new StaticBatcher();
   // 静的・複数配置の visualPreset GPU インスタンシング
   private readonly visualInstancer = new VisualPresetInstancer();
+  // 16x16 チャンク分割ボクセルワールド描画
+  private readonly voxelWorldRenderer = new VoxelWorldRenderer();
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointerNdc = new THREE.Vector2();
 
@@ -316,7 +319,7 @@ export class ThreeRenderer implements IRenderer {
       this.isSoftwareGl = false;
     }
 
-    const pixelRatio = Math.min(window.devicePixelRatio || 1, isTouchDevice ? 1.5 : 2);
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, isTouchDevice ? 1.25 : 1.5);
     this.renderer.setPixelRatio(pixelRatio);
     // updateStyle=false にし、CSS 100% + absolute で親コンテナ縮小時にキャンバスが突っ張らないようにする
     this.renderer.setSize(this.width, this.height, false);
@@ -401,13 +404,13 @@ export class ThreeRenderer implements IRenderer {
     });
     this.depthOverrideMaterial = new THREE.MeshDepthMaterial();
 
-    // Post-processing: EffectComposer (MSAA + HDR) -> RenderPass -> CinematicPostPass -> UnrealBloomPass -> OutputPass
+    // Post-processing: EffectComposer (2x MSAA + HDR) -> RenderPass -> CinematicPostPass -> Half-res UnrealBloomPass -> OutputPass
     const composerTarget = new THREE.WebGLRenderTarget(
       Math.max(1, Math.floor(this.width * pixelRatio)),
       Math.max(1, Math.floor(this.height * pixelRatio)),
       {
         type: THREE.HalfFloatType,
-        samples: this.isSoftwareGl ? 0 : 4,
+        samples: this.isSoftwareGl ? 0 : 2,
       }
     );
     this.composer = new EffectComposer(this.renderer, composerTarget);
@@ -417,7 +420,10 @@ export class ThreeRenderer implements IRenderer {
     this.cinematicPass = createCinematicPostPass(this.width, this.height);
     this.cinematicPass.enabled = this.cinematicGraphics && !this.isSoftwareGl;
     this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(this.width, this.height),
+      new THREE.Vector2(
+        Math.max(1, Math.floor(this.width * 0.5)),
+        Math.max(1, Math.floor(this.height * 0.5))
+      ),
       0.22,
       0.28,
       1.35
@@ -532,9 +538,9 @@ export class ThreeRenderer implements IRenderer {
     dirLight.position.copy(this.cameraTarget).add(LIGHT_OFFSET);
     dirLight.castShadow = true;
     const highShadow = this.cinematicGraphics && !this.isTouchDevice && !this.isSoftwareGl;
-    const shadowSize = highShadow ? 2048 : 1024;
+    const shadowSize = highShadow ? 1536 : 1024;
     dirLight.shadow.mapSize.set(shadowSize, shadowSize);
-    dirLight.shadow.radius = highShadow ? 3.0 : 1.5;
+    dirLight.shadow.radius = highShadow ? 2.4 : 1.5;
     dirLight.shadow.bias = -0.00045;
     dirLight.shadow.normalBias = 0.025;
     dirLight.shadow.camera.near = 1;
@@ -693,6 +699,7 @@ export class ThreeRenderer implements IRenderer {
       }
     }
     this.batcher.appendRaycastTargets(targets, this.perspCamera.position, maxDist);
+    this.voxelWorldRenderer.appendRaycastTargets(targets);
 
     const intersects = this.raycaster.intersectObjects(targets, true);
     this.raycaster.far = Infinity;
@@ -717,6 +724,19 @@ export class ThreeRenderer implements IRenderer {
           };
         }
         continue;
+      }
+
+      const voxelWorldId = this.voxelWorldRenderer.resolveEntityId(hit.object);
+      if (voxelWorldId) {
+        const bx = Math.floor(hit.point.x - normal.x * 0.01) + 0.5;
+        const by = Math.floor(hit.point.y - normal.y * 0.01) + 0.5;
+        const bz = Math.floor(hit.point.z - normal.z * 0.01) + 0.5;
+        return {
+          entityId: voxelWorldId,
+          position: new THREE.Vector3(bx, by, bz),
+          scale: new THREE.Vector3(1, 1, 1),
+          normal,
+        };
       }
 
       const entityId = this.findEntityIdInAncestors(hit.object);
@@ -773,6 +793,8 @@ export class ThreeRenderer implements IRenderer {
       if (document.pointerLockElement !== this.renderer.domElement) {
         if (event.button === 0) {
           this.requestFpsPointerLock();
+          // PointerLock 未取得（1回目クリックやブラウザ制限環境）でも即ブロック破壊に反応させる
+          this.performVoxelAction('break');
         } else if (event.button === 2) {
           this.fpsDragLookActive = true;
           this.fpsDragPointerId = event.pointerId;
@@ -895,6 +917,7 @@ export class ThreeRenderer implements IRenderer {
     }
     this.batcher.appendRaycastTargets(targets);
     this.visualInstancer.appendRaycastTargets(targets);
+    this.voxelWorldRenderer.appendRaycastTargets(targets);
 
     const intersects = this.raycaster.intersectObjects(targets, true);
     let hitEntityId: string | null = null;
@@ -999,7 +1022,10 @@ export class ThreeRenderer implements IRenderer {
 
     this.renderer?.setSize(this.width, this.height, false);
     this.composer?.setSize(this.width, this.height);
-    this.bloomPass?.setSize(this.width, this.height);
+    this.bloomPass?.setSize(
+      Math.max(1, Math.floor(this.width * 0.5)),
+      Math.max(1, Math.floor(this.height * 0.5))
+    );
     if (this.depthTarget) {
       const depthW = Math.max(1, Math.floor(this.width * 0.5));
       const depthH = Math.max(1, Math.floor(this.height * 0.5));
@@ -1170,8 +1196,8 @@ export class ThreeRenderer implements IRenderer {
   private applyShadowQuality(): void {
     if (!this.dirLight) return;
     const highShadow = this.cinematicGraphics && !this.isTouchDevice && !this.isSoftwareGl;
-    const targetSize = highShadow ? 2048 : 1024;
-    this.dirLight.shadow.radius = highShadow ? 3.0 : 1.5;
+    const targetSize = highShadow ? 1536 : 1024;
+    this.dirLight.shadow.radius = highShadow ? 2.4 : 1.5;
     if (this.dirLight.shadow.mapSize.width !== targetSize) {
       this.dirLight.shadow.mapSize.set(targetSize, targetSize);
       if (this.dirLight.shadow.map) {
@@ -2058,7 +2084,12 @@ export class ThreeRenderer implements IRenderer {
       }
     }
 
+    const voxelWorldEntities: Entity[] = [];
     for (const entity of entities) {
+      if (entity.renderable.type === 'voxelWorld') {
+        voxelWorldEntities.push(entity);
+        continue;
+      }
       if (instancedVisualIds.has(entity.id)) {
         continue;
       }
@@ -2446,14 +2477,24 @@ export class ThreeRenderer implements IRenderer {
       (type, w, h, d, r) => this.getSharedGeometry(type, w, h, d, r)
     );
     this.visualInstancer.sync(this.threeScene, instancedVisualBuckets);
+    if (this.voxelPack) {
+      this.voxelWorldRenderer.sync(this.threeScene, voxelWorldEntities, this.voxelPack);
+    }
     const maxChunkDist =
       this.cameraMode !== '2d' &&
       this.envSync.currentFogEnabled &&
       this.envSync.currentFogFar > 0
         ? this.envSync.currentFogFar + 24
         : undefined;
+    const smallPropDist =
+      this.cameraMode !== '2d'
+        ? maxChunkDist !== undefined
+          ? Math.min(maxChunkDist, 72)
+          : 85
+        : undefined;
     this.batcher.updateCulling(this.activeCamera.position, maxChunkDist);
-    this.visualInstancer.updateCulling(this.activeCamera.position, maxChunkDist);
+    this.visualInstancer.updateCulling(this.activeCamera.position, maxChunkDist, smallPropDist);
+    this.voxelWorldRenderer.updateCulling(this.activeCamera.position, maxChunkDist);
     this.debugVisuals.syncColliderDebug(scene);
     this.splineHandles.sync(
       scene,
@@ -2787,6 +2828,7 @@ export class ThreeRenderer implements IRenderer {
     this.rimLight = null;
     this.batcher.dispose(this.threeScene);
     this.visualInstancer.dispose(this.threeScene);
+    this.voxelWorldRenderer.dispose(this.threeScene);
 
     if (this.voxelHighlightBox) {
       this.threeScene.remove(this.voxelHighlightBox);

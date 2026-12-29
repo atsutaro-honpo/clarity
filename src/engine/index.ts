@@ -265,6 +265,58 @@ export {
   type ValidateSceneOptions,
 } from './core/sceneSchema';
 export {
+  querySceneEntities,
+  type DependencyEdge,
+  type QueriedEntityEntry,
+  type SceneQueryResult,
+  type SpatialQueryFilter,
+} from './core/aiQuery';
+export {
+  compareSceneCheckpoints,
+  deleteSceneCheckpoint,
+  listSceneCheckpoints,
+  restoreSceneCheckpoint,
+  saveSceneCheckpoint,
+  type CheckpointCompareResult,
+  type SceneCheckpointMeta,
+} from './core/aiCheckpoints';
+export {
+  autoFixPythonApiCode,
+  autoFixSceneIssues,
+  PYTHON_CAMELCASE_CTX_METHOD_MAP,
+  PYTHON_CAMELCASE_GLOBAL_FUNC_MAP,
+  PYTHON_CAMELCASE_HOOK_MAP,
+  PYTHON_CAMELCASE_SUB_METHOD_MAP,
+  type AutoFixChange,
+  type AutoFixOptions,
+  type AutoFixResult,
+  type AutoFixRuleCode,
+  type PythonCodeFixChange,
+  type PythonCodeFixResult,
+} from './core/aiAutoFix';
+export {
+  applyScriptPatches,
+  type ApplyScriptPatchesResult,
+  type ScriptLineRangeEdit,
+  type ScriptPatchDiffSummary,
+  type ScriptPatchEdit,
+  type ScriptSearchReplaceEdit,
+} from './core/aiScriptPatch';
+export {
+  evaluatePlayAssertions,
+  parseAxisSchedules,
+  parseInputSchedules,
+  parsePlayAssertions,
+  parsePlaytestPlan,
+  type EntityKinematicsSnapshot,
+  type InputAxisSchedule,
+  type InputKeySchedule,
+  type PlayAssertion,
+  type PlayAssertionOperator,
+  type PlayAssertionResult,
+  type PlaytestPlan,
+} from './core/aiPlayAssertions';
+export {
   verifySceneRuntimePlaytest,
   type RuntimePlaytestIssue,
   type RuntimePlaytestOptions,
@@ -288,6 +340,42 @@ export {
   type AISelfRepairPromptOptions,
 } from './core/aiPayload';
 export {
+  ChunkStreamer,
+  makeChunkKey,
+  parseChunkKey,
+  type ChunkActivityState,
+  type ChunkCoord,
+  type ChunkFocusInput,
+  type ChunkKey,
+  type ChunkStreamDiff,
+  type ChunkStreamerConfig,
+  type EntityActivityResult,
+  type FilterActiveEntitiesOptions,
+} from './core/ChunkStreamer';
+export {
+  VOXEL_CHUNK_SIZE,
+  VOXEL_DEFAULT_HEIGHT,
+  VOXEL_DEFAULT_MIN_Y,
+  VoxelChunkWorld,
+  buildVoxelChunkMeshData,
+  createVoxelChunkThreeGroup,
+  getOrCreateVoxelChunkWorld,
+  isVoxelBlockTransparent,
+  syncVoxelWorldEditsToEntity,
+  voxelIdToPreset,
+  voxelPresetToId,
+  type VoxelAABBCollisionResult,
+  type VoxelChunkData,
+  type VoxelChunkMeshData,
+  type VoxelRaycastHit,
+  type VoxelSubMeshData,
+  type VoxelTerrainGenerator,
+  type VoxelWorldBiomePreset,
+  type VoxelWorldConfig,
+  type VoxelWorldData,
+  type VoxelWorldExcludeBounds,
+} from './packs/voxel';
+export {
   AI_MCP_TOOL_CATALOG,
   ClarityAIBridgeClient,
   executeAIBridgeTool,
@@ -299,9 +387,6 @@ export {
   type AIBridgeToolOptions,
   type AIBridgeToolResult,
   type AILoadWorldPresetResult,
-  type PlayAssertion,
-  type PlayAssertionOperator,
-  type PlayAssertionResult,
 } from './core/aiBridge';
 export {
   createBlankChallenge,
@@ -505,6 +590,7 @@ export {
   type VisualPresetRig,
 } from './renderer/VisualPresetRegistry';
 export {
+  VISUAL_PRESET_CHUNK_SIZE,
   VisualPresetInstancer,
   getVisualPresetInstanceKey,
   type VisualPresetInstancerStats,
@@ -571,6 +657,34 @@ export {
   type Particle,
   type ParticleEmitOptions,
 } from './fx/ParticleSystem';
+export {
+  DIALOGUE_VAR_KEY,
+  DIALOGUE_LAST_ID_VAR_KEY,
+  GAME_ID_VAR_KEY,
+  RESULT_VAR_KEY,
+  ACHIEVEMENT_TOAST_VAR_KEY,
+  RANK_ORDER,
+  isGameRank,
+  compareGameRank,
+  computeGameRank,
+  formatProgressTime,
+  buildDialoguePayload,
+  parseDialogueState,
+  buildResultPayload,
+  parseResultPayload,
+  buildAchievementToastPayload,
+  parseAchievementToast,
+  type DialogueMode,
+  type DialogueMood,
+  type DialogueLine,
+  type DialogueState,
+  type GameRank,
+  type GameAchievementDef,
+  type GameResultStat,
+  type GameRankThresholds,
+  type GameResultPayload,
+  type AchievementToastPayload,
+} from './core/gameFoundation';
 export {
   BGM_PRESET_IDS,
   BGM_PRESET_OPTIONS,

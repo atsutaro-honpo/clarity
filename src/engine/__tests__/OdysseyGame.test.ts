@@ -320,5 +320,14 @@ describe('Blocka Odyssey flagship sample', () => {
 
     expect(getHud().phase).toBe('clear');
     expect(getHud().message).toContain('ODYSSEY CLEAR');
+    // Phase 3: キャッピー通信・出航オーラ＆光柱・リザルトランク永続ペイロード確認
+    expect(String(scene.getVariable('clarity_game_id'))).toBe('blocka-odyssey');
+    expect(String(scene.getVariable('clarity_result') ?? '')).toContain('"rank"');
+    expect(scene.get('ody_ship_aura')?.renderable.visible).toBe(true);
+    expect(scene.get('ody_ship_beacon')?.renderable.visible).toBe(true);
+    const dlg = JSON.parse(String(scene.getVariable('clarity_dialogue') ?? '{}')) as {
+      lines?: Array<{ speaker?: string }>;
+    };
+    expect(dlg.lines?.[0]?.speaker).toBe('キャッピー');
   });
 });

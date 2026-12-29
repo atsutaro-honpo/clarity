@@ -57,7 +57,7 @@ float linearizeDepth(float rawDepth) {
     max(0.0001, (uCameraFar + uCameraNear - z * (uCameraFar - uCameraNear)));
 }
 
-// 12-tap Golden-Angle Spiral Screen-Space Ambient Occlusion (contact + crevice grounding)
+// 8-tap Golden-Angle Spiral Screen-Space Ambient Occlusion (interleaved noise preserves smoothness)
 float computeSSAO(vec2 uv, float centerRawDepth, float centerLinZ) {
   if (uHasDepth < 0.5 || uAoStrength <= 0.001 || centerRawDepth >= 0.9996) {
     return 1.0;
@@ -78,7 +78,7 @@ float computeSSAO(vec2 uv, float centerRawDepth, float centerLinZ) {
   float baseAngle = noise * 6.2831853;
 
   float occlusion = 0.0;
-  const int SAMPLES = 12;
+  const int SAMPLES = 8;
   const float GOLDEN_ANGLE = 2.39996323;
 
   for (int i = 0; i < SAMPLES; i++) {

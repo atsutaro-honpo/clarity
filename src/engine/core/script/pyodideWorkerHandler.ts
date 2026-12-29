@@ -182,6 +182,8 @@ class _WTransform:
         d = object.__getattribute__(self, "_data")
         if isinstance(value, (int, float)) and _w_math.isfinite(value):
             val = float(value)
+            if d.get(name) == val:
+                return
             d[name] = val
             object.__getattribute__(self, "_owner")._record_transform(name, val)
 
@@ -643,6 +645,8 @@ def _w_ray_obb(ox, oy, oz, dx, dy, dz, t, max_dist):
         r20 * lnx + r21 * lny + r22 * lnz,
     )
 
+_w_dialogue_seq = 0
+
 class _WContext:
     def __init__(self, scene, inp, sound, particles, hud, camera_yaw, hud_patch, camera_calls, logs, active_ref, camera_aim_ray, damage_calls, load_level_ref, record_history_ref):
         self.scene = scene
@@ -795,6 +799,53 @@ class _WContext:
                 "z": nz,
             }),
         })
+
+    def show_dialogue(self, lines, mode="modal", dialogue_id=None):
+        seq = [lines] if isinstance(lines, dict) else list(lines)
+        clean = []
+        for item in seq:
+            if not isinstance(item, dict):
+                continue
+            text = str(item.get("text", "")).strip()
+            if not text:
+                continue
+            clean.append({
+                "speaker": str(item.get("speaker", "???")),
+                "text": text,
+                "portrait": str(item["portrait"]) if item.get("portrait") is not None else None,
+                "accentColor": str(item.get("accentColor", item.get("accent_color", "#38bdf8"))),
+                "side": "right" if item.get("side") == "right" else "left",
+                "mood": str(item.get("mood", "neutral")),
+                "duration": float(item["duration"]) if item.get("duration") is not None else None,
+            })
+        if not clean:
+            return
+        global _w_dialogue_seq
+        _w_dialogue_seq += 1
+        payload = {
+            "id": str(dialogue_id) if dialogue_id is not None else f"dlg_{_w_dialogue_seq}",
+            "mode": "comms" if mode == "comms" else "modal",
+            "lines": clean,
+            "startedAt": _w_dialogue_seq,
+        }
+        self.set_variable("clarity_dialogue", _w_json.dumps(payload, allow_nan=False))
+
+    def clear_dialogue(self):
+        self.set_variable("clarity_dialogue", "")
+
+    def set_result(self, payload):
+        if isinstance(payload, dict):
+            self.set_variable("clarity_result", _w_json.dumps(_w_to_plain(payload), allow_nan=False))
+
+    def unlock_achievement(self, achievement, game_id=None):
+        if isinstance(achievement, dict):
+            global _w_dialogue_seq
+            _w_dialogue_seq += 1
+            data = _w_to_plain(achievement)
+            data.setdefault("timestamp", _w_dialogue_seq)
+            if game_id is not None:
+                data["gameId"] = str(game_id)
+            self.set_variable("clarity_achievement_toast", _w_json.dumps(data, allow_nan=False))
 
     def log(self, message, level="info"):
         ent_id, ent_name = self._active_ref[0], self._active_ref[1]

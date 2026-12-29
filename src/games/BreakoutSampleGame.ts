@@ -28,10 +28,16 @@ const BALL_SCRIPT = `# === ブロック崩し: ボール反射・破壊・クリ
 import math
 
 def on_start(self, ctx, state):
-    # ゲーム開始時にスコアを 0 に初期化
+    # ゲーム開始時にスコア・コンボ・経過時間を初期化
     state.score = 0
+    state.combo = 0
+    state.max_combo = 0
+    state.elapsed = 0.0
+    state.ach_combo = False
+    ctx.set_variable("clarity_game_id", "custom-igamelogic-breakout")
 
 def on_update(self, ctx, dt, collisions, state):
+    state.elapsed = getattr(state, "elapsed", 0.0) + min(0.05, max(0.001, dt))
     # このフレームに起きたすべての衝突イベントを確認
     for ev in collisions:
         is_a = ev.entityA.id == self.id
@@ -57,11 +63,24 @@ def on_update(self, ctx, dt, collisions, state):
             hit_offset = self.transform.x - other.transform.x
             self.vx = hit_offset * 4.2
             self.vy = abs(self.vy) or 6.8
+            state.combo = 0
             ctx.sound.play_jump()
         elif other.tag == "brick" and ctx.scene.has(other.id):
-            # ブロックを消してスコア・効果音・画面揺れ・破片パーティクルを出す
+            # ブロックを消してコンボ倍率スコア・効果音・画面揺れ・破片パーティクルを出す
             ctx.scene.remove(other.id)
-            state.score += 100
+            state.combo = getattr(state, "combo", 0) + 1
+            if state.combo > getattr(state, "max_combo", 0):
+                state.max_combo = state.combo
+            pts = 100 + (state.combo - 1) * 50
+            state.score += pts
+            if state.combo >= 5 and not getattr(state, "ach_combo", False):
+                state.ach_combo = True
+                ctx.unlock_achievement({
+                    "id": "breakout_combo_5",
+                    "title": "5連ブレイク！",
+                    "description": "パドルに戻さず5連続破壊",
+                    "icon": "🔥",
+                }, "custom-igamelogic-breakout")
             ctx.sound.play_coin()
             ctx.shake_camera(0.14, 0.1)
             ctx.particles.emit({
@@ -82,6 +101,24 @@ def on_update(self, ctx, dt, collisions, state):
     # ブロックが 0 個になったら全クリ！
     if len(ctx.scene.find_by_tag("brick")) == 0:
         ctx.sound.play_clear()
+        clear_time = round(state.elapsed, 2)
+        rank = "S" if state.score >= 2200 else ("A" if state.score >= 1800 else ("B" if state.score >= 1500 else "C"))
+        ctx.set_result({
+            "gameId": "custom-igamelogic-breakout",
+            "title": "ALL CLEAR!",
+            "subtitle": f"Score: {state.score} (Max Combo: {state.max_combo})",
+            "outcome": "clear",
+            "rank": rank,
+            "score": state.score,
+            "timeSeconds": clear_time,
+            "stats": [
+                {"label": "最大コンボ", "value": f"{state.max_combo} HIT"},
+            ],
+            "achievements": [
+                {"id": "breakout_clear", "title": "ブレイクマスター", "description": "全ブロックを破壊した", "icon": "🧱"}
+            ],
+            "unlockedReward": "ゴールドボール称号" if rank == "S" else "ブレイク勲章",
+        })
         ctx.set_hud({
             "phase": "clear",
             "score": state.score,
@@ -92,6 +129,14 @@ def on_update(self, ctx, dt, collisions, state):
     # 画面下端より落ちたらゲームオーバー
     if self.transform.y < -6.2:
         ctx.sound.play_game_over()
+        ctx.set_result({
+            "gameId": "custom-igamelogic-breakout",
+            "title": "GAME OVER",
+            "subtitle": "ボールを落としてしまった！",
+            "outcome": "gameover",
+            "score": state.score,
+            "timeSeconds": round(state.elapsed, 2),
+        })
         ctx.set_hud({
             "phase": "gameover",
             "score": state.score,

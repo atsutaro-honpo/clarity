@@ -110,10 +110,39 @@
       ]
     },
     {
+      "id": "patch_script_regression",
+      "kind": "scoped_remix",
+      "category": "script_patch_regression",
+      "promptJa": "patch_script 差分編集のみで verify_player の既存 Python スクリプトを部分改造し、他エンティティ無改変＆Goal Contract 合格を検証",
+      "baseScenePath": "e2e/fixtures/verify-sample.scene.json",
+      "allowedEntityIds": ["verify_player"],
+      "allowSpawn": false,
+      "ops": [
+        {
+          "op": "patch_script",
+          "id": "verify_player",
+          "edits": [
+            {
+              "search": "ctx.set_variable(\"ticks\", state.ticks)",
+              "replace": "ctx.set_variable(\"ticks\", state.ticks)\n    ctx.set_variable(\"patched\", True)"
+            }
+          ]
+        }
+      ],
+      "frames": 45,
+      "inputs": [],
+      "assertions": [
+        { "label": "patch_script 差分反映", "target": "var.patched", "op": "==", "expected": true },
+        { "label": "既存 on_start 保持", "target": "var.booted", "op": "==", "expected": true },
+        { "label": "既存 ticks 更新保持", "target": "var.ticks", "op": ">=", "expected": 45 },
+        { "label": "Pythonエラー0件", "target": "scriptErrors", "op": "==", "expected": 0 }
+      ]
+    },
+    {
       "id": "negative_guardrails",
       "kind": "negative_guardrails",
       "category": "safety_and_diagnostics",
-      "promptJa": "危険コード・Python API誤用・地形埋没・到達不能ゴール・スコープ違反を確実に検出する回帰テスト"
+      "promptJa": "危険コード・Python API誤用・地形埋没・到達不能ゴール・スコープ違反の検出と決定論的オートフィクサー回帰テスト"
     }
   ]
 }

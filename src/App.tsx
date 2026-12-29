@@ -1,6 +1,12 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ACHIEVEMENT_TOAST_VAR_KEY,
+  DIALOGUE_LAST_ID_VAR_KEY,
+  DIALOGUE_VAR_KEY,
+  GAME_ID_VAR_KEY,
+  RESULT_VAR_KEY,
   type AIBridgeStateSnapshot,
+  type AchievementToastPayload,
   ClarityAIBridgeClient,
   CombatRoyaleOverlays,
   type CameraMode,
@@ -8,6 +14,7 @@ import {
   type ConsoleLogEntry,
   type EngineSnapshot,
   GameEngine,
+  type GameResultPayload,
   type GizmoMode,
   type HudState,
   type ScriptBehavior,
@@ -15,6 +22,7 @@ import {
   ThreeRenderer,
   type VariableValue,
   type VoxelBlockPreset,
+  computeGameRank,
   createDefaultBehavior,
   createEntity,
   getPythonRuntimeError,
@@ -22,9 +30,17 @@ import {
   isPythonRuntimeLoading,
   isPythonRuntimeReady,
   onPythonRuntimeStatusChange,
+  parseAchievementToast,
+  parseDialogueState,
+  parseResultPayload,
   preloadPythonRuntime,
   sampleSceneTerrainHeight,
 } from './engine';
+import {
+  recordGameResult,
+  unlockGameAchievement,
+  type RecordGameResultSummary,
+} from './utils/gameProgress';
 import {
   clampUserSettings,
   loadUserSettings,
@@ -354,6 +370,80 @@ export const App: React.FC = () => {
       setFpsPauseMenuOpen(false);
     }
   }, [snapshot.mode, hud.phase]);
+
+  // === Phase 1 共通基盤: 会話 UI・実績トースト・リザルトランク永続セーブ ===
+  const [achievementToast, setAchievementToast] = useState<AchievementToastPayload | null>(null);
+  const lastAchievementKeyRef = useRef<string | null>(null);
+  const [gameResultSummary, setGameResultSummary] = useState<RecordGameResultSummary | null>(null);
+  const lastRecordedResultKeyRef = useRef<string | null>(null);
+
+  const activeDialogue = useMemo(() => {
+    if (snapshot.mode !== 'play' || hud.phase !== 'playing') return null;
+    return parseDialogueState(variables[DIALOGUE_VAR_KEY]);
+  }, [snapshot.mode, hud.phase, variables]);
+
+  const handleDismissDialogue = useCallback((dialogueId: string): void => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.setVariable(DIALOGUE_LAST_ID_VAR_KEY, dialogueId);
+    engine.setVariable(DIALOGUE_VAR_KEY, '');
+  }, []);
+
+  const parsedResult = useMemo<GameResultPayload | null>(() => {
+    const fromVar = parseResultPayload(variables[RESULT_VAR_KEY]);
+    if (fromVar) return fromVar;
+    if (snapshot.mode !== 'play' || (hud.phase !== 'clear' && hud.phase !== 'gameover')) {
+      return null;
+    }
+    const gameIdRaw = variables[GAME_ID_VAR_KEY];
+    const fallbackGameId =
+      typeof gameIdRaw === 'string' && gameIdRaw.trim().length > 0
+        ? gameIdRaw.trim()
+        : activeTutorial?.id || activeProjectId || activeGame;
+    const outcome: 'clear' | 'gameover' = hud.phase === 'clear' ? 'clear' : 'gameover';
+    return {
+      gameId: fallbackGameId,
+      outcome,
+      score: hud.score > 0 ? hud.score : undefined,
+      rank: outcome === 'clear' && hud.score > 0 ? computeGameRank(hud.score) : undefined,
+      subtitle: hud.message || undefined,
+    };
+  }, [snapshot.mode, hud.phase, hud.score, hud.message, variables, activeTutorial?.id, activeProjectId, activeGame]);
+
+  useEffect(() => {
+    if (snapshot.mode !== 'play') {
+      lastAchievementKeyRef.current = null;
+      setAchievementToast(null);
+      return;
+    }
+    const rawToast = variables[ACHIEVEMENT_TOAST_VAR_KEY];
+    if (typeof rawToast !== 'string' || !rawToast.trim()) return;
+    if (lastAchievementKeyRef.current === rawToast) return;
+    const parsed = parseAchievementToast(rawToast);
+    if (!parsed) return;
+    lastAchievementKeyRef.current = rawToast;
+    const gameId =
+      parsed.gameId ||
+      (typeof variables[GAME_ID_VAR_KEY] === 'string' && variables[GAME_ID_VAR_KEY].trim()
+        ? String(variables[GAME_ID_VAR_KEY]).trim()
+        : activeTutorial?.id || activeProjectId || activeGame);
+    unlockGameAchievement(gameId, parsed);
+    setAchievementToast(parsed);
+  }, [snapshot.mode, variables, activeTutorial?.id, activeProjectId, activeGame]);
+
+  useEffect(() => {
+    if (snapshot.mode !== 'play' || (hud.phase !== 'clear' && hud.phase !== 'gameover')) {
+      lastRecordedResultKeyRef.current = null;
+      setGameResultSummary(null);
+      return;
+    }
+    if (!parsedResult) return;
+    const runKey = `${parsedResult.gameId}:${parsedResult.outcome}:${parsedResult.score ?? ''}:${parsedResult.timeSeconds ?? ''}:${parsedResult.rank ?? ''}`;
+    if (lastRecordedResultKeyRef.current === runKey) return;
+    lastRecordedResultKeyRef.current = runKey;
+    const summary = recordGameResult(parsedResult);
+    setGameResultSummary(summary);
+  }, [snapshot.mode, hud.phase, parsedResult]);
 
   const handleToggleMobileSheet = useCallback(
     (sheet: 'hierarchy' | 'assets' | 'editor'): void => {
@@ -1453,6 +1543,12 @@ export const App: React.FC = () => {
               return next;
             });
           }}
+          dialogue={activeDialogue}
+          onDismissDialogue={handleDismissDialogue}
+          achievementToast={achievementToast}
+          onHideAchievementToast={() => setAchievementToast(null)}
+          gameResult={parsedResult}
+          gameResultSummary={gameResultSummary}
         />
         </div>
 

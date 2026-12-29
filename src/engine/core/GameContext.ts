@@ -5,6 +5,12 @@ import type { CameraMode, CameraPose } from '../renderer/IRenderer';
 import type { RaycastHit, RaycastOptions, Vec3 } from '../physics/Raycast';
 import type { InputManager } from './InputManager';
 import type { Scene, VariableValue } from './Scene';
+import type {
+  DialogueLine,
+  DialogueMode,
+  GameAchievementDef,
+  GameResultPayload,
+} from './gameFoundation';
 
 export type GamePhase = 'title' | 'playing' | 'clear' | 'gameover';
 
@@ -45,6 +51,10 @@ export interface GameContext {
   recordHistory(): void;
   raycast?(origin: Vec3, direction: Vec3, options?: RaycastOptions): RaycastHit | null;
   getTerrainHeight?(x: number, z: number, terrainEntityId?: string): number | null;
+  showDialogue?(lines: readonly DialogueLine[], options?: { id?: string; mode?: DialogueMode }): void;
+  clearDialogue?(): void;
+  setResult?(payload: GameResultPayload): void;
+  unlockAchievement?(achievement: GameAchievementDef, gameId?: string): void;
   log?(message: string, level?: ConsoleLogLevel, source?: string, entityId?: string): void;
 }
 

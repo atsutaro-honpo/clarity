@@ -21,6 +21,7 @@ export interface SampleThumbTheme {
 }
 
 const SAMPLE_THEMES: Readonly<Record<string, SampleThumbTheme>> = {
+  'blocka-warriors': { bg: '#7f1d1d', bg2: '#b45309', accent: '#facc15', floor: '#15803d', icon: '⚔️', motif: 'warriors' },
   'blocka-ocarina': { bg: '#065f46', bg2: '#0284c7', accent: '#facc15', floor: '#15803d', icon: '🗡️', motif: 'ocarina' },
   'blocka-odyssey': { bg: '#0284c7', bg2: '#38bdf8', accent: '#facc15', floor: '#16a34a', icon: '🎩', motif: 'odyssey' },
   'open-world-first-game': { bg: '#0284c7', bg2: '#38bdf8', accent: '#facc15', floor: '#22c55e', icon: '🏔️', motif: 'openworld' },
@@ -67,6 +68,31 @@ export function getSampleThumbTheme(id: string): SampleThumbTheme {
 function renderMotifShapes(theme: SampleThumbTheme): React.ReactNode {
   const { motif, accent } = theme;
   switch (motif) {
+    case 'warriors':
+      return (
+        <>
+          {/* Distant battlefield keep silhouette */}
+          <polygon points="196,132 232,74 268,74 304,132" fill="#450a0a" opacity="0.92" />
+          <rect x="218" y="62" width="64" height="70" fill="#57534e" stroke="#a8a29e" strokeWidth="1.5" />
+          <rect x="240" y="96" width="20" height="36" rx="10" fill="#1c1917" stroke="#ef4444" strokeWidth="1.5" />
+          {/* West (red) & East (blue) keep banners */}
+          <line x1="68" y1="54" x2="68" y2="132" stroke="#cbd5e1" strokeWidth="3" />
+          <polygon points="68,56 102,66 68,78" fill="#dc2626" stroke="#fca5a5" strokeWidth="1.2" />
+          <line x1="126" y1="68" x2="126" y2="132" stroke="#cbd5e1" strokeWidth="2.5" />
+          <polygon points="126,70 156,79 126,89" fill="#2563eb" stroke="#93c5fd" strokeWidth="1.2" />
+          {/* Golden Musou slash shockwave arc */}
+          <path d="M58,122 Q158,34 252,110" fill="none" stroke={accent} strokeWidth="9" strokeLinecap="round" opacity="0.45" />
+          <path d="M72,118 Q162,46 242,108" fill="none" stroke="#fef08a" strokeWidth="4" strokeLinecap="round" />
+          {/* Chibi hero silhouette */}
+          <circle cx="152" cy="84" r="16" fill="#fde68a" stroke="#14532d" strokeWidth="2" />
+          <polygon points="136,78 152,58 172,72" fill="#16a34a" stroke="#bbf7d0" strokeWidth="1.4" />
+          <rect x="138" y="99" width="28" height="28" rx="8" fill="#16a34a" stroke="#facc15" strokeWidth="1.6" />
+          {/* Mob silhouettes flying back */}
+          <circle cx="204" cy="94" r="7" fill="#dc2626" opacity="0.85" />
+          <circle cx="222" cy="80" r="6" fill="#b91c1c" opacity="0.8" />
+          <circle cx="96" cy="108" r="6" fill="#dc2626" opacity="0.8" />
+        </>
+      );
     case 'ocarina':
       return (
         <>

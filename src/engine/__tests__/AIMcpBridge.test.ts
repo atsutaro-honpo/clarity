@@ -1298,10 +1298,14 @@ def on_update(self, ctx, dt, collisions, state):
     engine.dispose();
   });
 
-  it('exposes all 27 unique tools in AI_MCP_TOOL_CATALOG including terrain and visual preset tools', () => {
-    expect(AI_MCP_TOOL_CATALOG).toHaveLength(27);
+  it('exposes all 31 unique tools in AI_MCP_TOOL_CATALOG including query_entities and manage_checkpoints', () => {
+    expect(AI_MCP_TOOL_CATALOG).toHaveLength(31);
     const names = AI_MCP_TOOL_CATALOG.map((t) => t.name);
-    expect(new Set(names).size).toBe(27);
+    expect(new Set(names).size).toBe(31);
+    expect(names).toContain('patch_entity_script');
+    expect(names).toContain('auto_fix_scene');
+    expect(names).toContain('query_entities');
+    expect(names).toContain('manage_checkpoints');
     expect(names).toContain('list_visual_presets');
     expect(names).toContain('sample_terrain_height');
     expect(names).toContain('scatter_on_terrain');

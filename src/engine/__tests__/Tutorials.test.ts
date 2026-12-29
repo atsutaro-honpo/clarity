@@ -14,8 +14,8 @@ describe('TUTORIAL_SCENES integrity', () => {
     await preloadPythonRuntime();
   });
 
-  it('validates all 9 curated tutorials follow STEP 1-3 roadmap and build valid scenes with valid Python scripts', () => {
-    expect(TUTORIAL_SCENES).toHaveLength(9);
+  it('validates all 10 curated tutorials follow STEP 1-3 roadmap and build valid scenes with valid Python scripts', () => {
+    expect(TUTORIAL_SCENES).toHaveLength(10);
     expect(TUTORIAL_SCENES[0].id).toBe('first-build');
 
     const validCategories = new Set(TUTORIAL_CATEGORIES.map((c) => c.key));

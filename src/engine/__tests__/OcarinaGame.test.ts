@@ -288,6 +288,16 @@ describe('Blocka Ocarina (Switch 2 Ocarina of Time-inspired flagship)', () => {
     input.endFrame();
     expect(getHud().phase).toBe('clear');
     expect(getHud().message).toContain('HERO OF TIME CLEAR');
+    // Phase 2: 物語通信・VFX プリセット・リザルトランク永続ペイロード確認
+    expect(String(scene.getVariable('clarity_game_id'))).toBe('blocka-ocarina');
+    expect(String(scene.getVariable('clarity_result') ?? '')).toContain('"rank"');
+    const parsedDlg = JSON.parse(String(scene.getVariable('clarity_dialogue') ?? '{}')) as {
+      lines?: Array<{ speaker?: string }>;
+    };
+    expect(parsedDlg.lines?.[0]?.speaker).toBe('ナビィ');
+    expect(scene.get('oca_slash_fx')?.renderable.visualPreset).toBe('slash_arc');
+    expect(scene.get('oca_master_aura')?.renderable.visualPreset).toBe('aura_pillar');
+    expect(scene.get('oca_objective_beacon')?.renderable.visualPreset).toBe('story_beacon');
 
     // 7. Switch 2 万魔殿 (Boss Rematch via KeyM) restores Boss & playing state!
     input.setVirtualKey('KeyM', true);

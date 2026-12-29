@@ -16,11 +16,19 @@ export const BR_ROYALE_MATCH_CONTROLLER_SCRIPT = `# === Blocka Royale 試合進�
 def on_start(self, ctx, state):
     # ゲーム開始時に1回だけ呼ばれる初期化処理
     state.total_bots = len(ctx.scene.find_by_tag("enemy"))  # 最初のボット人数を記録
+    state.last_elims = 0
+    state.elapsed = 0.0
+    state.final_duel_shown = False
     state.finished = False
+    ctx.set_variable("clarity_game_id", "br-battle-royale")
     ctx.set_variable("alive_count", state.total_bots + 1)   # +1 はプレイヤー自身
     ctx.set_variable("elim_count", 0)
+    ctx.show_dialogue([
+        {"speaker": "オペレーター", "text": "ゼロポイント島へ突入！SPACEで降下して装備を集め、精鋭BOTを撃破しビクロイを掴め！", "portrait": "🪂", "accentColor": "#38bdf8", "mood": "determined", "duration": 4.4},
+    ], mode="comms", dialogue_id="br_intro")
 
 def on_update(self, ctx, dt, collisions, state):
+    state.elapsed = getattr(state, "elapsed", 0.0) + min(0.05, max(0.001, dt))
     # 毎フレーム呼ばれる更新処理（dt は前フレームからの経過秒数）
     # バトルバスを西→東へ飛行させる
     bus_parts = ctx.scene.find_by_tag("bus_part")
@@ -38,11 +46,56 @@ def on_update(self, ctx, dt, collisions, state):
     elims = max(0, state.total_bots - bots_alive)
     ctx.set_variable("alive_count", bots_alive + (1 if player_alive else 0))
     ctx.set_variable("elim_count", elims)
+    if elims > getattr(state, "last_elims", 0):
+        state.last_elims = elims
+        if elims == 1:
+            ctx.unlock_achievement({
+                "id": "br_first_elim",
+                "title": "ファーストエリミネーション",
+                "description": "最初のBOTを撃破した",
+                "icon": "🎯",
+            }, "br-battle-royale")
+        if bots_alive == 1 and not getattr(state, "final_duel_shown", False):
+            state.final_duel_shown = True
+            ctx.scene.set_environment({
+                "skyPreset": "sunset",
+                "backgroundColor": "#7c2d12",
+                "fogEnabled": True,
+                "fogColor": "#9a3412",
+                "fogNear": 55,
+                "fogFar": 210,
+                "ambientIntensity": 0.85,
+            })
+            ctx.show_dialogue([
+                {"speaker": "オペレーター", "text": "残り敵1体！最後の決戦だ！ストームに気をつけて勝利を決めろ！", "portrait": "🔥", "accentColor": "#f97316", "mood": "determined", "duration": 3.8},
+            ], mode="comms", dialogue_id="br_final_duel")
     # 敵が0人になり自分が残っていれば勝利！
     if bots_alive == 0 and player_alive:
         state.finished = True
         ctx.sound.play_clear()
-        ctx.set_hud({"phase": "clear", "message": "VICTORY ROYALE!"})
+        clear_time = round(state.elapsed, 2)
+        hp_val = int(ctx.get_variable("player_hp") or 100)
+        score = elims * 500 + hp_val * 8 + max(0, int(1000 - clear_time * 4))
+        rank = "S" if (elims >= state.total_bots and hp_val >= 50) else ("A" if elims >= 2 else "B")
+        achs = [{"id": "br_victory", "title": "VICTORY ROYALE!", "description": "島で最後の1人になった", "icon": "👑"}]
+        if hp_val >= 80:
+            achs.append({"id": "br_high_hp", "title": "圧倒的制圧", "description": "高HPを保ってビクロイ達成", "icon": "🛡️"})
+        ctx.set_result({
+            "gameId": "br-battle-royale",
+            "title": "VICTORY ROYALE!",
+            "subtitle": f"撃破数 {elims} ｜ 残りHP {hp_val}",
+            "outcome": "clear",
+            "rank": rank,
+            "score": score,
+            "timeSeconds": clear_time,
+            "stats": [
+                {"label": "撃破数", "value": f"{elims} ELIM"},
+                {"label": "残HP", "value": hp_val},
+            ],
+            "achievements": achs,
+            "unlockedReward": "ビクロイ王冠＆ランクXP称号",
+        })
+        ctx.set_hud({"phase": "clear", "score": score, "message": "VICTORY ROYALE!"})
 `;
 
 export const BR_ROYALE_PLAYER_SCRIPT = `# === Blocka Royale プレイヤー制御（武器・バス降下・ルート・リロード） ===
@@ -206,8 +259,15 @@ def on_update(self, ctx, dt, collisions, state):
         self.vy = 0
         self.vz = 0
         auto_drop = (bus is not None and bus.transform.x >= 6.0) or state.bus_timer >= 3.5
-        if ctx.input.was_pressed("Space") or auto_drop:
+        drop_input = (
+            ctx.input.was_pressed("Space")
+            or ctx.input.is_down("Space")
+            or ctx.input.was_pressed("KeyE")
+        )
+        if drop_input or auto_drop:
             state.bus_phase = "gliding"
+            self.gravityScale = 0.28
+            self.vy = -5.5
             ctx.set_variable("bus_phase", "gliding")
             ctx.set_variable("royale_banner", "🪂 グライダー降下中 — WASDで着地地点を選ぼう！")
             ctx.sound.play_tone(480, 180, 0.25, "sine", 0.16)
@@ -215,10 +275,10 @@ def on_update(self, ctx, dt, collisions, state):
         return
 
     if state.bus_phase == "gliding":
-        self.gravityScale = 0.22
+        self.gravityScale = 0.28
         self.vx = self.vx * 1.45
         self.vz = self.vz * 1.45
-        self.vy = max(self.vy, -6.2)
+        self.vy = min(-3.2, max(self.vy, -7.2))
         if self.grounded or self.transform.y <= 1.35:
             state.bus_phase = "landed"
             self.gravityScale = 1.0
@@ -1090,6 +1150,23 @@ export function createMiniBattleRoyaleScene(): SceneJSON {
     bodyWidth: 1.0,
     limbLength: 1.0,
   };
+
+  worldEntities.push(
+    createEntity({
+      id: 'br_center_beacon',
+      name: 'ゼロポイント光柱',
+      tag: 'vfx',
+      transform: { x: 0, y: 12, z: 0, width: 2.8, height: 24, depth: 2.8 },
+      renderable: {
+        type: 'box3d',
+        color: '#38bdf8',
+        visualPreset: 'story_beacon',
+        visualAccent: '#facc15',
+      },
+      isStatic: true,
+      isTrigger: true,
+    })
+  );
 
   return {
     version: 2,

@@ -1,6 +1,12 @@
 import type { CollisionEvent } from '../physics/Collision';
 import { SimpleAABBPhysics } from '../physics/SimpleAABBPhysics';
 import type { CameraMode, GizmoMode, IRenderer } from '../renderer/IRenderer';
+import {
+  evaluatePlayAssertions,
+  type EntityKinematicsSnapshot,
+  type PlayAssertionResult,
+  type PlaytestPlan,
+} from './aiPlayAssertions';
 import { BehaviorSystem } from './Behaviors';
 import { GameEngine } from './Engine';
 import type { GameContext, IGameLogic } from './GameContext';
@@ -16,6 +22,7 @@ export interface RuntimePlaytestIssue {
     | 'player_fell_out_of_world'
     | 'nan_transform'
     | 'player_unresponsive'
+    | 'assertion_failed'
     | 'engine_error';
   entityId?: string;
   message: string;
@@ -42,6 +49,9 @@ export interface RuntimePlaytestResult {
   issues: RuntimePlaytestIssue[];
   playerMovedDistance: number;
   summaryJa: string;
+  usedPlaytestPlan?: boolean;
+  assertionsPassed?: boolean;
+  assertionResults?: PlayAssertionResult[];
 }
 
 export interface RuntimePlaytestOptions {
@@ -51,6 +61,8 @@ export interface RuntimePlaytestOptions {
   dt?: number;
   /** 移動・ジャンプ入力プローブを実行するか（既定 true） */
   simulateInput?: boolean;
+  /** AI が同時生成した Goal Contract 入力スケジュール＆アサーション計画 */
+  playtestPlan?: PlaytestPlan;
 }
 
 function createHeadlessRenderer(): IRenderer {
@@ -124,11 +136,15 @@ export async function verifySceneRuntimePlaytest(
   sceneJson: SceneJSON,
   options: RuntimePlaytestOptions = {}
 ): Promise<RuntimePlaytestResult> {
-  const frames = clampFrames(options.frames);
+  const plan = options.playtestPlan;
+  const frames = clampFrames(plan?.frames ?? options.frames);
   const dt =
     typeof options.dt === 'number' && Number.isFinite(options.dt) && options.dt > 0
       ? Math.min(0.05, options.dt)
       : 1 / 60;
+  const hasCustomInputs = Boolean(
+    plan && ((plan.inputs && plan.inputs.length > 0) || (plan.axes && plan.axes.length > 0))
+  );
   const simulateInput = options.simulateInput !== false;
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
@@ -176,20 +192,93 @@ export async function verifySceneRuntimePlaytest(
     engine.setMuted(true);
     engine.play();
 
+    // Goal Contract アサーション対象の追跡スナップショットを事前記録
+    const round3 = (n: number) => Math.round(n * 1000) / 1000;
+    const planAssertions = plan?.assertions ?? [];
+    const trackedIds = new Set<string>();
+    if (playerId) trackedIds.add(playerId);
+    for (const a of planAssertions) {
+      if (a.target.startsWith('entity.')) {
+        const rest = a.target.slice('entity.'.length);
+        const lastDot = rest.lastIndexOf('.');
+        if (lastDot > 0) trackedIds.add(rest.slice(0, lastDot));
+      }
+    }
+    const beforeMap = new Map<string, EntityKinematicsSnapshot>();
+    for (const tid of trackedIds) {
+      const ent = engine.scene.get(tid);
+      if (ent) {
+        beforeMap.set(tid, {
+          pos: [round3(ent.transform.x), round3(ent.transform.y), round3(ent.transform.z)],
+          vel: [round3(ent.vx), round3(ent.vy), round3(ent.vz)],
+          grounded: Boolean(ent.grounded),
+        });
+      }
+    }
+
+    const planInputs = plan?.inputs ?? [];
+    const planAxes = plan?.axes ?? [];
+    const planKeys = Array.from(new Set(planInputs.map((s) => s.key)));
+    const planAxisNames = Array.from(new Set(planAxes.map((s) => s.name)));
+    const heldPlanKeys = new Set<string>();
+    const activePlanAxes = new Map<string, number>();
+    const collisionMap = new Map<
+      string,
+      { aId: string; aTag: string; bId: string; bTag: string }
+    >();
+
     const idleFrames = Math.min(30, Math.floor(frames / 3));
     const moveStart = idleFrames;
     const jumpStart = idleFrames + 12;
     const jumpEnd = Math.min(frames, jumpStart + 8);
 
     for (let f = 0; f < frames; f++) {
-      if (simulateInput && playerStartPos) {
+      if (hasCustomInputs) {
+        for (const key of planKeys) {
+          const shouldHold = planInputs.some(
+            (s) => s.key === key && f >= s.startFrame && f < s.endFrame
+          );
+          if (shouldHold !== heldPlanKeys.has(key)) {
+            engine.input.setVirtualKey(key, shouldHold);
+            if (shouldHold) heldPlanKeys.add(key);
+            else heldPlanKeys.delete(key);
+          }
+        }
+        for (const axisName of planAxisNames) {
+          let axisVal = 0;
+          for (const s of planAxes) {
+            if (s.name === axisName && f >= s.startFrame && f < s.endFrame) {
+              axisVal = s.value;
+            }
+          }
+          if ((activePlanAxes.get(axisName) ?? 0) !== axisVal) {
+            engine.input.setVirtualAxis(axisName, axisVal);
+            activePlanAxes.set(axisName, axisVal);
+          }
+        }
+      } else if (simulateInput && playerStartPos) {
         engine.input.setVirtualKey('KeyW', f >= moveStart && f < frames - 5);
         engine.input.setVirtualKey('ArrowRight', f >= moveStart && f < moveStart + 25);
         engine.input.setVirtualKey('Space', f >= jumpStart && f < jumpEnd);
       }
 
-      engine.stepOneFrame();
+      const frameCollisions = engine.stepOneFrame();
       framesRun = f + 1;
+
+      for (const ev of frameCollisions) {
+        const pairKey =
+          ev.entityA.id < ev.entityB.id
+            ? `${ev.entityA.id}|${ev.entityB.id}`
+            : `${ev.entityB.id}|${ev.entityA.id}`;
+        if (!collisionMap.has(pairKey) && collisionMap.size < 60) {
+          collisionMap.set(pairKey, {
+            aId: ev.entityA.id,
+            aTag: ev.entityA.tag,
+            bId: ev.entityB.id,
+            bTag: ev.entityB.tag,
+          });
+        }
+      }
 
       const hud = engine.getHud();
       if (f < 30 && hud.phase === 'gameover' && !instantGameOverDetected) {
@@ -232,6 +321,12 @@ export async function verifySceneRuntimePlaytest(
     engine.input.setVirtualKey('KeyW', false);
     engine.input.setVirtualKey('ArrowRight', false);
     engine.input.setVirtualKey('Space', false);
+    for (const key of heldPlanKeys) {
+      engine.input.setVirtualKey(key, false);
+    }
+    for (const axisName of activePlanAxes.keys()) {
+      engine.input.setVirtualAxis(axisName, 0);
+    }
 
     // 終了後の座標・落下・移動チェック
     for (const ent of engine.scene.getAll()) {
@@ -287,6 +382,51 @@ export async function verifySceneRuntimePlaytest(
         }
       }
     }
+    // Goal Contract アサーション評価（playtestPlan が含まれる場合）
+    let assertionResults: PlayAssertionResult[] | undefined;
+    let assertionsPassed: boolean | undefined;
+    if (planAssertions.length > 0) {
+      const entityStates = Array.from(trackedIds).map((tid) => {
+        const before = beforeMap.get(tid);
+        const live = engine.scene.get(tid);
+        if (!live) {
+          return { id: tid, removed: true, after: null, deltaPos: null };
+        }
+        const after: EntityKinematicsSnapshot = {
+          pos: [round3(live.transform.x), round3(live.transform.y), round3(live.transform.z)],
+          vel: [round3(live.vx), round3(live.vy), round3(live.vz)],
+          grounded: Boolean(live.grounded),
+        };
+        const deltaPos: [number, number, number] | null = before
+          ? [
+              round3(after.pos[0] - before.pos[0]),
+              round3(after.pos[1] - before.pos[1]),
+              round3(after.pos[2] - before.pos[2]),
+            ]
+          : null;
+        return { id: tid, removed: false, after, deltaPos };
+      });
+      const evalRes = evaluatePlayAssertions(planAssertions, {
+        engine,
+        hud: finalHud,
+        variables: engine.scene.getVariables(),
+        entityStates,
+        collisionSummary: Array.from(collisionMap.values()),
+        scriptErrorCount: scriptErrors.length,
+      });
+      assertionResults = evalRes.results;
+      assertionsPassed = evalRes.passed;
+      for (const r of evalRes.results) {
+        if (!r.passed) {
+          issues.push({
+            severity: 'error',
+            code: 'assertion_failed',
+            message: `Goal Contract 不合格: ${r.message}`,
+          });
+        }
+      }
+    }
+
     const durationMs = Math.max(
       1,
       Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0)
@@ -294,10 +434,14 @@ export async function verifySceneRuntimePlaytest(
     const errorCount = issues.filter((i) => i.severity === 'error').length;
     const warnCount = issues.filter((i) => i.severity === 'warning').length;
     const ok = errorCount === 0;
+    const assertionSuffix =
+      assertionResults && assertionResults.length > 0
+        ? ` / Goal Contract ${assertionResults.filter((r) => r.passed).length}/${assertionResults.length}`
+        : '';
 
     const summaryJa = ok
-      ? `✅ ${framesRun}フレーム実動作テスト合格（エラー 0件${warnCount > 0 ? ` / 注意 ${warnCount}件` : ''} / HUD: ${finalHud.phase} / ${durationMs}ms）`
-      : `❌ ${framesRun}フレーム実動作テストで問題 ${errorCount}件検出（Pythonエラー ${scriptErrors.length}件 / HUD: ${finalHud.phase}）`;
+      ? `✅ ${framesRun}フレーム実動作テスト合格（エラー 0件${warnCount > 0 ? ` / 注意 ${warnCount}件` : ''}${assertionSuffix} / HUD: ${finalHud.phase} / ${durationMs}ms）`
+      : `❌ ${framesRun}フレーム実動作テストで問題 ${errorCount}件検出（Pythonエラー ${scriptErrors.length}件${assertionSuffix} / HUD: ${finalHud.phase}）`;
 
     return {
       ok,
@@ -313,6 +457,8 @@ export async function verifySceneRuntimePlaytest(
       issues,
       playerMovedDistance,
       summaryJa,
+      ...(plan ? { usedPlaytestPlan: true } : {}),
+      ...(assertionResults ? { assertionsPassed, assertionResults } : {}),
     };
   } catch (err) {
     const durationMs = Math.max(

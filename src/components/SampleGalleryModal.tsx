@@ -29,6 +29,17 @@ interface FeaturedConfig {
 
 const FEATURED_GAMES: readonly FeaturedConfig[] = [
   {
+    id: 'blocka-warriors',
+    emoji: '⚔️',
+    title: 'Blocka Warriors（ゼルダ無双風）',
+    tag: 'ゼルダ無双風 · 群戦/無双乱舞/拠点制圧',
+    gradient: 'linear-gradient(135deg, rgba(185,28,28,0.56) 0%, rgba(202,138,4,0.44) 100%)',
+    border: '#f59e0b',
+    accent: '#fde047',
+    fallbackDesc:
+      '岩・草木・小さい家のある広大なハイラル戦場で、3頭身勇者が大量の魔物兵を一騎当千！コンボ・強攻撃・無双乱舞・拠点制圧＆士気・ウィークポイントスマッシュ・戦況ミニマップを収録。',
+  },
+  {
     id: 'blocka-ocarina',
     emoji: '🗡️',
     title: 'Blocka Ocarina（時のオカリナ風）',

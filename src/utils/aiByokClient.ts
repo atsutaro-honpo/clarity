@@ -1161,16 +1161,35 @@ export async function runByokGenerateWithSelfRepair<TPayload>(
   };
 }
 
+export interface BuildVisualInspectionPromptOptions {
+  viewLabels?: readonly string[];
+  diagnosticHints?: readonly string[];
+}
+
 /**
- * ビューポートのスクリーンショットをマルチモーダル AI に見せ、
+ * ビューポートのスクリーンショット（単一または複数アングル）をマルチモーダル AI に見せ、
  * 浮遊・埋没・暗すぎ・明るすぎ・めり込み・構図破綻を点検するプロンプトを生成する。
  */
-export function buildVisualInspectionPrompt(sceneSummaryText: string, goalJa?: string): string {
+export function buildVisualInspectionPrompt(
+  sceneSummaryText: string,
+  goalJa?: string,
+  options: BuildVisualInspectionPromptOptions = {}
+): string {
   const goalBlock = goalJa?.trim() ? `\n## 意図したゲーム内容\n${goalJa.trim()}\n` : '';
+  const viewBlock =
+    options.viewLabels && options.viewLabels.length > 1
+      ? `\n## 添付スクリーンショット（順番通り）\n${options.viewLabels.map((l, i) => `- 画像${i + 1}: ${l}`).join('\n')}\n`
+      : '';
+  const diagBlock =
+    options.diagnosticHints && options.diagnosticHints.length > 0
+      ? `\n## 静的診断で注目している箇所（3D→2D 照合ヒント）\n${options.diagnosticHints.map((h) => `- ${h}`).join('\n')}\n`
+      : '';
   return [
     'あなたは 3D ゲームエンジン（Clarity Engine）のビジュアル QA 審査員です。',
     '添付された 3D ビューポートのスクリーンショットと現在のシーン構成を確認し、見た目の明確な破綻がないか診断してください。',
     goalBlock,
+    viewBlock,
+    diagBlock,
     '## 点検項目（重要度順）',
     '1. floating: キャラクター・敵・建物・木・岩などが地面や足場から不自然に宙に浮いている（意図的な浮遊コインや空島は除く）。',
     '2. buried: プレイヤー・敵・建物・コインが地面や地形に半分以上埋まっている・沈んでいる。',
@@ -1318,6 +1337,8 @@ export function parseVisualInspectionResponse(
 export interface InspectViewportScreenshotParams {
   config: AIByokConfig;
   screenshotDataUrl: string;
+  additionalScreenshots?: ReadonlyArray<{ label: string; dataUrl: string }>;
+  diagnosticHints?: readonly string[];
   sceneSummary: string;
   goalJa?: string;
   signal?: AbortSignal;
@@ -1325,21 +1346,41 @@ export interface InspectViewportScreenshotParams {
 }
 
 /**
- * ビューポート画像をマルチモーダル AI（Gemini / OpenAI / Claude / 互換）へ送り、
+ * ビューポート画像（メイン＋任意マルチアングル）をマルチモーダル AI（Gemini / OpenAI / Claude / 互換）へ送り、
  * 見た目の破綻（浮遊・埋没・暗すぎ・白飛び・めり込み・構図）を検査する。
  */
 export async function inspectViewportScreenshotWithByok(
   params: InspectViewportScreenshotParams
 ): Promise<VisualInspectionResult> {
-  const { config, screenshotDataUrl, sceneSummary, goalJa, signal, fetchImpl } = params;
-  const prompt = buildVisualInspectionPrompt(sceneSummary, goalJa);
+  const {
+    config,
+    screenshotDataUrl,
+    additionalScreenshots,
+    diagnosticHints,
+    sceneSummary,
+    goalJa,
+    signal,
+    fetchImpl,
+  } = params;
+  const extra = (additionalScreenshots ?? []).filter((s) => Boolean(s.dataUrl));
+  const viewLabels =
+    extra.length > 0
+      ? ['メイン視点（現在カメラ）', ...extra.map((s) => s.label)]
+      : undefined;
+  const prompt = buildVisualInspectionPrompt(sceneSummary, goalJa, {
+    viewLabels,
+    diagnosticHints,
+  });
   const meta = AI_BYOK_PROVIDERS[config.provider];
   const raw = await callByokProvider(config, prompt, {
     signal,
     fetchImpl,
     enforceJson: config.enforceJson !== false,
     maxOutputTokens: 900,
-    images: [{ dataUrl: screenshotDataUrl }],
+    images: [
+      { dataUrl: screenshotDataUrl },
+      ...extra.map((s) => ({ dataUrl: s.dataUrl })),
+    ],
     stream: false,
   });
   return parseVisualInspectionResponse(raw, screenshotDataUrl, `${meta.shortLabel} / ${config.model}`);
@@ -1347,11 +1388,13 @@ export async function inspectViewportScreenshotWithByok(
 
 /**
  * 視覚チェックで検出された見た目の破綻を直すためのバッチパッチ修復プロンプトを生成する。
+ * Clarity Engine 実スキーマ（transform / environment.skyPreset / ambientIntensity 等）に完全準拠。
  */
 export function buildVisualRepairPrompt(
   inspection: VisualInspectionResult,
   currentSummary: string,
-  goalJa?: string
+  goalJa?: string,
+  diagnosticHints?: readonly string[]
 ): string {
   const issueLines = inspection.issues.map((issue, i) => {
     const label = VISUAL_CATEGORY_LABEL_JA[issue.category] ?? issue.category;
@@ -1361,14 +1404,16 @@ export function buildVisualRepairPrompt(
 
   return [
     '添付の 3D ビューポートスクリーンショットを視覚チェックした結果、以下の見た目の破綻が検出されました。',
-    '既存のゲームロジックや Python スクリプトを壊さずに、見た目（位置 y・サイズ・環境光/空プリセット・カメラ配置など）を修復する差分パッチ `{ "ops": [...] }` の JSON オブジェクトのみを出力してください。',
+    '既存のゲームロジックや Python スクリプトを壊さずに、見た目（transform 座標/サイズ・環境光/空プリセットなど）を修復する差分パッチ `{ "ops": [...] }` の JSON オブジェクトのみを出力してください。',
     goalJa?.trim() ? `\n## 元のゲーム目標\n${goalJa.trim()}` : '',
+    diagnosticHints && diagnosticHints.length > 0
+      ? `\n## 静的診断・対象座標ヒント\n${diagnosticHints.map((h) => `- ${h}`).join('\n')}`
+      : '',
     `\n## 視覚チェック結果（スコア: ${inspection.score}/100）\n${inspection.summaryJa}`,
     issueLines.length > 0 ? `\n## 修復すべき視覚エラー一覧\n${issueLines.join('\n')}` : '',
-    '\n## 使える主な修復 op',
-    '- `{ "op": "update_entity", "id": "<entityId>", "patch": { "position": [x, y, z], "scale": [sx, sy, sz], "rotation": [rx, ry, rz] } }`',
-    '- `{ "op": "set_sky_preset", "preset": "day" | "sunset" | "night" | "space" | "forest" }`',
-    '- `{ "op": "set_environment", "environment": { "ambientColor": "#...", "directionalIntensity": 1.1, "fogNear": 40, "fogFar": 220 } }`',
+    '\n## 使える主な修復 op（厳密なキー名）',
+    '- `{ "op": "update_entity", "id": "<entityId>", "patch": { "transform": { "x": 0, "y": 1, "z": 0, "scaleX": 1, "scaleY": 1, "scaleZ": 1, "rotationY": 0 } } }`',
+    '- `{ "op": "set_environment", "environment": { "skyPreset": "none" | "morning" | "day" | "sunset" | "night", "ambientIntensity": 1.1, "fogEnabled": true, "fogNear": 40, "fogFar": 220 } }`',
     '\n## 現在のシーン構成',
     currentSummary.slice(0, 4000),
     '\n説明文やコードフェンスは出力せず、有効な `{ "ops": [...] }` JSON オブジェクトのみを返してください。',

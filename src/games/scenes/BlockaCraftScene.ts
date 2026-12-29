@@ -44,8 +44,15 @@ def on_start(self, ctx, state):
     state["was_underwater"] = False
     state["bubble_timer"] = 0.0
     state["all_cleared"] = False
+    state["kills"] = 0
+    state["elapsed"] = 0.0
+    state["visited_cave"] = False
+    state["visited_fortress"] = False
+    state["elder_talked"] = False
+    state["lord_slain"] = False
     state["total_enemies"] = len(ctx.scene.find_by_tag("enemy"))
     state["last_coins"] = len(ctx.scene.find_by_tag("coin"))
+    ctx.set_variable("clarity_game_id", "native-blockacraft")
     ctx.set_variable("skeletons_left", state["total_enemies"])
     ctx.set_variable("player_hp", 100)
     ctx.set_variable("weapon_slot", 10)
@@ -53,6 +60,9 @@ def on_start(self, ctx, state):
     ctx.set_variable("weapon_fired_at", 0)
     ctx.set_variable("player_underwater", False)
     ctx.set_hud({"message": "⛏️ 町・洞窟・要塞を冒険！左:掘る 右:置く [E]:剣攻撃 [F]:飛行 [1-9,0,-,=]:12種ブロック"})
+    ctx.show_dialogue([
+        {"speaker": "村長エルダー", "text": "よく来てくれた冒険者よ！北東のクリスタル洞窟と北西の要塞に骸骨たちが現れた。まずは要塞の黒曜石ポータルを封じてくれ！", "portrait": "🧙", "accentColor": "#38bdf8", "mood": "determined", "duration": 4.8},
+    ], mode="comms", dialogue_id="mc_elder_intro")
 
 # 毎フレーム呼ばれる更新処理（dt は前フレームからの経過秒数）
 def on_update(self, ctx, dt, collisions, state):
@@ -70,6 +80,7 @@ def on_update(self, ctx, dt, collisions, state):
     hud = ctx.get_hud()
     if hud.get("phase", "playing") != "playing":
         return
+    state["elapsed"] = state.get("elapsed", 0.0) + min(0.05, max(0.001, dt))
 
     px = self.transform.x
     py = self.transform.y
@@ -128,7 +139,43 @@ def on_update(self, ctx, dt, collisions, state):
     enemies = ctx.scene.find_by_tag("enemy")
     remaining = len(enemies)
     if ctx.get_variable("skeletons_left") != remaining:
+        prev_rem = int(ctx.get_variable("skeletons_left") or state["total_enemies"])
+        if remaining < prev_rem:
+            state["kills"] = state.get("kills", 0) + (prev_rem - remaining)
+            if state["kills"] >= 2 and int(ctx.get_variable("weapon_tier") or 2) < 3:
+                ctx.set_variable("weapon_tier", 3)
+                ctx.unlock_achievement({
+                    "id": "mc_weapon_upgrade",
+                    "title": "ダイヤ鍛造覚醒",
+                    "description": "魔物を討伐し剣が Lv3 に強化された",
+                    "icon": "⚔️",
+                }, "native-blockacraft")
+                ctx.show_dialogue([
+                    {"speaker": "鍛冶屋ドワーフ", "text": "剣が馴染んできたな！威力アップ(Lv3)だ、そのままスケルトンロードを叩け！", "portrait": "⚒️", "accentColor": "#facc15", "mood": "happy", "duration": 3.8},
+                ], mode="comms", dialogue_id="mc_blade_lv3")
         ctx.set_variable("skeletons_left", remaining)
+
+    # スケルトンロード討伐チェック
+    if not state.get("lord_slain", False) and ctx.scene.get("mc_skel_king") is None:
+        state["lord_slain"] = True
+        ctx.unlock_achievement({
+            "id": "mc_lord_slayer",
+            "title": "スケルトンロード討伐",
+            "description": "要塞の魔王スケルトンロードを撃破した",
+            "icon": "👑",
+        }, "native-blockacraft")
+        ctx.show_dialogue([
+            {"speaker": "村長エルダー", "text": "なんと…スケルトンロードを討ち取ったか！残る骸骨も片付ければ村は救われるぞ！", "portrait": "🧙", "accentColor": "#facc15", "mood": "happy", "duration": 4.2},
+        ], mode="comms", dialogue_id="mc_lord_down")
+
+    # 村長NPC接近ヒント（初回のみ）
+    elder = ctx.scene.get("mc_npc_elder")
+    if elder is not None and not state.get("elder_talked", False):
+        if math.hypot(px - elder.transform.x, pz - elder.transform.z) < 3.6:
+            state["elder_talked"] = True
+            ctx.show_dialogue([
+                {"speaker": "村長エルダー", "text": "東の洞窟で鉱石と秘宝を、西の要塞で骸骨王を探してくれ！[E]でダイヤの剣が振れるぞ。", "portrait": "🧙", "accentColor": "#4ade80", "mood": "neutral", "duration": 4.2},
+            ], mode="comms", dialogue_id="mc_elder_hint")
 
     # 秘宝（レリック）を拾うと HP を +25 回復
     coins = len(ctx.scene.find_by_tag("coin"))
@@ -189,7 +236,8 @@ def on_update(self, ctx, dt, collisions, state):
 
         if hit_enemy is not None:
             # 敵にダメージを与え、プレイヤーから外側へ吹き飛ばす（ノックバック）
-            apply_damage(hit_enemy, 30, "player", ctx, {"attackerPos": {"x": px, "y": py, "z": pz}})
+            sword_dmg = 44 if int(ctx.get_variable("weapon_tier") or 2) >= 3 else 30
+            apply_damage(hit_enemy, sword_dmg, "player", ctx, {"attackerPos": {"x": px, "y": py, "z": pz}})
             kdx = hit_enemy.transform.x - px
             kdz = hit_enemy.transform.z - pz
             kdist = math.sqrt(kdx * kdx + kdz * kdz)
@@ -245,10 +293,66 @@ def on_update(self, ctx, dt, collisions, state):
     if remaining == 0 and state["total_enemies"] > 0 and not state["all_cleared"]:
         state["all_cleared"] = True
         ctx.sound.play_clear()
+        ctx.scene.set_environment({
+            "skyPreset": "morning",
+            "backgroundColor": "#7dd3fc",
+            "fogEnabled": True,
+            "fogColor": "#fef3c7",
+            "fogNear": 68,
+            "fogFar": 225,
+            "ambientIntensity": 1.05,
+        })
+        aura = ctx.scene.get("mc_fortress_aura")
+        if aura is not None:
+            aura.renderable.visible = False
+        beacon = ctx.scene.get("mc_quest_beacon")
+        if beacon is not None:
+            beacon.renderable.color = "#4ade80"
+            beacon.renderable.visualAccent = "#fef08a"
+        ctx.unlock_achievement({
+            "id": "mc_all_cleared",
+            "title": "ブロッカタウンの英雄",
+            "description": "すべてのスケルトンを討伐した",
+            "icon": "🏆",
+        }, "native-blockacraft")
+        ctx.show_dialogue([
+            {"speaker": "村長エルダー", "text": "おおっ、すべての骸骨を追い払ってくれたか！朝日とともに町に平和が戻ったぞ。自由に建築を楽しんでくれ！", "portrait": "🧙", "accentColor": "#4ade80", "mood": "happy", "duration": 5.0},
+        ], mode="comms", dialogue_id="mc_victory_comms")
         ctx.set_hud({"message": "🏆 すべてのスケルトンを討伐した！要塞の秘宝ゴールへ向かおう！"})
         return
 
     zone = _detect_zone(px, pz)
+    if zone == "🕳️ クリスタル洞窟" and not state.get("visited_cave", False):
+        state["visited_cave"] = True
+        ctx.unlock_achievement({
+            "id": "mc_cave_found",
+            "title": "洞窟探検家",
+            "description": "雪冠のクリスタル洞窟に到達した",
+            "icon": "💎",
+        }, "native-blockacraft")
+        ctx.show_dialogue([
+            {"speaker": "村長エルダー", "text": "クリスタル洞窟に辿り着いたな！金やダイヤの鉱石を掘って装備を役立てよう。", "portrait": "💎", "accentColor": "#38bdf8", "mood": "surprised", "duration": 3.8},
+        ], mode="comms", dialogue_id="mc_cave_intro")
+    elif zone == "🏰 スケルトン要塞" and not state.get("visited_fortress", False):
+        state["visited_fortress"] = True
+        ctx.scene.set_environment({
+            "skyPreset": "sunset",
+            "backgroundColor": "#451a03",
+            "fogEnabled": True,
+            "fogColor": "#7c2d12",
+            "fogNear": 48,
+            "fogFar": 175,
+            "ambientIntensity": 0.78,
+        })
+        ctx.unlock_achievement({
+            "id": "mc_fortress_found",
+            "title": "要塞突入",
+            "description": "北西のスケルトン要塞に踏み込んだ",
+            "icon": "🏰",
+        }, "native-blockacraft")
+        ctx.show_dialogue([
+            {"speaker": "スケルトンロード", "text": "フハハ…愚かな人間め、この黒曜石要塞から生きて帰れると思うな！", "portrait": "☠️", "accentColor": "#a855f7", "side": "right", "mood": "angry", "duration": 4.2},
+        ], mode="comms", dialogue_id="mc_fortress_intro")
     ctx.set_hud({"message": f"{zone} ｜ 💀 骸骨 残{remaining}体 ｜ 💎 秘宝 残{coins}個 ｜ [E]剣攻撃 [F]飛行"})
 `;
 
@@ -995,6 +1099,10 @@ export function createNativeBlockaCraftScene(): SceneJSON {
 
   for (const sk of skeletonConfigs) {
     const app = getCharacterPresetAppearance(sk.presetId);
+    if (sk.presetId === 'skeleton_king') {
+      app.accessory = 'cape';
+      app.accentColor = '#9333ea';
+    }
     entities.push(
       createEntity({
         id: sk.id,
@@ -1039,6 +1147,66 @@ export function createNativeBlockaCraftScene(): SceneJSON {
       })
     );
   }
+
+  // ブロッカタウンの村長 NPC（物語クエストガイド）＋要塞オーラ柱＆誘導光柱
+  entities.push(
+    createEntity({
+      id: 'mc_npc_elder',
+      name: '村長エルダー',
+      tag: 'npc',
+      transform: {
+        x: 3.5,
+        y: hAt(4, 9) + 1.0,
+        z: 9.0,
+        rotationY: -0.6,
+        width: 0.85,
+        height: 1.75,
+        depth: 0.85,
+      },
+      renderable: {
+        type: 'character3d',
+        color: '#2563eb',
+        character: {
+          ...getCharacterPresetAppearance('mage'),
+          faceStyle: 'smile',
+          hatStyle: 'wizard',
+          accessory: 'royal_scarf',
+          accentColor: '#facc15',
+          hairColor: '#e2e8f0',
+        },
+      },
+      isStatic: true,
+      isTrigger: true,
+    }),
+    createEntity({
+      id: 'mc_fortress_aura',
+      name: 'スケルトンロード オーラ柱',
+      tag: 'vfx',
+      transform: { x: -18, y: fy0 + 3.2, z: -16.5, width: 3.4, height: 6.4, depth: 3.4 },
+      renderable: {
+        type: 'box3d',
+        color: '#a855f7',
+        visualPreset: 'aura_pillar',
+        visualAccent: '#ef4444',
+      },
+      isStatic: true,
+      isTrigger: true,
+    }),
+    createEntity({
+      id: 'mc_quest_beacon',
+      name: 'スケルトン要塞 光柱マーカー',
+      tag: 'vfx',
+      transform: { x: -18, y: fy0 + 9.0, z: -16.5, width: 2.8, height: 18.0, depth: 2.8 },
+      renderable: {
+        type: 'box3d',
+        color: '#a855f7',
+        visualPreset: 'story_beacon',
+        visualAccent: '#facc15',
+      },
+      isStatic: true,
+      isTrigger: true,
+    })
+  );
 
   // ==================== 9. 🐑 羊＆山ヤギ（牧場＋雪冠の山腹） ====================
   const animalConfigs: ReadonlyArray<{
@@ -1097,13 +1265,14 @@ export function createNativeBlockaCraftScene(): SceneJSON {
   }
 
   // ==================== 10. 広大な遠景パノラマ（岩盤・草原・海・雪冠山脈・雲） ====================
-  addDecorBlock('mc_bedrock_foundation', 'Bedrock Foundation', 'terrain', 0, -2, 0, 260, 1, 260, '#1f2937');
-  // 52×52 破壊エリア [-26.5..25.5] を取り囲む広大な外周草原
-  addDecorBlock('mc_outer_north', 'Outer Plains North', 'terrain', 0, -0.5, -78.5, 260, 1.0, 104, '#4ea832');
-  addDecorBlock('mc_outer_south', 'Outer Plains South', 'terrain', 0, -0.5, 77.5, 260, 1.0, 104, '#56b538');
-  addDecorBlock('mc_outer_west', 'Outer Plains West', 'terrain', -78.5, -0.5, -0.5, 104, 1.0, 52, '#4d9f31');
-  addDecorBlock('mc_outer_east', 'Outer Plains East', 'terrain', 77.5, -0.5, -0.5, 104, 1.0, 52, '#4d9f31');
-  addDecorBlock('mc_outer_sea', 'Outer Ocean', 'water', 92, -0.15, 72, 76, 0.4, 80, '#0ea5e9', {
+  // minY=-4 の 128×128 voxelWorld より確実に下へ配置して Z-fighting を防止
+  addDecorBlock('mc_bedrock_foundation', 'Bedrock Foundation', 'terrain', 0, -5.5, 0, 320, 1, 320, '#1f2937');
+  // 128×128 破壊エリア [-64..+64] の外側だけを取り囲む遠景草原（ボクセル面との重なり・チカチカ防止）
+  addDecorBlock('mc_outer_north', 'Outer Plains North', 'terrain', 0, -0.55, -112, 320, 1.0, 96, '#4ea832');
+  addDecorBlock('mc_outer_south', 'Outer Plains South', 'terrain', 0, -0.55, 112, 320, 1.0, 96, '#56b538');
+  addDecorBlock('mc_outer_west', 'Outer Plains West', 'terrain', -112, -0.55, 0, 96, 1.0, 128, '#4d9f31');
+  addDecorBlock('mc_outer_east', 'Outer Plains East', 'terrain', 112, -0.55, 0, 96, 1.0, 128, '#4d9f31');
+  addDecorBlock('mc_outer_sea', 'Outer Ocean', 'water', 104, -0.15, 104, 76, 0.4, 76, '#0ea5e9', {
     isTrigger: true,
     opacity: 0.78,
     roughness: 0.12,
@@ -1141,13 +1310,13 @@ export function createNativeBlockaCraftScene(): SceneJSON {
   });
 
   // 遠景の海に浮かぶヨット（Blocka Kart GP / Royale と統一した高品質ビジュアル）
-  addDecorBlock('mc_outer_boat_1', 'Valley Cove Sailboat A', 'decor', 78, 2.8, 56, 3.4, 6.2, 7.4, '#f8fafc', {
+  addDecorBlock('mc_outer_boat_1', 'Valley Cove Sailboat A', 'decor', 92, 2.8, 92, 3.4, 6.2, 7.4, '#f8fafc', {
     isTrigger: true,
     rotationY: 0.75,
     visualPreset: 'sailboat',
     visualAccent: '#0284c7',
   });
-  addDecorBlock('mc_outer_boat_2', 'Valley Cove Sailboat B', 'decor', 102, 2.8, 82, 3.4, 6.2, 7.4, '#f8fafc', {
+  addDecorBlock('mc_outer_boat_2', 'Valley Cove Sailboat B', 'decor', 114, 2.8, 114, 3.4, 6.2, 7.4, '#f8fafc', {
     isTrigger: true,
     rotationY: 2.1,
     visualPreset: 'sailboat',
@@ -1201,6 +1370,40 @@ export function createNativeBlockaCraftScene(): SceneJSON {
           showWorldHpBar: false,
         },
         script: { enabled: true, language: 'python', code: BLOCKACRAFT_ADVENTURE_SCRIPT },
+      },
+    })
+  );
+
+  // ==================== 8. 外周 128×128 (8×8 チャンク) フロンティア・ボクセルワールド ====================
+  // 中央 52×52 の町・洞窟・要塞を空けつつ、東=砂漠オアシス / 北=雪原山脈 / 西=苔むす森 / 南=草原＆砂浜をシームレス接続
+  entities.push(
+    createEntity({
+      id: 'mc_outer_voxel_world',
+      name: 'BlockaCraft 128x128 Frontier Chunks',
+      tag: 'voxel_world',
+      isStatic: true,
+      transform: { x: 0, y: 0, z: 0, width: 128, height: 64, depth: 128 },
+      renderable: {
+        type: 'voxelWorld',
+        color: '#4ea832',
+        voxelWorld: {
+          seed: 2026,
+          chunkSize: 16,
+          minChunkX: -4,
+          maxChunkX: 3,
+          minChunkZ: -4,
+          maxChunkZ: 3,
+          minY: -4,
+          height: 32,
+          biomePreset: 'blockacraft_frontier',
+          excludeBounds: {
+            minX: GRID_MIN_X,
+            maxX: GRID_MAX_X,
+            minZ: GRID_MIN_Z,
+            maxZ: GRID_MAX_Z,
+          },
+          edits: {},
+        },
       },
     })
   );

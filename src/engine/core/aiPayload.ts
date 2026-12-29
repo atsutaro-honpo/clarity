@@ -1,3 +1,9 @@
+import {
+  parsePlaytestPlan,
+  type PlayAssertionResult,
+  type PlaytestPlan,
+} from './aiPlayAssertions';
+import { applyScriptPatches } from './aiScriptPatch';
 import type { BehaviorPackId } from './behaviors/types';
 import {
   CHARACTER_PRESETS,
@@ -166,10 +172,12 @@ export type ParsedAIPayload =
       kind: 'scene';
       scene: SceneJSON;
       visuals?: Record<string, unknown>;
+      playtestPlan?: PlaytestPlan;
     }
   | {
       kind: 'batch';
       ops: Array<Record<string, unknown>>;
+      playtestPlan?: PlaytestPlan;
     };
 
 function tryParseJsonObject(candidate: string): Record<string, unknown> | null {
@@ -183,7 +191,8 @@ function tryParseJsonObject(candidate: string): Record<string, unknown> | null {
 
 function normalizeScenePayload(
   rawScene: Record<string, unknown>,
-  visuals?: Record<string, unknown>
+  visuals?: Record<string, unknown>,
+  playtestPlan?: PlaytestPlan
 ): { ok: true; payload: ParsedAIPayload } | { ok: false; error: string } {
   const entities = rawScene.entities;
   if (!Array.isArray(entities)) {
@@ -204,7 +213,7 @@ function normalizeScenePayload(
     normalizedEntities.push(resolved.entity);
   }
 
-  const { visuals: _ignoredVisuals, ...restScene } = rawScene;
+  const { visuals: _ignoredVisuals, playtestPlan: _ignoredPlan, ...restScene } = rawScene;
   const sceneObj = {
     version: rawScene.version === undefined ? 2 : rawScene.version,
     ...restScene,
@@ -217,6 +226,7 @@ function normalizeScenePayload(
       kind: 'scene',
       scene: sceneObj,
       ...(visuals ? { visuals } : {}),
+      ...(playtestPlan ? { playtestPlan } : {}),
     },
   };
 }
@@ -271,6 +281,9 @@ export function extractAIJsonPayload(
     };
   }
 
+  const parsedPlanRes = parsePlaytestPlan(parsed.playtestPlan);
+  const playtestPlan = parsedPlanRes.plan;
+
   if (Array.isArray(parsed.ops)) {
     const ops: Array<Record<string, unknown>> = [];
     for (let i = 0; i < parsed.ops.length; i++) {
@@ -280,17 +293,24 @@ export function extractAIJsonPayload(
       }
       ops.push(item);
     }
-    return { ok: true, payload: { kind: 'batch', ops } };
+    return {
+      ok: true,
+      payload: {
+        kind: 'batch',
+        ops,
+        ...(playtestPlan ? { playtestPlan } : {}),
+      },
+    };
   }
 
   const visuals = isPlainObject(parsed.visuals) ? parsed.visuals : undefined;
 
   if (isPlainObject(parsed.scene)) {
-    return normalizeScenePayload(parsed.scene, visuals);
+    return normalizeScenePayload(parsed.scene, visuals, playtestPlan);
   }
 
   if (Array.isArray(parsed.entities)) {
-    return normalizeScenePayload(parsed, visuals);
+    return normalizeScenePayload(parsed, visuals, playtestPlan);
   }
 
   return {
@@ -357,7 +377,14 @@ export function validateScopedBatchOps(
       continue;
     }
 
-    if (op === 'update' || op === 'update_entity' || op === 'set_script' || op === 'set_entity_script') {
+    if (
+      op === 'update' ||
+      op === 'update_entity' ||
+      op === 'set_script' ||
+      op === 'set_entity_script' ||
+      op === 'patch_script' ||
+      op === 'patch_entity_script'
+    ) {
       const id = typeof entry.id === 'string' ? entry.id.trim() : '';
       if (!id) {
         violations.push({
@@ -607,6 +634,7 @@ ${goal}
 - すべての \`width / height / depth > 0\`、地面・足場・コイン・ゴールがめり込んだり浮いたりしない座標にする。
 - \`components.script\` を書く場合は Python 3.14（\`snake_case\` API・禁止 import なし・\`ctx.get_hud().get("phase")\` のように dict アクセスを使用）にする。
 - \`environment.skyPreset\` / \`bgmPreset\` / \`tag: "water"\` / \`tag: "terrain"\` を活用して見栄えよく仕上げる。
+- 任意でトップレベルに \`playtestPlan\`（\`{"frames":90,"inputs":[{"key":"KeyW","startFrame":10,"endFrame":70}],"assertions":[{"label":"移動","target":"entity.player.distanceMoved","op":">","expected":0.5},{"target":"scriptErrors","op":"==","expected":0}]}\`）を含めると、生成直後のヘッドレス自動プレイで合格条件（Goal Contract）を自動採点できます。
 ${currentContext}
 ---
 
@@ -625,6 +653,8 @@ export interface AISelfRepairPromptOptions {
     code: string;
     message: string;
   }>;
+  assertionResults?: readonly PlayAssertionResult[];
+  autoFixSummary?: string;
   scopedViolations?: readonly ScopedBatchViolation[];
   scopedTargetIds?: readonly string[];
   allowSpawn?: boolean;
@@ -688,6 +718,16 @@ export function buildAISelfRepairPrompt(options: AISelfRepairPromptOptions): str
       for (const issue of nonScriptIssues) {
         lines.push(`- [${issue.severity}] (${issue.code}): ${issue.message}`);
       }
+    }
+  }
+  if (options.autoFixSummary) {
+    lines.push('\n## 既に決定論的オートフィクサーで自動修正済みの項目（再導入禁止）');
+    lines.push(options.autoFixSummary);
+  }
+  if (options.assertionResults && options.assertionResults.some((a) => !a.passed)) {
+    lines.push('\n## Goal Contract（合格条件）不合格項目（必須修正）');
+    for (const ar of options.assertionResults.filter((a) => !a.passed)) {
+      lines.push(`- ❌ ${ar.message}`);
     }
   }
   if (options.currentSummary) {
@@ -892,6 +932,36 @@ export function previewBatchOpsOnScene(
           enabled: entry.enabled !== false,
           language: 'python',
           code: entry.code,
+        };
+        break;
+      }
+
+      case 'patch_script':
+      case 'patch_entity_script': {
+        const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+        const existing = id ? tmp.get(id) : undefined;
+        if (!existing) {
+          return { ok: false, error: `ops[${i}]: 対象 Entity が見つかりません: "${id}"` };
+        }
+        const existingScript = existing.components.script as
+          | { enabled?: unknown; code?: unknown }
+          | undefined;
+        const originalCode =
+          typeof existingScript?.code === 'string' ? existingScript.code : '';
+        const patchRes = applyScriptPatches(originalCode, entry.edits);
+        if (!patchRes.ok) {
+          return {
+            ok: false,
+            error: `ops[${i}]: スクリプトパッチ適用失敗: ${patchRes.error}`,
+          };
+        }
+        existing.components.script = {
+          enabled:
+            entry.enabled !== undefined
+              ? Boolean(entry.enabled)
+              : existingScript?.enabled !== false,
+          language: 'python',
+          code: patchRes.code,
         };
         break;
       }

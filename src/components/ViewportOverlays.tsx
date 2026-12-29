@@ -1,5 +1,17 @@
 import React from 'react';
-import type { EngineSnapshot, HudState } from '../engine';
+import type {
+  AchievementToastPayload,
+  DialogueState,
+  EngineSnapshot,
+  GameResultPayload,
+  HudState,
+} from '../engine';
+import type { RecordGameResultSummary } from '../utils/gameProgress';
+import {
+  AchievementToastPopup,
+  CinematicDialogueOverlay,
+} from './CinematicDialogueOverlay';
+import { GameResultOverlay } from './GameResultOverlay';
 import type { TutorialDefinition } from '../games/TutorialScenes';
 import { getAssetById } from '../games/AssetCatalog';
 import { SHOW_LEGACY_TUTORIALS } from '../tutorials/tutorialConfig';
@@ -44,6 +56,12 @@ export interface ViewportOverlaysProps {
   onChangeFpsFov?: (fov: number) => void;
   onChangeBgmVolume?: (vol: number) => void;
   onChangeSfxVolume?: (vol: number) => void;
+  dialogue?: DialogueState | null;
+  onDismissDialogue?: (dialogueId: string) => void;
+  achievementToast?: AchievementToastPayload | null;
+  onHideAchievementToast?: () => void;
+  gameResult?: GameResultPayload | null;
+  gameResultSummary?: RecordGameResultSummary | null;
 }
 
 export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
@@ -84,6 +102,12 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
   onChangeFpsFov,
   onChangeBgmVolume,
   onChangeSfxVolume,
+  dialogue = null,
+  onDismissDialogue,
+  achievementToast = null,
+  onHideAchievementToast,
+  gameResult = null,
+  gameResultSummary = null,
 }) => (
   <>
     {/* チュートリアル手順ガイドカード（ステップチェック＆前後チュートリアル切替付き） */}
@@ -318,65 +342,35 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
       </div>
     )}
 
+    {/* Achievement Unlock Toast */}
+    {mode === 'play' && achievementToast && onHideAchievementToast && (
+      <AchievementToastPopup
+        toast={achievementToast}
+        isMobile={isMobile}
+        onHide={onHideAchievementToast}
+      />
+    )}
+
+    {/* Cinematic Dialogue / Live Comms Overlay */}
+    {mode === 'play' && hud.phase === 'playing' && dialogue && onDismissDialogue && (
+      <CinematicDialogueOverlay
+        dialogue={dialogue}
+        isMobile={isMobile}
+        hasBottomHotbar={hasBottomHotbar}
+        onDismiss={onDismissDialogue}
+      />
+    )}
+
     {/* Clear / GameOver Overlay */}
     {mode === 'play' && hud.phase !== 'playing' && (
-      <div
-        style={{
-          position: 'absolute',
-          inset: 0,
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          background: 'rgba(10, 15, 28, 0.55)',
-          backdropFilter: 'blur(3px)',
-          gap: 14,
-          pointerEvents: 'auto',
-        }}
-      >
-        <h1 style={{ margin: 0, fontSize: 32, color: '#f8fafc' }}>
-          {hud.phase === 'clear' ? 'STAGE CLEAR!' : 'GAME OVER'}
-        </h1>
-        {hud.message && (
-          <p style={{ margin: 0, fontSize: 16, color: '#cbd5e1' }}>
-            {hud.message}
-          </p>
-        )}
-        <div style={{ display: 'flex', gap: 10 }}>
-          <button
-            type="button"
-            onClick={onRestartGame}
-            style={{
-              padding: '10px 24px',
-              borderRadius: 8,
-              border: '1px solid #38bdf8',
-              background: '#0284c7',
-              color: '#ffffff',
-              fontSize: 16,
-              fontWeight: 700,
-              cursor: 'pointer',
-            }}
-          >
-            RETRY
-          </button>
-          <button
-            type="button"
-            onClick={onStopPlay}
-            style={{
-              padding: '10px 24px',
-              borderRadius: 8,
-              border: '1px solid #64748b',
-              background: '#1e293b',
-              color: '#f1f5f9',
-              fontSize: 16,
-              fontWeight: 700,
-              cursor: 'pointer',
-            }}
-          >
-            BACK TO EDIT
-          </button>
-        </div>
-      </div>
+      <GameResultOverlay
+        hud={hud}
+        result={gameResult}
+        summary={gameResultSummary}
+        isMobile={isMobile}
+        onRestartGame={onRestartGame}
+        onStopPlay={onStopPlay}
+      />
     )}
 
     {/* Autosave Restore Banner */}

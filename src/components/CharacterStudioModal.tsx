@@ -56,6 +56,9 @@ const FACE_OPTIONS: ReadonlyArray<readonly [CharacterFaceStyle, string]> = [
   ['smile', 'にっこり (Smile)'],
   ['determined', 'きりっと (Hero)'],
   ['cute', 'かわいい (Cute)'],
+  ['surprised', '😲 びっくり (Surprised)'],
+  ['angry', '😠 激怒・気迫 (Angry)'],
+  ['sad', '😢 かなしみ (Sad)'],
   ['visor', 'サイバー (Visor)'],
   ['cyclops', 'ひとつ目 (Cyclops)'],
   ['cat', 'ネコ顔 (Cat)'],
@@ -77,7 +80,9 @@ const HAT_OPTIONS: ReadonlyArray<readonly [CharacterHatStyle, string]> = [
 
 const ACCESSORY_OPTIONS: ReadonlyArray<readonly [CharacterAccessoryStyle, string]> = [
   ['none', 'なし'],
-  ['cape', 'マント'],
+  ['cape', 'マント（2段揺れ）'],
+  ['hero_cape_sword', '勇者のマント＆剣盾'],
+  ['royal_scarf', 'たなびく王家スカーフ'],
   ['backpack', 'ジェットパック'],
   ['sword', 'エネルギー剣'],
   ['sword_shield', '勇者の剣＆盾'],

@@ -13,6 +13,7 @@ import { createNativeBlockaCraftScene } from './scenes/BlockaCraftScene';
 import { createMiniBattleRoyaleScene } from './scenes/BattleRoyaleScene';
 import { createBlockaOdysseyScene } from './scenes/OdysseyKingdomScene';
 import { createBlockaOcarinaScene } from './scenes/OcarinaKingdomScene';
+import { createBlockaWarriorsScene } from './scenes/BlockaWarriorsScene';
 import { SHOOTING_RANGE_RIFLE_SCRIPT } from './scenes/BrShared';
 
 export { SHOOTING_RANGE_RIFLE_SCRIPT };
@@ -420,6 +421,25 @@ export const TUTORIAL_SCENES: readonly TutorialDefinition[] = [
   },
 
   // ==================== STEP 3: 本格ゲーム＆Script 応用 ====================
+  {
+    id: 'blocka-warriors',
+    category: 'script',
+    title: 'Blocka Warriors（ゼルダ無双風 3D 一騎当千アクション）',
+    goal: '1対多の群戦・無双乱舞・拠点制圧＆士気変化・ウィークポイントスマッシュ・戦況ライブ演出',
+    badge: 'STEP 3 · ゼルダ無双風',
+    summary:
+      '160×160 のハイラル戦場（岩・草木・小さい家・清流と石橋・砦）を舞台に、3頭身の勇者で数十〜百体以上の敵雑魚兵を一気に吹き飛ばす爽快アクション！無双乱舞・拠点制圧と士気変化・敵将のウィークポイントスマッシュ・ミニマップ＆戦況ログを丸ごと収録。',
+    cameraMode: '3d',
+    recommendedPhysics: 'aabb',
+    controls:
+      'WASD: 移動 | Space: ジャンプ | Shift: ダッシュ/回避ステップ | J/E/Z: 通常4段コンボ | K/F/X: 強攻撃(広範囲吹き飛ばし) | Q/R: 無双乱舞(ゲージ100%)',
+    steps: [
+      '▶ PLAY を押して戦場へ出撃！まずは正面の雑魚群へ飛び込み、J/E/Z の通常4段コンボと K/F/X の強攻撃で敵を一気に吹き飛ばして KO 数と無双ゲージを溜めましょう。',
+      '無双ゲージが 100% になったら Q/R で『無双乱舞』発動！黄金の衝撃波で周囲の敵を一掃できます。',
+      '西・東の砦の兵長を倒して2砦を制圧すると士気が 100% に上昇し、北の魔王本陣の封印が開いて『魔王将軍ガノンドラグ』が出陣！強攻撃の直後に露出するウィークポイントを連撃で削り切り、スマッシュで討伐しましょう。',
+    ],
+    createSceneJSON: createBlockaWarriorsScene,
+  },
   {
     id: 'blocka-ocarina',
     category: 'script',

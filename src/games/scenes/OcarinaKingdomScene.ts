@@ -125,19 +125,41 @@ def _update_hearts_hud(ctx, state):
     ctx.set_variable("oca_hearts", hearts)
 
 def _update_trail_hud(ctx, state):
-    # Switch 2 「時の軌跡」 dynamic next-objective guide!
+    # Switch 2 「時の軌跡」 dynamic next-objective guide + floating 3D story beacon!
+    beacon = ctx.scene.get("oca_objective_beacon")
+    bx, bz, b_col, b_vis = 0.0, 0.0, "#38bdf8", True
     if state.cleared:
         trail = "🧭 時の軌跡：冒険クリア！封印の聖域で M キーを押すと「万魔殿（ボス再戦）」に挑戦できます"
+        b_vis = False
     elif state.boss_defeated:
         trail = "🧭 時の軌跡：聖域に出現した「ハートの器」を手に入れよう！"
+        heart = ctx.scene.get("oca_heart_container")
+        bx = heart.transform.x if heart is not None else 30.0
+        bz = heart.transform.z if heart is not None else -20.5
+        b_col = "#fb7185"
     elif state.has_master_sword:
         trail = "🧭 時の軌跡：東の封印聖域で「甲殻魔獣ゴーマ」を倒せ！（Tab注目→弓Fで目を狙い剣Eで連撃！）"
+        boss = ctx.scene.get("oca_boss_gohma")
+        bx = boss.transform.x if boss is not None else 30.0
+        bz = boss.transform.z if boss is not None else -20.5
+        b_col = "#ef4444"
     elif state.door_opened:
         trail = "🧭 時の軌跡：時の神殿の奥へ進み、台座から「マスターソード」を引き抜こう！（近づいてE）"
+        bx, bz, b_col = 0.0, -36.5, "#38bdf8"
     elif state.has_bow:
         trail = "🧭 時の軌跡：北の「時の神殿」へ進み、オカリナ(O)で「時の歌(X)」を奏でて扉を開こう！"
+        bx, bz, b_col = 0.0, -28.0, "#facc15"
     else:
         trail = "🧭 時の軌跡：コキリの森の「王家の宝箱」を開けて「妖精の弓」を入手しよう！（近づいてE）"
+        chest = ctx.scene.get("oca_chest_bow")
+        bx = chest.transform.x if chest is not None else -10.5
+        bz = chest.transform.z if chest is not None else 12.0
+        b_col = "#fde047"
+    if beacon is not None:
+        beacon.renderable.visible = b_vis
+        beacon.renderable.color = b_col
+        beacon.transform.x = bx
+        beacon.transform.z = bz
     ctx.set_variable("oca_trail", trail)
 
 def _set_tip(ctx, state, msg, duration=3.5):
@@ -173,11 +195,23 @@ def _open_door_of_time(self, ctx, state):
             "x": 0.0, "y": 3.0, "z": -28.0,
             "color": "#38bdf8", "count": 40, "speedMax": 7.5, "spreadZ": 3.5,
         })
+    master_aura = ctx.scene.get("oca_master_aura")
+    if master_aura is not None:
+        master_aura.renderable.visible = True
     _play_secret_chime(ctx)
     ctx.shake_camera(0.28, 0.45)
     state.cutscene_mode = "door"
     state.cutscene_timer = 1.9
     _set_tip(ctx, state, "⏳ 時の歌が響き渡り『時の扉』が開いた！聖堂奥のマスターソードへ進め！", 4.5)
+    ctx.show_dialogue([
+        {"speaker": "時の賢者ラウル", "text": "時の扉は開かれた…聖なる台座より退魔の剣『マスターソード』を抜き放つのだ。", "portrait": "⏳", "accentColor": "#38bdf8", "mood": "determined", "duration": 4.4},
+    ], mode="comms", dialogue_id="oca_door_opened")
+    ctx.unlock_achievement({
+        "id": "oca_door_of_time",
+        "title": "時の扉を開きし者",
+        "description": "時の歌で聖堂の扉を開放した",
+        "icon": "⏳",
+    }, "blocka-ocarina")
     _update_trail_hud(ctx, state)
 
 def _pull_master_sword(self, ctx, state):
@@ -201,6 +235,15 @@ def _pull_master_sword(self, ctx, state):
         "color": "#fde047", "count": 32, "speedMax": 6.0, "spreadZ": 2.4,
     })
     _set_tip(ctx, state, "✨ 退魔の剣『マスターソード』を引き抜いた！東の封印聖域で甲殻魔獣ゴーマを討て！", 5.2)
+    ctx.show_dialogue([
+        {"speaker": "マスターソードの精霊", "text": "よくぞ目覚めさせた、時の勇者よ。その刃で東の封印聖域に巣食う魔獣を討て！", "portrait": "🗡️", "accentColor": "#38bdf8", "mood": "determined", "duration": 4.5},
+    ], mode="comms", dialogue_id="oca_master_sword_pulled")
+    ctx.unlock_achievement({
+        "id": "oca_master_sword",
+        "title": "時の勇者",
+        "description": "伝説の聖剣マスターソードを抜剣した",
+        "icon": "🗡️",
+    }, "blocka-ocarina")
     _update_trail_hud(ctx, state)
 
 def _trigger_ocarina_song(self, ctx, state, song_id):
@@ -255,6 +298,7 @@ def _damage_player(self, ctx, state, dmg, src_x, src_z):
         return
 
     state.hp = max(0, state.hp - dmg)
+    state.hits_taken += 1
     state.invuln_timer = 1.1
     _update_hearts_hud(ctx, state)
     ctx.shake_camera(0.26, 0.22)
@@ -313,6 +357,9 @@ def _damage_boss(self, ctx, state, dmg, stun_bonus=False):
         ctx.shake_camera(0.32, 0.4)
         ctx.sound.play_tone(180.0, 85.0, 0.45, "sawtooth", 0.22)
         _set_tip(ctx, state, "🔥 ゴーマが激昂し空が紅蓮に染まった！盾(Shift)と回避(C)で攻撃を凌げ！", 4.2)
+        ctx.show_dialogue([
+            {"speaker": "ナビィ", "text": "気をつけて！ゴーマが怒って空が赤く染まったよ！盾(Shift)と回避(C)を使って！", "portrait": "🧚", "accentColor": "#ef4444", "mood": "surprised", "duration": 3.8},
+        ], mode="comms", dialogue_id="oca_gohma_phase2")
 
     if state.boss_hp <= 0:
         state.boss_defeated = True
@@ -376,6 +423,10 @@ def on_start(self, ctx, state):
     state.collected_rupees = set()
     state.enemy_hp = {}
     state.grass_cut_count = 0
+    state.hits_taken = 0
+    state.ach_lore = False
+    state.ach_grass_10 = False
+    state.ach_night_rupee = False
     state.boss_music_active = False
 
     # Combat & action timers
@@ -437,11 +488,12 @@ def on_start(self, ctx, state):
     state.elapsed = 0.0
 
     # Initialize auxiliary VFX / hidden entities
-    for hid in ("oca_arrow", "oca_slash_fx", "oca_heart_container", "oca_boss_orb", "oca_lock_reticle"):
+    for hid in ("oca_arrow", "oca_slash_fx", "oca_heart_container", "oca_boss_orb", "oca_lock_reticle", "oca_master_aura"):
         e = ctx.scene.get(hid)
         if e is not None:
             e.renderable.visible = False
 
+    ctx.set_variable("clarity_game_id", "blocka-ocarina")
     ctx.sound.set_bgm_tempo(1.0, 1.0)
     _apply_sky_time(ctx, state, "day")
     _update_hearts_hud(ctx, state)
@@ -450,6 +502,9 @@ def on_start(self, ctx, state):
     ctx.set_variable("boss_hp", 100)
     _update_trail_hud(ctx, state)
     _set_tip(ctx, state, "🧚 ナビィ『おはよう！デクの樹サマの森へようこそ！草を刈ったり(E)宝箱を開けて、北の時の神殿を目指そう！』", 5.8)
+    ctx.show_dialogue([
+        {"speaker": "ナビィ", "text": "おはよう勇者さま！デクの樹サマに闇が近づいています…まずは森の「王家の宝箱」へ向かいましょう！", "portrait": "🧚", "accentColor": "#38bdf8", "mood": "happy", "duration": 4.4},
+    ], mode="comms", dialogue_id="oca_intro")
 
     ctx.set_camera_pose({
         "x": state.cam_x,
@@ -733,6 +788,12 @@ def on_update(self, ctx, dt, collisions, state):
                     "color": "#fde047", "count": 32, "speedMax": 6.0, "spreadZ": 2.2,
                 })
                 _set_tip(ctx, state, "🏹 宝箱から『妖精の弓』と赤ルピー(20)を入手！F キーで射撃できる！", 4.5)
+                ctx.unlock_achievement({
+                    "id": "oca_fairy_bow",
+                    "title": "妖精の弓",
+                    "description": "王家の宝箱から弓を手に入れた",
+                    "icon": "🏹",
+                }, "blocka-ocarina")
                 _update_trail_hud(ctx, state)
                 interacted = True
 
@@ -794,6 +855,14 @@ def on_update(self, ctx, dt, collisions, state):
             if tuft.renderable.visible and math.hypot(tuft.transform.x - hit_x, tuft.transform.z - hit_z) < reach:
                 tuft.renderable.visible = False
                 state.grass_cut_count += 1
+                if state.grass_cut_count >= 10 and not state.ach_grass_10:
+                    state.ach_grass_10 = True
+                    ctx.unlock_achievement({
+                        "id": "oca_grass_cutter",
+                        "title": "ハイラル草刈り名人",
+                        "description": "草むらを10株以上刈り取った",
+                        "icon": "🌿",
+                    }, "blocka-ocarina")
                 ctx.sound.play_tone(640.0, 210.0, 0.08, "triangle", 0.13)
                 ctx.particles.emit({
                     "x": tuft.transform.x, "y": tuft.transform.y + 0.2, "z": tuft.transform.z,
@@ -825,6 +894,14 @@ def on_update(self, ctx, dt, collisions, state):
                     "color": "#38bdf8", "count": 18, "speedMax": 4.8, "spreadZ": 1.6,
                 })
                 _set_tip(ctx, state, gossip_messages.get(stone.id, "👁️ シーカーストーンが神秘的な音色を響かせた…"), 4.6)
+                if not state.ach_lore:
+                    state.ach_lore = True
+                    ctx.unlock_achievement({
+                        "id": "oca_lore_seeker",
+                        "title": "古の伝承",
+                        "description": "シーカーストーンの声を聞いた",
+                        "icon": "👁️",
+                    }, "blocka-ocarina")
 
         # Smash ceramic pots!
         for pot in ctx.scene.find_by_tag("pot"):
@@ -884,6 +961,14 @@ def on_update(self, ctx, dt, collisions, state):
             if tuft.renderable.visible and math.hypot(tuft.transform.x - px, tuft.transform.z - pz) < 1.35:
                 tuft.renderable.visible = False
                 state.grass_cut_count += 1
+                if state.grass_cut_count >= 10 and not state.ach_grass_10:
+                    state.ach_grass_10 = True
+                    ctx.unlock_achievement({
+                        "id": "oca_grass_cutter",
+                        "title": "ハイラル草刈り名人",
+                        "description": "草むらを10株以上刈り取った",
+                        "icon": "🌿",
+                    }, "blocka-ocarina")
                 state.rupees += 1
                 ctx.set_variable("rupees", state.rupees)
                 ctx.sound.play_tone(640.0, 210.0, 0.08, "triangle", 0.11)
@@ -958,6 +1043,14 @@ def on_update(self, ctx, dt, collisions, state):
             if r.renderable.visible and math.hypot(px - r.transform.x, pz - r.transform.z) < 1.6 and abs(py - r.transform.y) < 2.0:
                 r.renderable.visible = False
                 state.collected_rupees.add(r.id)
+                if rtag == "night_rupee" and not state.ach_night_rupee:
+                    state.ach_night_rupee = True
+                    ctx.unlock_achievement({
+                        "id": "oca_night_rupee",
+                        "title": "月夜の黄金ルピー",
+                        "description": "太陽の歌で夜にして黄金ルピーを発見",
+                        "icon": "🌙",
+                    }, "blocka-ocarina")
                 rc = str(r.renderable.color).lower()
                 val = 50 if rtag == "night_rupee" else (20 if rc == "#ef4444" else (5 if rc == "#3b82f6" else 1))
                 state.rupees += val
@@ -1060,9 +1153,36 @@ def on_update(self, ctx, dt, collisions, state):
             _update_trail_hud(ctx, state)
             _play_fanfare_major(ctx)
             hud = ctx.get_hud()
+            total_score = int(hud.get("score", 0)) + 2000
+            clear_time = round(state.elapsed, 2)
+            rank_score = total_score + state.rupees * 15 + (600 if state.hits_taken == 0 else 0)
+            rank = "S" if rank_score >= 4200 else ("A" if rank_score >= 3400 else ("B" if rank_score >= 2500 else "C"))
+            achs = [
+                {"id": "oca_clear", "title": "ハイラルの解放", "description": "甲殻魔獣ゴーマを討伐しハートの器を獲得", "icon": "❤️"}
+            ]
+            if state.hits_taken == 0:
+                achs.append({"id": "oca_no_damage", "title": "無傷の英雄", "description": "ノーダメージでクリア", "icon": "🛡️"})
+            if rank == "S":
+                achs.append({"id": "oca_rank_s", "title": "伝説の時の勇者", "description": "クリア評価 S ランク達成", "icon": "🌟"})
+            ctx.set_result({
+                "gameId": "blocka-ocarina",
+                "title": "HERO OF TIME CLEAR!",
+                "subtitle": "時の扉と聖域に光が戻った！（Mで万魔殿ボス再戦）",
+                "outcome": "clear",
+                "rank": rank,
+                "score": total_score,
+                "timeSeconds": clear_time,
+                "stats": [
+                    {"label": "ルピー", "value": state.rupees},
+                    {"label": "草刈り", "value": state.grass_cut_count},
+                    {"label": "被ダメージ", "value": state.hits_taken},
+                ],
+                "achievements": achs,
+                "unlockedReward": "万魔殿（ゴーマ再戦モード）",
+            })
             ctx.set_hud({
                 "phase": "clear",
-                "score": int(hud.get("score", 0)) + 2000,
+                "score": total_score,
                 "message": f"🏆 HERO OF TIME CLEAR! ハートの器を獲得！(ルピー {state.rupees} / Mで万魔殿ボス再戦)",
             })
 
@@ -1692,6 +1812,37 @@ export function createBlockaOcarinaScene(): SceneJSON {
       },
       isStatic: true,
       isTrigger: true,
+    }),
+    // Sacred Aura Pillar behind the Master Sword (ignites once the Door of Time opens)
+    createEntity({
+      id: 'oca_master_aura',
+      name: '聖剣のオーラ柱',
+      tag: 'vfx',
+      transform: { x: 0, y: 3.1, z: -36.5, width: 3.8, height: 6.2, depth: 3.8 },
+      renderable: {
+        type: 'box3d',
+        color: '#38bdf8',
+        visualPreset: 'aura_pillar',
+        visualAccent: '#fde047',
+        visible: false,
+      },
+      isStatic: true,
+      isTrigger: true,
+    }),
+    // Dynamic 3D Quest Beacon tracking the active Switch 2 「時の軌跡」 destination!
+    createEntity({
+      id: 'oca_objective_beacon',
+      name: '時の軌跡 光柱マーカー',
+      tag: 'vfx',
+      transform: { x: -10.5, y: 7.5, z: 12.0, width: 2.4, height: 15.0, depth: 2.4 },
+      renderable: {
+        type: 'box3d',
+        color: '#fde047',
+        visualPreset: 'story_beacon',
+        visualAccent: '#ffffff',
+      },
+      isStatic: true,
+      isTrigger: true,
     })
   );
 
@@ -1952,9 +2103,9 @@ export function createBlockaOcarinaScene(): SceneJSON {
             accentColor: '#65a30d',
             hairColor: '#166534',
             eyeColor: '#f59e0b',
-            faceStyle: 'determined',
+            faceStyle: 'angry',
             hatStyle: 'ears',
-            accessory: 'sword',
+            accessory: 'royal_scarf',
             headScale: 1.1,
             bodyWidth: 1.06,
             limbLength: 0.92,
@@ -2104,18 +2255,19 @@ export function createBlockaOcarinaScene(): SceneJSON {
       isStatic: true,
       isTrigger: true,
     }),
-    // Sword Slash Crescent Arc VFX
+    // Sword Slash Crescent Arc VFX (Phase 1 shared VFX preset)
     createEntity({
       id: 'oca_slash_fx',
       name: 'Sword Slash Arc',
       tag: 'vfx',
-      transform: { x: 0, y: -10, z: 0, width: 2.6, height: 0.16, depth: 2.2 },
+      transform: { x: 0, y: -10, z: 0, width: 3.4, height: 0.35, depth: 3.2 },
       renderable: {
-        type: 'torus3d',
+        type: 'box3d',
         color: '#fef08a',
         emissive: '#facc15',
-        emissiveIntensity: 1.8,
-        opacity: 0.85,
+        emissiveIntensity: 1.9,
+        visualPreset: 'slash_arc',
+        visualAccent: '#ffffff',
         visible: false,
       },
       isStatic: true,

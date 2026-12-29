@@ -20,6 +20,8 @@ import {
   BehaviorSystem,
   GameEngine,
   SimpleAABBPhysics,
+  autoFixPythonApiCode,
+  autoFixSceneIssues,
   diagnoseScene,
   diffScenes,
   executeAIBridgeTool,
@@ -486,6 +488,29 @@ function runNegativeGuardrailsCase(evalCase) {
     expected: true,
     actual: !r5.allowed && r5.violations.length === 2,
     passed: !r5.allowed && r5.violations.length === 2,
+  });
+
+  // 6. Deterministic auto-fixer repairs legacy camelCase Python API
+  const r6 = autoFixPythonApiCode('def onUpdate(self, ctx, dt, c, s):\n    ctx.setVariable("x", 1)');
+  checks.push({
+    label: '決定論的オートフィクス(Python camelCase)',
+    target: 'autofix.python_camelcase',
+    op: '==',
+    expected: true,
+    actual: r6.changed && r6.code.includes('def on_update(') && r6.code.includes('ctx.set_variable('),
+    passed: r6.changed && r6.code.includes('def on_update(') && r6.code.includes('ctx.set_variable('),
+  });
+
+  // 7. Deterministic auto-fixer lifts terrain-buried entities
+  const r7 = autoFixSceneIssues(buriedScene);
+  const liftedBox = r7.scene.entities.find((e) => e.id === 'buried_box');
+  checks.push({
+    label: '決定論的オートフィクス(terrain3d 埋没補正)',
+    target: 'autofix.terrain_buried',
+    op: '==',
+    expected: true,
+    actual: Boolean(r7.fixed && liftedBox && liftedBox.transform.y > -1),
+    passed: Boolean(r7.fixed && liftedBox && liftedBox.transform.y > -1),
   });
 
   const passedCount = checks.filter((c) => c.passed).length;

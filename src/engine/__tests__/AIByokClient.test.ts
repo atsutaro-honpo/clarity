@@ -755,4 +755,64 @@ describe('AIByokClient', () => {
     expect(fallback.ok).toBe(true);
     expect(fallback.issues).toEqual([]);
   });
+
+  it('sends multi-angle screenshots and diagnostic hints and emits valid repair ops schema', async () => {
+    const fakeMain = 'data:image/jpeg;base64,/9j/MAIN==';
+    const fakeOverview = 'data:image/jpeg;base64,/9j/OVER==';
+
+    const oaiFetch = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as {
+        messages: Array<{ role: string; content: Array<{ type: string; text?: string; image_url?: { url: string } }> }>;
+      };
+      const parts = body.messages[1].content;
+      const images = parts.filter((p) => p.type === 'image_url');
+      expect(images).toHaveLength(2);
+      expect(images[0].image_url?.url).toBe(fakeMain);
+      expect(images[1].image_url?.url).toBe(fakeOverview);
+      expect(parts[0].text).toContain('斜め俯瞰');
+      expect(parts[0].text).toContain('[terrain_embedded] hero_1');
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content:
+                  '{"ok":false,"score":45,"summaryJa":"埋没あり","issues":[{"category":"buried","severity":"error","entityHint":"hero_1","messageJa":"足が埋まっている","suggestedFixJa":"yを1.0上げる"}]}',
+              },
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    });
+
+    const insp = await inspectViewportScreenshotWithByok({
+      config: {
+        provider: 'openai',
+        model: 'gpt-4o-mini',
+        apiKey: 'sk-test',
+        customBaseUrl: '',
+        maxRepairAttempts: 1,
+      },
+      screenshotDataUrl: fakeMain,
+      additionalScreenshots: [{ label: '斜め俯瞰（Overview）', dataUrl: fakeOverview }],
+      diagnosticHints: ['[terrain_embedded] hero_1 (pos=[0, -1, 0])'],
+      sceneSummary: 'entities: hero_1',
+      fetchImpl: oaiFetch as unknown as typeof fetch,
+    });
+    expect(insp.ok).toBe(false);
+
+    const repair = buildVisualRepairPrompt(
+      insp,
+      'entities: hero_1',
+      '草原アクション',
+      ['[terrain_embedded] hero_1 (pos=[0, -1, 0])']
+    );
+    expect(repair).toContain('"transform"');
+    expect(repair).toContain('"skyPreset"');
+    expect(repair).toContain('"ambientIntensity"');
+    expect(repair).toContain('[terrain_embedded] hero_1');
+    expect(repair).not.toContain('set_sky_preset');
+    expect(repair).not.toContain('ambientColor');
+  });
 });

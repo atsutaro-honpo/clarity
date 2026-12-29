@@ -810,7 +810,7 @@ export class StaticBroadphaseCache {
 
     for (let i = 0; i < entities.length; i++) {
       const entity = entities[i];
-      if (!entity.isStatic || entity.renderable.type === 'empty') continue;
+      if (!entity.isStatic || entity.renderable.type === 'empty' || entity.renderable.type === 'voxelWorld') continue;
 
       if (isVolatileStaticEntity(entity)) {
         this.volatileStaticIndices.push(i);
@@ -865,7 +865,7 @@ export class StaticBroadphaseCache {
 
     for (let i = 0; i < entities.length; i++) {
       const entity = entities[i];
-      if (!entity.isStatic || entity.renderable.type === 'empty') continue;
+      if (!entity.isStatic || entity.renderable.type === 'empty' || entity.renderable.type === 'voxelWorld') continue;
       if (isVolatileStaticEntity(entity)) continue;
 
       const box = getEntityAABB(entity);
@@ -952,7 +952,7 @@ export function stepPhysics(
 
   for (let i = 0; i < entities.length; i++) {
     const entity = entities[i];
-    if (entity.renderable.type === 'empty') continue;
+    if (entity.renderable.type === 'empty' || entity.renderable.type === 'voxelWorld') continue;
     if (!entity.isStatic) {
       entity.grounded = false;
       dynamicIndices.push(i);
@@ -979,7 +979,7 @@ export function stepPhysics(
     // 静的 Entity の AABB とグリッドをサブステップ間で 1 回だけ構築
     for (let i = 0; i < entities.length; i++) {
       const entity = entities[i];
-      if (entity.renderable.type === 'empty') continue;
+      if (entity.renderable.type === 'empty' || entity.renderable.type === 'voxelWorld') continue;
       if (!entity.isStatic) continue;
       const box = getEntityAABB(entity);
       aabbs[i] = box;

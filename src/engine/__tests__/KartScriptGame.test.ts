@@ -474,4 +474,42 @@ describe('Blocka Kart GP (generic Script + SplinePath + Minimap)', () => {
       disposeVisualPresetRig(rig!);
     }
   });
+
+  it('includes wider track, tunnel, river bridge, Thwomps, Piranha Flowers, and Bullet Bill / Mega / Fire Flower / Lightning items', () => {
+    const json = createKartGrandPrixScene();
+    const road = json.entities.find((e) => e.name === 'GrandPrixTrack')!;
+    expect(road.renderable.splineRoad?.roadWidth).toBeGreaterThanOrEqual(24);
+
+    expect(json.entities.filter((e) => e.tag === 'tunnel').length).toBeGreaterThanOrEqual(20);
+    expect(json.entities.some((e) => e.name === 'KartRiverWater')).toBe(true);
+    expect(json.entities.filter((e) => e.tag === 'bridge').length).toBeGreaterThanOrEqual(9);
+    expect(json.entities.filter((e) => e.name.startsWith('Thwomp_')).length).toBe(3);
+    expect(json.entities.filter((e) => e.name.startsWith('PiranhaHead_')).length).toBe(4);
+
+    const controller = json.entities.find((e) => e.name === 'KartRaceController')!;
+    const code = controller.components?.script?.code ?? '';
+    expect(code).toContain('"bullet_bill"');
+    expect(code).toContain('"mega_mushroom"');
+    expect(code).toContain('"fire_flower"');
+    expect(code).toContain('"lightning"');
+
+    // ドッスンとパックンフラワーがレース中にエラーなく動作すること
+    const game = new KartSampleGame();
+    const { ctx } = createKartTestContext();
+    game.init(ctx);
+    const thwomp0 = ctx.scene.getAll().find((e) => e.name === 'Thwomp_0')!;
+    const startY = thwomp0.transform.y;
+    let thwompMoved = false;
+    for (let i = 0; i < 360; i++) {
+      const cols = stepPhysics(ctx.scene.getAll(), 1 / 60);
+      game.update(ctx, 1 / 60, cols);
+      ctx.input.endFrame();
+      if (Math.abs(thwomp0.transform.y - startY) > 0.5) {
+        thwompMoved = true;
+      }
+    }
+    const runtimeCtrl = ctx.scene.getAll().find((e) => e.name === 'KartRaceController');
+    expect(runtimeCtrl?.components.script.lastError).toBeUndefined();
+    expect(thwompMoved).toBe(true);
+  });
 });

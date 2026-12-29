@@ -497,8 +497,11 @@ function createAnimeFaceTexture(appearance: CharacterAppearance): THREE.CanvasTe
   drawBlush(126, 336);
   drawBlush(386, 336);
 
-  const isPout = face === 'anime_pout' || face === 'determined';
+  const isPout = face === 'anime_pout' || face === 'determined' || face === 'angry';
   const isSparkle = face === 'anime_sparkle' || face === 'cute';
+  const isSurprised = face === 'surprised';
+  const isAngry = face === 'angry';
+  const isSad = face === 'sad';
   const isCat = face === 'cat';
 
   // 2. 大きな多層アニメ瞳を描画
@@ -651,8 +654,35 @@ function createAnimeFaceTexture(appearance: CharacterAppearance): THREE.CanvasTe
 
   // 3. 眉毛
   ctx.strokeStyle = `#${browCol.getHexString()}`;
-  ctx.lineWidth = 8.5;
-  if (isPout) {
+  ctx.lineWidth = isAngry ? 11 : 8.5;
+  if (isAngry) {
+    ctx.beginPath();
+    ctx.moveTo(96, 158);
+    ctx.lineTo(214, 204);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(416, 158);
+    ctx.lineTo(298, 204);
+    ctx.stroke();
+  } else if (isSurprised) {
+    ctx.beginPath();
+    ctx.moveTo(112, 166);
+    ctx.quadraticCurveTo(162, 128, 206, 158);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(400, 166);
+    ctx.quadraticCurveTo(350, 128, 306, 158);
+    ctx.stroke();
+  } else if (isSad) {
+    ctx.beginPath();
+    ctx.moveTo(112, 198);
+    ctx.quadraticCurveTo(162, 180, 208, 162);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(400, 198);
+    ctx.quadraticCurveTo(350, 180, 304, 162);
+    ctx.stroke();
+  } else if (isPout) {
     // ちょっと不服そうな可愛いきりっと眉（添付1枚目風）
     ctx.beginPath();
     ctx.moveTo(106, 178);
@@ -683,7 +713,28 @@ function createAnimeFaceTexture(appearance: CharacterAppearance): THREE.CanvasTe
   // 5. 口（表情ごと）
   ctx.strokeStyle = '#7a4552';
   ctx.lineWidth = 6;
-  if (isPout) {
+  if (isSurprised) {
+    ctx.fillStyle = '#e06b74';
+    ctx.beginPath();
+    ctx.ellipse(256, 376, 22, 30, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (isAngry) {
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(214, 356);
+    ctx.lineTo(298, 356);
+    ctx.lineTo(290, 386);
+    ctx.lineTo(222, 386);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (isSad) {
+    ctx.beginPath();
+    ctx.moveTo(226, 384);
+    ctx.quadraticCurveTo(256, 360, 286, 384);
+    ctx.stroke();
+  } else if (isPout) {
     // むすっとした可愛い小さな口
     ctx.beginPath();
     ctx.moveTo(234, 368);
@@ -1399,46 +1450,66 @@ export function buildAnimeCharacterRig(
   let leftWingPivot: THREE.Group | undefined;
   let rightWingPivot: THREE.Group | undefined;
 
-  if (a.accessory === 'cape') {
+  if (a.accessory === 'cape' || a.accessory === 'hero_cape_sword' || a.accessory === 'royal_scarf') {
     capePivot = new THREE.Group();
     capePivot.position.set(0, hipY + torsoH - 0.04, -torsoW * 0.36);
 
-    const capeTex = createStarryCapeTexture(a.accentColor);
-    if (capeTex) textures.push(capeTex);
-
-    const capeMat = makeToonMat('#ffffff', {
-      map: capeTex,
-      side: THREE.DoubleSide,
-    });
-
-    // 添付3枚目風の3本に分かれてたなびく星空リボンマント
-    const ribbonSpecs = [
-      { xOff: -0.14, rotZ: -0.24, len: 0.74, w: 0.22 },
-      { xOff: 0.0, rotZ: 0.0, len: 0.84, w: 0.26 },
-      { xOff: 0.14, rotZ: 0.24, len: 0.74, w: 0.22 },
-    ];
-    for (const spec of ribbonSpecs) {
-      const geo = new THREE.PlaneGeometry(spec.w, spec.len, 4, 10);
-      const pos = geo.getAttribute('position');
-      for (let i = 0; i < pos.count; i++) {
-        const py = pos.getY(i);
-        const t = 0.5 - py / spec.len; // 0 (top) -> 1 (bottom tip)
-        const px = pos.getX(i);
-        // 葉先のように下端を尖らせ、優雅に後ろへS字カーブ
-        const widthProfile = Math.sin(Math.min(1, t * 0.92 + 0.08) * Math.PI) * 0.9 + (1 - t) * 0.35;
-        const curveZ = -Math.sin(t * Math.PI * 0.85) * 0.14 - t * 0.16;
-        pos.setXYZ(i, px * widthProfile, py, curveZ);
+    if (a.accessory === 'royal_scarf') {
+      const collar = new THREE.Mesh(
+        new THREE.TorusGeometry(torsoW * 0.38, 0.068, 10, 18),
+        accentMat
+      );
+      collar.rotation.x = Math.PI * 0.5;
+      collar.position.set(0, hipY + torsoH - 0.02, 0);
+      addOutlineMesh(collar, outlineThin * 0.7, outlineMat);
+      bodyGroup.add(collar);
+      for (const side of [-1, 1] as const) {
+        const tail = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.16, 0.68, 2, 6),
+          makeToonMat(a.accentColor, { side: THREE.DoubleSide })
+        );
+        tail.position.set(side * 0.14, -0.34, -0.04);
+        tail.rotation.z = side * 0.2;
+        capePivot.add(tail);
       }
-      pos.needsUpdate = true;
-      geo.computeVertexNormals();
+      bodyGroup.add(capePivot);
+    } else {
+      const capeTex = createStarryCapeTexture(a.accentColor);
+      if (capeTex) textures.push(capeTex);
 
-      const ribbon = new THREE.Mesh(geo, capeMat);
-      ribbon.position.set(spec.xOff, -spec.len * 0.48, -0.02);
-      ribbon.rotation.z = spec.rotZ;
-      capePivot.add(ribbon);
+      const capeMat = makeToonMat('#ffffff', {
+        map: capeTex,
+        side: THREE.DoubleSide,
+      });
+
+      const ribbonSpecs = [
+        { xOff: -0.14, rotZ: -0.24, len: 0.74, w: 0.22 },
+        { xOff: 0.0, rotZ: 0.0, len: 0.84, w: 0.26 },
+        { xOff: 0.14, rotZ: 0.24, len: 0.74, w: 0.22 },
+      ];
+      for (const spec of ribbonSpecs) {
+        const geo = new THREE.PlaneGeometry(spec.w, spec.len, 4, 10);
+        const pos = geo.getAttribute('position');
+        for (let i = 0; i < pos.count; i++) {
+          const py = pos.getY(i);
+          const t = 0.5 - py / spec.len;
+          const px = pos.getX(i);
+          const widthProfile = Math.sin(Math.min(1, t * 0.92 + 0.08) * Math.PI) * 0.9 + (1 - t) * 0.35;
+          const curveZ = -Math.sin(t * Math.PI * 0.85) * 0.14 - t * 0.16;
+          pos.setXYZ(i, px * widthProfile, py, curveZ);
+        }
+        pos.needsUpdate = true;
+        geo.computeVertexNormals();
+
+        const ribbon = new THREE.Mesh(geo, capeMat);
+        ribbon.position.set(spec.xOff, -spec.len * 0.48, -0.02);
+        ribbon.rotation.z = spec.rotZ;
+        capePivot.add(ribbon);
+      }
+      bodyGroup.add(capePivot);
     }
-    bodyGroup.add(capePivot);
-  } else if (a.accessory === 'wings') {
+  }
+  if (a.accessory === 'wings') {
     const wingMat = makeToonMat(a.accentColor, {
       emissive: a.accentColor,
       emissiveIntensity: 0.24,
@@ -1465,7 +1536,7 @@ export function buildAnimeCharacterRig(
     };
     leftWingPivot = makeWing(-1);
     rightWingPivot = makeWing(1);
-  } else if (a.accessory === 'sword' || a.accessory === 'sword_shield') {
+  } else if (a.accessory === 'sword' || a.accessory === 'sword_shield' || a.accessory === 'hero_cape_sword') {
     const swordGroup = new THREE.Group();
     const blade = new THREE.Mesh(
       new THREE.ConeGeometry(0.055, 0.72, 4),
@@ -1483,7 +1554,7 @@ export function buildAnimeCharacterRig(
     swordGroup.rotation.x = Math.PI * 0.42;
     rightArmPivot.add(swordGroup);
 
-    if (a.accessory === 'sword_shield') {
+    if (a.accessory === 'sword_shield' || a.accessory === 'hero_cape_sword') {
       const shield = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.16, 0.04, 6), accentMat);
       shield.rotation.x = Math.PI * 0.5;
       shield.position.set(-0.08, -armLen * 0.72, 0.08);

@@ -62,6 +62,45 @@ def _award_moon(self, ctx, state, moon_id, title):
         "spreadZ": 3.0,
     })
     _set_banner(ctx, state, f"🌙 パワームーン獲得！『{title}』 ({state.moons}/6)", 4.2)
+    if state.moons == 1 and not state.ach_first_moon:
+        state.ach_first_moon = True
+        ctx.unlock_achievement({
+            "id": "ody_first_moon",
+            "title": "最初の輝き",
+            "description": "パワームーンを初めて獲得した",
+            "icon": "🌙",
+        }, "blocka-odyssey")
+        ctx.show_dialogue([
+            {"speaker": "キャッピー", "text": "やったね！これがオデッセイ号の動力『パワームーン』だよ！あと3個で出航できるぞ！", "portrait": "🎩", "accentColor": "#facc15", "mood": "happy", "duration": 4.0},
+        ], mode="comms", dialogue_id="ody_moon_1_dlg")
+    elif state.moons == 4 and not state.ship_powered:
+        state.ship_powered = True
+        ship_aura = ctx.scene.get("ody_ship_aura")
+        if ship_aura is not None:
+            ship_aura.renderable.visible = True
+        ship_beacon = ctx.scene.get("ody_ship_beacon")
+        if ship_beacon is not None:
+            ship_beacon.renderable.visible = True
+        ctx.scene.set_environment({
+            "skyPreset": "morning",
+            "backgroundColor": "#7dd3fc",
+            "fogEnabled": True,
+            "fogColor": "#fef3c7",
+            "fogNear": 65,
+            "fogFar": 220,
+            "ambientIntensity": 1.05,
+        })
+        ctx.show_dialogue([
+            {"speaker": "キャッピー", "text": "オデッセイ号の灯りが戻った！広場の光柱へ戻るか、全6ムーン制覇に挑戦しよう！", "portrait": "🎩", "accentColor": "#38bdf8", "mood": "surprised", "duration": 4.4},
+        ], mode="comms", dialogue_id="ody_ship_ready")
+    elif state.moons >= 6 and not state.ach_all_moons:
+        state.ach_all_moons = True
+        ctx.unlock_achievement({
+            "id": "ody_all_moons",
+            "title": "ムーン完全制覇",
+            "description": "王国すべてのパワームーン(6個)を集めた",
+            "icon": "👑",
+        }, "blocka-odyssey")
     _update_mode_hud(ctx, state)
 
 def _collect_item(self, ctx, state, ent):
@@ -86,6 +125,14 @@ def _collect_item(self, ctx, state, ent):
         ctx.set_hud({"score": int(hud.get("score") or 0) + 50})
         ctx.sound.play_tone(784.0, 1174.0, 0.14, "triangle", 0.16)
         ctx.particles.emit({"x": ex, "y": ey, "z": ez, "color": "#c084fc", "count": 12, "spreadZ": 2.0})
+        if state.purple_coins >= 8 and not state.ach_purple:
+            state.ach_purple = True
+            ctx.unlock_achievement({
+                "id": "ody_purple_hunter",
+                "title": "ローカルコイン収集家",
+                "description": "紫コインを8枚以上集めた",
+                "icon": "🟣",
+            }, "blocka-odyssey")
         return True
     if tag == "moon":
         if not ent.renderable.visible:
@@ -152,9 +199,23 @@ def _reveal_fortress_moon(self, ctx, state):
     moon5 = ctx.scene.get("ody_moon_5")
     if moon5 is not None:
         moon5.renderable.visible = True
+    gp_ring = ctx.scene.get("ody_gp_ring")
+    if gp_ring is not None:
+        gp_ring.transform.x = sw.transform.x if sw is not None else self.transform.x
+        gp_ring.transform.y = (sw.transform.y + 0.35) if sw is not None else self.transform.y
+        gp_ring.transform.z = sw.transform.z if sw is not None else self.transform.z
+        gp_ring.renderable.visible = True
     ctx.shake_camera(0.4, 0.3)
     _play_moon_fanfare(ctx)
     _set_banner(ctx, state, "💥 ヒップドロップ成功！砦のパワームーンが出現！", 3.8)
+    if not state.ach_gp:
+        state.ach_gp = True
+        ctx.unlock_achievement({
+            "id": "ody_ground_pound",
+            "title": "砦のスイッチ起動",
+            "description": "ヒップドロップで隠しムーンを発見",
+            "icon": "💥",
+        }, "blocka-odyssey")
 
 def _release_capture(self, ctx, state):
     if state.captured is None:
@@ -222,6 +283,14 @@ def on_start(self, ctx, state):
     state.safe_y = self.transform.y
     state.safe_z = self.transform.z
     state.cleared = False
+    state.elapsed = 0.0
+    state.ship_powered = False
+    state.ach_first_moon = False
+    state.ach_all_moons = False
+    state.ach_purple = False
+    state.ach_frog = False
+    state.ach_2d = False
+    state.ach_gp = False
 
     # Odyssey calm, close behind-the-back auto-follow camera state
     init_yaw = self.transform.rotationY
@@ -249,20 +318,29 @@ def on_start(self, ctx, state):
         "lookAtZ": state.look_z,
         "fov": state.cam_fov,
     })
+    ctx.set_variable("clarity_game_id", "blocka-odyssey")
     ctx.set_variable("moons", 0)
     ctx.set_variable("coins", 0)
     ctx.set_variable("purple_coins", 0)
     ctx.set_variable("odyssey_tip", "🌙 パワームーンを4個以上集めて赤いオデッセイ号へ戻ろう！(E:帽子投げ / Shift:ヒップドロップ / R:カメラ正面)")
     _update_mode_hud(ctx, state)
+    ctx.show_dialogue([
+        {"speaker": "キャッピー", "text": "オデッセイ号の動力『パワームーン』が王国に散らばったよ！帽子投げ(E)やカエル変身で4個以上集めよう！", "portrait": "🎩", "accentColor": "#ef4444", "mood": "determined", "duration": 4.4},
+    ], mode="comms", dialogue_id="ody_intro")
 
     cappy = ctx.scene.get("ody_cappy")
     if cappy is not None:
         cappy.renderable.visible = False
+    for hid in ("ody_ship_aura", "ody_ship_beacon", "ody_gp_ring"):
+        h = ctx.scene.get(hid)
+        if h is not None:
+            h.renderable.visible = False
 
 def on_update(self, ctx, dt, collisions, state):
     hud = ctx.get_hud()
     if hud.get("phase") != "playing":
         return
+    state.elapsed += min(0.05, max(0.001, dt))
 
     if state.pipe_cooldown > 0.0:
         state.pipe_cooldown = max(0.0, state.pipe_cooldown - dt)
@@ -645,6 +723,14 @@ def on_update(self, ctx, dt, collisions, state):
                             _play_frog_sfx(ctx)
                             ctx.particles.emit({"x": frog.transform.x, "y": frog.transform.y + 0.5, "z": frog.transform.z, "color": "#4ade80", "count": 26, "spreadZ": 2.8})
                             _set_banner(ctx, state, "🐸 カエルをキャプチャー！Space で滝の山頂へ大ジャンプしよう！", 4.0)
+                            if not state.ach_frog:
+                                state.ach_frog = True
+                                ctx.unlock_achievement({
+                                    "id": "ody_frog_capture",
+                                    "title": "キャプチャー！カエル",
+                                    "description": "帽子投げでカエルに変身した",
+                                    "icon": "🐸",
+                                }, "blocka-odyssey")
                             _update_mode_hud(ctx, state)
 
         # Enter 2D Retro Wall Pipe!
@@ -664,6 +750,14 @@ def on_update(self, ctx, dt, collisions, state):
                 self.vz = 0.0
                 _play_pipe_sfx(ctx)
                 _set_banner(ctx, state, "📺 2Dレトロ壁画コース突入！右上の出口土管＆ムーンを目指せ！", 3.8)
+                if not state.ach_2d:
+                    state.ach_2d = True
+                    ctx.unlock_achievement({
+                        "id": "ody_retro_pipe",
+                        "title": "壁画の世界へ",
+                        "description": "2Dレトロ土管に入った",
+                        "icon": "📺",
+                    }, "blocka-odyssey")
                 _update_mode_hud(ctx, state)
 
         # Sky Island Shortcut Warp Pipe back to Plaza
@@ -829,9 +923,35 @@ def on_update(self, ctx, dt, collisions, state):
                 if state.moons >= 6
                 else f"🎩 ODYSSEY CLEAR! パワームーン {state.moons}/6 で発進成功！"
             )
+            total_score = int(ctx.get_hud().get("score") or 0) + 1000
+            clear_time = round(state.elapsed, 2)
+            rank_score = total_score + state.moons * 350 + state.purple_coins * 80
+            rank = "S" if (state.moons >= 6 or rank_score >= 5200) else ("A" if rank_score >= 4000 else ("B" if rank_score >= 2800 else "C"))
+            achs = [
+                {"id": "ody_clear", "title": "オデッセイ出航！", "description": "飛行船で次の王国へ出発した", "icon": "🎩"}
+            ]
+            if state.moons >= 6:
+                achs.append({"id": "ody_super_clear", "title": "100% スーパークリア", "description": "全6ムーンをコンプリートした", "icon": "👑"})
+            ctx.set_result({
+                "gameId": "blocka-odyssey",
+                "title": "SUPER ODYSSEY CLEAR!" if state.moons >= 6 else "ODYSSEY CLEAR!",
+                "subtitle": final_msg,
+                "outcome": "clear",
+                "rank": rank,
+                "score": total_score,
+                "timeSeconds": clear_time,
+                "stats": [
+                    {"label": "ムーン", "value": f"{state.moons} / 6"},
+                    {"label": "紫コイン", "value": state.purple_coins},
+                    {"label": "コイン", "value": state.coins},
+                    {"label": "撃破", "value": state.defeated_enemies},
+                ],
+                "achievements": achs,
+                "unlockedReward": "ゴールド衣装＆王冠スキン称号" if state.moons >= 6 else "王国パスポート勲章",
+            })
             ctx.set_hud({
                 "phase": "clear",
-                "score": int(ctx.get_hud().get("score") or 0) + 1000,
+                "score": total_score,
                 "message": final_msg,
             })
 
@@ -926,6 +1046,52 @@ export function createBlockaOdysseyScene(): SceneJSON {
         visualAccent: '#facc15',
       },
       isStatic: true,
+    }),
+    // Power-up Aura & Return Beacon when 4+ Moons are collected!
+    createEntity({
+      id: 'ody_ship_aura',
+      name: 'オデッセイ出航オーラ',
+      tag: 'vfx',
+      transform: { x: 0, y: 3.6, z: 16.5, width: 8.6, height: 7.2, depth: 8.6 },
+      renderable: {
+        type: 'box3d',
+        color: '#facc15',
+        visualPreset: 'aura_pillar',
+        visualAccent: '#38bdf8',
+        visible: false,
+      },
+      isStatic: true,
+      isTrigger: true,
+    }),
+    createEntity({
+      id: 'ody_ship_beacon',
+      name: 'オデッセイ帰還光柱',
+      tag: 'vfx',
+      transform: { x: 0, y: 9.5, z: 16.5, width: 3.4, height: 19.0, depth: 3.4 },
+      renderable: {
+        type: 'box3d',
+        color: '#facc15',
+        visualPreset: 'story_beacon',
+        visualAccent: '#ffffff',
+        visible: false,
+      },
+      isStatic: true,
+      isTrigger: true,
+    }),
+    createEntity({
+      id: 'ody_gp_ring',
+      name: 'ヒップドロップ衝撃波',
+      tag: 'vfx',
+      transform: { x: 0, y: -20, z: 0, width: 4.8, height: 0.4, depth: 4.8 },
+      renderable: {
+        type: 'box3d',
+        color: '#4ade80',
+        visualPreset: 'shockwave_ring',
+        visualAccent: '#facc15',
+        visible: false,
+      },
+      isStatic: true,
+      isTrigger: true,
     })
   );
 

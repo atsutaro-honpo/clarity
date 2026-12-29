@@ -1,4 +1,5 @@
 import type { CollisionEvent } from '../physics/Collision';
+import { ChunkStreamer } from './ChunkStreamer';
 import { getComponent } from './Entity';
 import type { GameContext, HudState } from './GameContext';
 import {
@@ -209,6 +210,12 @@ export class BehaviorSystem {
   private readonly transformTracker = new TransformTracker();
   private readonly waterSplash = new WaterSplashRunner();
   private readonly chaseCamera = new ChaseCameraRunner();
+  private readonly chunkStreamer = new ChunkStreamer({
+    chunkSize: 32,
+    activeRadius: 3,
+    throttledRadius: 5,
+  });
+  private frameIndex = 0;
   private readonly registry = new BehaviorRegistry();
   private readonly enabledPacks = new Set<BehaviorPackId>();
 
@@ -294,7 +301,13 @@ export class BehaviorSystem {
     this.transformTracker.reset();
     this.waterSplash.reset();
     this.chaseCamera.reset();
+    this.chunkStreamer.reset();
+    this.frameIndex = 0;
     this.registry.resetAll();
+  }
+
+  getChunkStreamer(): ChunkStreamer {
+    return this.chunkStreamer;
   }
 
   getScore(): number {
@@ -317,12 +330,15 @@ export class BehaviorSystem {
 
   update(ctx: GameContext, dt: number, collisions: CollisionEvent[]): void {
     this.elapsed += dt;
+    this.frameIndex++;
 
     const shared: BehaviorStepSharedState = {
       primaryPlayer: null,
       score: this.score,
       elapsed: this.elapsed,
       shouldAbortFrame: false,
+      chunkStreamer: this.chunkStreamer,
+      frameIndex: this.frameIndex,
     };
 
     // Phase 1: Input / AI
@@ -359,6 +375,12 @@ export class BehaviorSystem {
     // カメラ追従と動的親エンティティ差分伝播（最終姿勢反映後）
     const primaryPlayer = shared.primaryPlayer;
     if (primaryPlayer) {
+      this.chunkStreamer.updateFocus({
+        x: primaryPlayer.transform.x,
+        z: primaryPlayer.transform.z,
+        dirX: primaryPlayer.vx,
+        dirZ: primaryPlayer.vz,
+      });
       const pCtrl = getComponent<PlayerControlBehavior>(primaryPlayer, 'playerControl');
       if (pCtrl?.mode === 'fps') {
         ctx.setCameraTarget(

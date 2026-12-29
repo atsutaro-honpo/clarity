@@ -18,6 +18,13 @@ import {
   buildWoodenCrateRig,
 } from './RoyaleVisuals';
 import {
+  animateActionVfxRig,
+  buildAuraPillarRig,
+  buildShockwaveRingRig,
+  buildSlashArcRig,
+  buildStoryBeaconRig,
+} from './ActionVfxVisuals';
+import {
   animateAdventureVisualRig,
   buildCrystalClusterRig,
   buildRelicPedestalRig,
@@ -661,6 +668,49 @@ export const VISUAL_PRESET_CATALOG: readonly VisualPresetMeta[] = [
     defaultAccent: '#fef08a',
     defaultSize: { width: 2.1, height: 2.4, depth: 2.1 },
   },
+  // --- アクション＆ストーリー共通 VFX プリセット ---
+  {
+    id: 'slash_arc',
+    label: '剣閃アーク (斬撃軌跡)',
+    emoji: '⚔️',
+    category: 'gimmick',
+    description: '白熱コアと外縁オーラが輝く三日月型の斬撃トレイル。コンボ・強攻撃の演出に最適。',
+    defaultColor: '#38bdf8',
+    defaultAccent: '#f8fafc',
+    defaultSize: { width: 3.2, height: 0.35, depth: 3.2 },
+  },
+  {
+    id: 'shockwave_ring',
+    label: '衝撃波リング',
+    emoji: '💥',
+    category: 'gimmick',
+    description: '地面へ広がって消える発光衝撃波リング。無双乱舞・ボス強打・着地演出に最適。',
+    defaultColor: '#facc15',
+    defaultAccent: '#f97316',
+    defaultSize: { width: 4.5, height: 0.4, depth: 4.5 },
+  },
+  {
+    id: 'story_beacon',
+    label: '物語の光柱 (クエスト誘導)',
+    emoji: '✨',
+    category: 'adventure',
+    description: '目的地や神殿を空から照らす透過光柱と回転する魔法陣・ダイヤマーカー。',
+    defaultColor: '#38bdf8',
+    defaultAccent: '#facc15',
+    defaultSize: { width: 2.4, height: 14.0, depth: 2.4 },
+    cullDistance: 360,
+  },
+  {
+    id: 'aura_pillar',
+    label: 'オーラ・パワー柱',
+    emoji: '🔥',
+    category: 'adventure',
+    description: '渦巻く3連リングと光の円錐が立ち昇る覚醒・表彰台・聖剣演出用のオーラ。',
+    defaultColor: '#facc15',
+    defaultAccent: '#fb7185',
+    defaultSize: { width: 2.8, height: 5.2, depth: 2.8 },
+    cullDistance: 240,
+  },
 ];
 
 export const VISUAL_PRESET_IDS: readonly VisualPresetId[] = VISUAL_PRESET_CATALOG.map((m) => m.id);
@@ -695,6 +745,13 @@ const ODYSSEY_BUILDERS: Partial<Record<VisualPresetId, (entity: Entity) => Visua
   question_block: buildQuestionBlockRig,
   bouncy_frog: buildBouncyFrogRig,
   purple_coin: buildPurpleCoinRig,
+};
+
+const ACTION_VFX_BUILDERS: Partial<Record<VisualPresetId, (entity: Entity) => VisualPresetRig>> = {
+  slash_arc: buildSlashArcRig,
+  shockwave_ring: buildShockwaveRingRig,
+  story_beacon: buildStoryBeaconRig,
+  aura_pillar: buildAuraPillarRig,
 };
 
 const OCARINA_BUILDERS: Partial<Record<VisualPresetId, (entity: Entity) => VisualPresetRig>> = {
@@ -760,11 +817,16 @@ export function buildVisualPresetRig(
         if (odysseyBuilder) {
           rig = odysseyBuilder(entity);
         } else {
-          const ocarinaBuilder = OCARINA_BUILDERS[preset];
-          if (ocarinaBuilder) {
-            rig = ocarinaBuilder(entity);
+          const vfxBuilder = ACTION_VFX_BUILDERS[preset];
+          if (vfxBuilder) {
+            rig = vfxBuilder(entity);
           } else {
-            return buildKartVisualRig(entity, options);
+            const ocarinaBuilder = OCARINA_BUILDERS[preset];
+            if (ocarinaBuilder) {
+              rig = ocarinaBuilder(entity);
+            } else {
+              return buildKartVisualRig(entity, options);
+            }
           }
         }
       }
@@ -798,6 +860,7 @@ export function animateVisualPresetRig(
   if (animateRoyaleVisualRig(rig, entity, elapsedTime, dt)) return;
   if (animateAdventureVisualRig(rig, entity, elapsedTime, dt)) return;
   if (animateOdysseyVisualRig(rig, entity, elapsedTime, dt)) return;
+  if (animateActionVfxRig(rig, entity, elapsedTime)) return;
   if (animateOcarinaVisualRig(rig, entity, elapsedTime)) return;
   animateKartVisualRig(rig, entity, elapsedTime, dt);
 }

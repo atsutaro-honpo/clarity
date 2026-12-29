@@ -1,3 +1,4 @@
+import type { ChunkStreamer } from '../ChunkStreamer';
 import type { CollisionEvent } from '../../physics/Collision';
 import type { VoxelBlockPreset } from '../../renderer/VoxelTextures';
 import type { Entity, EntityComponentData } from '../Entity';
@@ -75,6 +76,8 @@ export interface BehaviorStepSharedState {
   score: number;
   elapsed: number;
   shouldAbortFrame: boolean;
+  chunkStreamer?: ChunkStreamer;
+  frameIndex?: number;
 }
 
 export interface BehaviorPlugin {

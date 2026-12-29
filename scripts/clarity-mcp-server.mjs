@@ -21,6 +21,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import readline from 'node:readline';
+import { pathToFileURL } from 'node:url';
 
 const args = process.argv.slice(2);
 function getArg(flag, fallback) {
@@ -81,13 +82,13 @@ const MCP_TOOLS = [
   {
     name: 'list_character_presets',
     description:
-      'Character Studio の全 17 プリセット（blocky / heroic / beast / animal）と顔・帽子・アクセサリ選択肢を取得する。spawn_entities / update_entity の characterPreset で使用可能。',
+      'Character Studio の全 20 プリセット（blocky / heroic / chibi / anime / beast / animal）と顔・帽子・アクセサリ選択肢を取得する。spawn_entities / update_entity の characterPreset で使用可能。',
     inputSchema: {
       type: 'object',
       properties: {
         proportions: {
           type: 'string',
-          enum: ['blocky', 'heroic', 'beast', 'animal'],
+          enum: ['blocky', 'heroic', 'chibi', 'anime', 'beast', 'animal'],
           description: '体型プロポーションで絞り込む',
         },
         query: { type: 'string', description: 'ID / ラベル / 説明のキーワード絞り込み' },
@@ -153,6 +154,38 @@ const MCP_TOOLS = [
     },
   },
   {
+    name: 'query_entities',
+    description:
+      '大規模シーン向けに空間（near: { x, z, radius, y? }）・タグ・名前・コンポーネント・renderableType・Python 変数/ID 参照でピンポイント検索し、親子・スクリプト参照・UIバインドの影響グラフを返す（読み取り専用）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        near: {
+          type: 'object',
+          required: ['x', 'z', 'radius'],
+          properties: {
+            x: { type: 'number' },
+            y: { type: 'number' },
+            z: { type: 'number' },
+            radius: { type: 'number', minimum: 0 },
+          },
+          additionalProperties: false,
+        },
+        tag: { type: 'string' },
+        nameContains: { type: 'string' },
+        component: { type: 'string' },
+        renderableType: { type: 'string' },
+        hasScript: { type: 'boolean' },
+        referencesVariable: { type: 'string', description: '指定グローバル変数名を Python/UI で参照している個体' },
+        referencesEntityId: { type: 'string', description: 'parentId または Python ctx.scene.get で指定 ID を参照している個体' },
+        includeScriptCode: { type: 'boolean', description: 'スクリプト全文を含めるか（デフォルト false）' },
+        includeDependencies: { type: 'boolean', description: '影響関係グラフを含めるか（デフォルト true）' },
+        limit: { type: 'number', description: '最大返却件数（1〜100、デフォルト 30）' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'spawn_entities',
     description:
       'AssetCatalog の assetId、または entities 配列（各要素に characterPreset ショートカット可）を指定して一括配置する（Undo 記録付き）。後続の set_script / update から参照する場合は id を明示指定すること。既定は軽量応答（entityCount のみ）で、includeSummary: true で全 summary も返す。',
@@ -203,7 +236,7 @@ const MCP_TOOLS = [
                     type: 'string',
                     enum: [
                       'box3d', 'plane2d', 'sphere3d', 'cylinder3d', 'cone3d',
-                      'capsule3d', 'torus3d', 'splineRoad3d', 'model3d',
+                      'capsule3d', 'torus3d', 'splineRoad3d', 'terrain3d', 'voxelWorld', 'model3d',
                       'pointLight', 'character3d', 'empty',
                     ],
                   },
@@ -284,6 +317,55 @@ const MCP_TOOLS = [
         code: { type: 'string' },
         enabled: { type: 'boolean' },
       },
+    },
+  },
+  {
+    name: 'patch_entity_script',
+    description:
+      '対象 Entity の Python 3.14 スクリプトを検索置換（search/replace）または行範囲置換（startLine/endLine/replace）で差分パッチ編集する。原子的適用＋AST 安全・API 診断付き（Undo 記録付き）。',
+    inputSchema: {
+      type: 'object',
+      required: ['id', 'edits'],
+      properties: {
+        id: { type: 'string' },
+        edits: {
+          type: 'array',
+          description: '1〜20 件のパッチ操作（search/replace または 1-indexed startLine/endLine/replace）',
+          items: {
+            type: 'object',
+            required: ['replace'],
+            properties: {
+              search: { type: 'string', description: '置換対象の一意な文字列（replaceAll: true で全置換）' },
+              replaceAll: { type: 'boolean' },
+              startLine: { type: 'number', description: '開始行（1-indexed inclusive）' },
+              endLine: { type: 'number', description: '終了行（1-indexed inclusive）' },
+              replace: { type: 'string', description: '置換後のテキスト' },
+            },
+          },
+        },
+        enabled: { type: 'boolean' },
+        autoValidate: { type: 'boolean', description: 'パッチ後に AST 安全検証を行うか（デフォルト true）' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'auto_fix_scene',
+    description:
+      'LLM 不要・0ms で安全に直せる定型問題（Python camelCase API/hook、無効な Transform 数値、床の isStatic 漏れ、terrain3d めり込み、プリセット名タイプミス）を決定論的に自動修復する。dryRun: true で変更プレビューのみ取得可能。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        dryRun: { type: 'boolean', description: 'true の場合はシーンを変更せず修正内容だけ返す（デフォルト false）' },
+        fixPythonApi: { type: 'boolean', description: 'Python camelCase API/hook を自動修正するか（デフォルト true）' },
+        fixStaticFloors: { type: 'boolean', description: '床オブジェクトの isStatic: true 漏れを補正するか（デフォルト true）' },
+        fixTerrainBuried: { type: 'boolean', description: 'terrain3d めり込みを地表へ引き上げるか（デフォルト true）' },
+        snapFloating: { type: 'boolean', description: 'terrain3d から大きく浮いた非静的 Entity を接地するか（デフォルト false）' },
+        fixPresetTypos: { type: 'boolean', description: '軽微なプリセット名タイプミスを自動置換するか（デフォルト true）' },
+        fixInvalidTransforms: { type: 'boolean', description: 'NaN/0以下の Transform 数値を補正するか（デフォルト true）' },
+        includeSummary: { type: 'boolean', description: '応答に全 scene summary を含めるか（デフォルト false）' },
+      },
+      additionalProperties: false,
     },
   },
   {
@@ -495,7 +577,20 @@ const MCP_TOOLS = [
           properties: {
             backgroundColor: { type: 'string' },
             skyPreset: { type: 'string', enum: ['none', 'morning', 'day', 'sunset', 'night'] },
-            bgmPreset: { type: 'string', enum: ['none', 'adventure', 'dungeon', 'chill'] },
+            bgmPreset: {
+              type: 'string',
+              enum: [
+                'none',
+                'adventure',
+                'dungeon',
+                'chill',
+                'craft',
+                'royale',
+                'kart',
+                'highlands',
+                'hyrule_field',
+              ],
+            },
             fogEnabled: { type: 'boolean' },
             fogColor: { type: 'string' },
             fogNear: { type: 'number' },
@@ -542,9 +637,27 @@ const MCP_TOOLS = [
     },
   },
   {
+    name: 'manage_checkpoints',
+    description:
+      'A/B 実験用の名前付きシーンチェックポイントを管理する（save / list / restore / delete / compare）。最大 12 件。list と compare は読み取り専用。',
+    inputSchema: {
+      type: 'object',
+      required: ['action'],
+      properties: {
+        action: { type: 'string', enum: ['list', 'save', 'restore', 'delete', 'compare'] },
+        name: { type: 'string', description: 'チェックポイント名（save / restore / delete）' },
+        note: { type: 'string', description: 'save 時のメモ' },
+        from: { type: 'string', description: 'compare 元のチェックポイント名' },
+        to: { type: 'string', description: 'compare 先のチェックポイント名（省略時は現在シーン）' },
+        includeSummary: { type: 'boolean', description: 'restore 応答に scene summary を含めるか' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'apply_batch',
     description:
-      'clear / spawn / update / delete / set_script / set_variables / set_ui / delete_ui / set_environment の複数操作（最大 50 件）を 1 回の Undo 履歴・失敗時自動ロールバック付きでアトミック実行する。',
+      'clear / spawn / scatter_on_terrain / update / delete / set_script / patch_script / set_variables / set_ui / delete_ui / set_environment の複数操作（最大 50 件）を 1 回の Undo 履歴・失敗時自動ロールバック付きでアトミック実行する。',
     inputSchema: {
       type: 'object',
       required: ['ops'],
@@ -552,7 +665,7 @@ const MCP_TOOLS = [
         ops: {
           type: 'array',
           description:
-            '各要素は { op: "clear"|"spawn"|"update"|"delete"|"set_script"|"set_variables"|"set_ui"|"delete_ui"|"set_environment", ...対応ツール引数 }',
+            '各要素は { op: "clear"|"spawn"|"scatter_on_terrain"|"update"|"delete"|"set_script"|"patch_script"|"set_variables"|"set_ui"|"delete_ui"|"set_environment", ...対応ツール引数 }（フル MCP ツール名も可）',
           items: {
             type: 'object',
             required: ['op'],
@@ -561,13 +674,23 @@ const MCP_TOOLS = [
                 type: 'string',
                 enum: [
                   'clear',
+                  'clear_scene',
                   'spawn',
+                  'spawn_entities',
+                  'scatter_on_terrain',
                   'update',
+                  'update_entity',
                   'delete',
+                  'delete_entity',
                   'set_script',
+                  'set_entity_script',
+                  'patch_script',
+                  'patch_entity_script',
                   'set_variables',
                   'set_ui',
+                  'set_ui_widget',
                   'delete_ui',
+                  'delete_ui_widget',
                   'set_environment',
                 ],
               },
@@ -1007,7 +1130,7 @@ async function getEngineModule() {
       'dist/index.mjs が見つかりません。先に "npm run build" を実行してください。'
     );
   }
-  cachedEngineModule = await import(distPath);
+  cachedEngineModule = await import(pathToFileURL(distPath).href);
   return cachedEngineModule;
 }
 

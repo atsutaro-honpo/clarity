@@ -24,6 +24,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import {
+  autoFixSceneIssues,
   buildAISelfRepairPrompt,
   buildWebAIBuilderPrompt,
   diagnoseSceneAsync,
@@ -418,7 +419,10 @@ async function runCaseForModel(target, promptCase, opts) {
       continue;
     }
 
-    const scene = extracted.payload.scene;
+    const rawScene = extracted.payload.scene;
+    const autoFix = autoFixSceneIssues(rawScene);
+    const scene = autoFix.scene;
+    const autoFixCount = autoFix.changes.length;
     const diag = await diagnoseSceneAsync(scene, { checkPythonSafety: true });
     if (!diag.valid) {
       lastError = `静的/AST検証エラー ${diag.errors.length} 件 (${diag.errors[0]?.message ?? ''})`;
@@ -437,7 +441,10 @@ async function runCaseForModel(target, promptCase, opts) {
       continue;
     }
 
-    const playtest = await verifySceneRuntimePlaytest(scene, { frames: opts.playtestFrames });
+    const playtest = await verifySceneRuntimePlaytest(scene, {
+      frames: opts.playtestFrames,
+      playtestPlan: extracted.payload.playtestPlan,
+    });
     if (!playtest.ok) {
       lastError = playtest.summaryJa;
       if (attempt < maxAttempts) {
@@ -456,6 +463,7 @@ async function runCaseForModel(target, promptCase, opts) {
       passed: true,
       attempts: attempt,
       repairs: attempt - 1,
+      autoFixesApplied: autoFixCount,
       latencyMs: totalLatencyMs,
       inputTokens: totalInputTokens,
       outputTokens: totalOutputTokens,
@@ -491,6 +499,7 @@ function summarizeModel(target, caseResults, dryRun) {
   const passed = caseResults.filter((r) => r.passed).length;
   const firstTryPassed = caseResults.filter((r) => r.passed && r.attempts === 1).length;
   const totalRepairs = caseResults.reduce((s, r) => s + r.repairs, 0);
+  const totalAutoFixes = caseResults.reduce((s, r) => s + (r.autoFixesApplied ?? 0), 0);
   const totalLatencyMs = caseResults.reduce((s, r) => s + r.latencyMs, 0);
   const totalInputTokens = caseResults.reduce((s, r) => s + r.inputTokens, 0);
   const totalOutputTokens = caseResults.reduce((s, r) => s + r.outputTokens, 0);
@@ -506,6 +515,7 @@ function summarizeModel(target, caseResults, dryRun) {
     passRate: total > 0 ? Math.round((passed / total) * 1000) / 10 : 0,
     firstTryPassRate: total > 0 ? Math.round((firstTryPassed / total) * 1000) / 10 : 0,
     avgRepairs: total > 0 ? Math.round((totalRepairs / total) * 100) / 100 : 0,
+    totalAutoFixes,
     avgLatencyMs: total > 0 ? Math.round(totalLatencyMs / total) : 0,
     totalInputTokens,
     totalOutputTokens,
@@ -598,11 +608,12 @@ async function main() {
         pad('Pass%', 9),
         pad('1stTry%', 9),
         pad('AvgRepair', 10),
+        pad('AutoFix', 8),
         pad('AvgMs', 9),
         pad('EstCost(USD)', 13),
       ].join(' | ')
     );
-    console.log('-'.repeat(98));
+    console.log('-'.repeat(109));
     for (const m of modelSummaries) {
       console.log(
         [
@@ -610,6 +621,7 @@ async function main() {
           pad(opts.dryRun ? 'dry-run' : `${m.passRate}%`, 9),
           pad(opts.dryRun ? '-' : `${m.firstTryPassRate}%`, 9),
           pad(opts.dryRun ? '-' : String(m.avgRepairs), 10),
+          pad(opts.dryRun ? '-' : String(m.totalAutoFixes), 8),
           pad(opts.dryRun ? '-' : `${m.avgLatencyMs}ms`, 9),
           pad(`$${m.estimatedCostUsd.toFixed(4)}`, 13),
         ].join(' | ')
