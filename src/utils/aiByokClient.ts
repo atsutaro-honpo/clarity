@@ -22,6 +22,8 @@ export interface AIByokConfig {
   enableStreaming?: boolean;
   /** シーン反映後にビューポートのスクリーンショットを AI 視覚チェック＆自動修復する。既定 true */
   enableVisualInspect?: boolean;
+  /** 新規作成時に 2 段階生成（設計ブループリント → 構築）を使う。既定 true */
+  enableTwoStageArchitect?: boolean;
 }
 
 export interface AIByokMessage {
@@ -100,6 +102,7 @@ interface PersistedByokPrefs {
   playtestFrames?: number;
   enableStreaming?: boolean;
   enableVisualInspect?: boolean;
+  enableTwoStageArchitect?: boolean;
 }
 
 const JSON_ONLY_SYSTEM_PROMPT =
@@ -147,6 +150,7 @@ export function createDefaultByokConfig(provider: AIByokProvider = 'gemini'): AI
     playtestFrames: 90,
     enableStreaming: true,
     enableVisualInspect: true,
+    enableTwoStageArchitect: true,
   };
 }
 
@@ -165,6 +169,7 @@ export function loadByokConfig(): AIByokConfig {
   let playtestFrames = defaults.playtestFrames ?? 90;
   let enableStreaming = defaults.enableStreaming ?? true;
   let enableVisualInspect = defaults.enableVisualInspect ?? true;
+  let enableTwoStageArchitect = defaults.enableTwoStageArchitect ?? true;
   let apiKey = '';
 
   try {
@@ -200,6 +205,9 @@ export function loadByokConfig(): AIByokConfig {
         if (typeof parsed.enableVisualInspect === 'boolean') {
           enableVisualInspect = parsed.enableVisualInspect;
         }
+        if (typeof parsed.enableTwoStageArchitect === 'boolean') {
+          enableTwoStageArchitect = parsed.enableTwoStageArchitect;
+        }
       }
     }
   } catch {
@@ -225,6 +233,7 @@ export function loadByokConfig(): AIByokConfig {
     playtestFrames,
     enableStreaming,
     enableVisualInspect,
+    enableTwoStageArchitect,
   };
 }
 
@@ -242,6 +251,7 @@ export function saveByokConfig(config: AIByokConfig): void {
     playtestFrames: clampPlaytestFrames(config.playtestFrames),
     enableStreaming: config.enableStreaming !== false,
     enableVisualInspect: config.enableVisualInspect !== false,
+    enableTwoStageArchitect: config.enableTwoStageArchitect !== false,
   };
 
   try {

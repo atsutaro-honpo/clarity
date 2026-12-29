@@ -43,6 +43,7 @@ export interface ViewportOverlaysProps {
   fpsPauseOpen?: boolean;
   fpsModeActive?: boolean;
   fpsPointerLocked?: boolean;
+  hasTouchControls?: boolean;
   hasBottomHotbar?: boolean;
   mouseSensitivity?: number;
   invertY?: boolean;
@@ -89,6 +90,7 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
   fpsPauseOpen = false,
   fpsModeActive = false,
   fpsPointerLocked = false,
+  hasTouchControls = false,
   hasBottomHotbar = false,
   mouseSensitivity = 1.0,
   invertY = false,
@@ -356,6 +358,7 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
       <CinematicDialogueOverlay
         dialogue={dialogue}
         isMobile={isMobile}
+        hasTouchControls={hasTouchControls}
         hasBottomHotbar={hasBottomHotbar}
         onDismiss={onDismissDialogue}
       />

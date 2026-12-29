@@ -8,6 +8,7 @@ import type {
 export interface CinematicDialogueOverlayProps {
   dialogue: DialogueState | null;
   isMobile?: boolean;
+  hasTouchControls?: boolean;
   hasBottomHotbar?: boolean;
   onDismiss: (dialogueId: string) => void;
 }
@@ -26,6 +27,7 @@ const TYPEWRITER_INTERVAL_MS = 24;
 export const CinematicDialogueOverlay: React.FC<CinematicDialogueOverlayProps> = ({
   dialogue,
   isMobile = false,
+  hasTouchControls = false,
   hasBottomHotbar = false,
   onDismiss,
 }) => {
@@ -111,6 +113,7 @@ export const CinematicDialogueOverlay: React.FC<CinematicDialogueOverlayProps> =
   const isLast = lineIndex + 1 >= dialogue.lines.length;
 
   if (dialogue.mode === 'comms') {
+    const placeTop = isMobile || hasTouchControls;
     return (
       <div
         data-testid="comms-dialogue-toast"
@@ -119,19 +122,24 @@ export const CinematicDialogueOverlay: React.FC<CinematicDialogueOverlayProps> =
         onClick={handleAdvance}
         style={{
           position: 'absolute',
-          left: isMobile ? 10 : 18,
-          bottom: isMobile
-            ? `calc(${hasBottomHotbar ? 154 : 112}px + env(safe-area-inset-bottom))`
-            : hasBottomHotbar
-              ? 110
-              : 24,
-          width: isMobile ? 'calc(100% - 20px)' : 'min(410px, calc(100% - 36px))',
+          ...(placeTop
+            ? {
+                top: 'calc(max(8px, env(safe-area-inset-top)) + 52px)',
+                left: '50%',
+                transform: 'translateX(-50%)',
+                width: isMobile ? 'calc(100% - 20px)' : 'min(480px, calc(100% - 24px))',
+              }
+            : {
+                left: 18,
+                bottom: hasBottomHotbar ? 110 : 24,
+                width: 'min(410px, calc(100% - 36px))',
+              }),
           display: 'flex',
           alignItems: 'center',
-          gap: 11,
-          padding: '10px 14px',
+          gap: placeTop ? 9 : 11,
+          padding: placeTop ? '8px 12px' : '10px 14px',
           borderRadius: 12,
-          background: 'linear-gradient(135deg, rgba(15, 23, 42, 0.92), rgba(30, 41, 59, 0.88))',
+          background: 'linear-gradient(135deg, rgba(15, 23, 42, 0.90), rgba(30, 41, 59, 0.86))',
           border: `1px solid ${accent}`,
           borderLeft: `4px solid ${accent}`,
           boxShadow: `0 10px 28px rgba(0,0,0,0.48), 0 0 16px ${accent}33`,
@@ -193,6 +201,7 @@ export const CinematicDialogueOverlay: React.FC<CinematicDialogueOverlayProps> =
     );
   }
 
+  const modalPlaceTop = isMobile || hasTouchControls;
   return (
     <div
       data-testid="cinematic-dialogue-overlay"
@@ -203,11 +212,9 @@ export const CinematicDialogueOverlay: React.FC<CinematicDialogueOverlayProps> =
         position: 'absolute',
         left: '50%',
         transform: 'translateX(-50%)',
-        bottom: isMobile
-          ? `calc(${hasBottomHotbar ? 104 : 18}px + env(safe-area-inset-bottom))`
-          : hasBottomHotbar
-            ? 96
-            : 22,
+        ...(modalPlaceTop
+          ? { top: 'calc(max(8px, env(safe-area-inset-top)) + 56px)' }
+          : { bottom: hasBottomHotbar ? 96 : 22 }),
         width: isMobile ? 'calc(100% - 16px)' : 'min(760px, calc(100% - 36px))',
         padding: isMobile ? '12px 14px' : '16px 20px',
         borderRadius: 16,

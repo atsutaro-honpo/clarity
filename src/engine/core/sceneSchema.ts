@@ -1606,7 +1606,7 @@ ${characterRows}
       environmentSection = `
 ## 環境・描画（抜粋）
 - \`environment\`: \`skyPreset\` (\`${skyPresetPipe}\`), \`bgmPreset\` (\`${bgmPresetPipe}\`), \`fogEnabled\`, \`fogColor\`, \`ambientIntensity\` (0〜5)
-- \`renderable\` PBR: \`color\`, \`roundness\` (0〜0.5), \`roughness\`, \`metalness\`, \`emissive\`, \`emissiveIntensity\`, \`opacity\`, \`visualPreset\` (例: \`racing_kart\`, \`palm_tree\`, \`treasure_chest\`, \`crystal_cluster\`, \`relic_pedestal\`, \`stylized_pine\`), \`visualAccent\`
+- \`renderable\` PBR: \`color\`, \`roundness\` (0〜0.5), \`roughness\`, \`metalness\`, \`emissive\`, \`emissiveIntensity\`, \`opacity\`, \`visualPreset\` (例: \`racing_kart\`, \`palm_tree\`, \`treasure_chest\`, \`crystal_cluster\`, \`relic_pedestal\`, \`stylized_pine\`, \`slash_arc\`, \`shockwave_ring\`, \`story_beacon\`, \`aura_pillar\`), \`visualAccent\`
 `;
     } else {
       const worldPresetList =
@@ -1624,7 +1624,7 @@ ${characterRows}
 - **SurfaceTextures 自動質感**: \`box3d\` / \`cylinder3d\` / \`sphere3d\` / \`cone3d\` に \`tag: "terrain" | "ground" | "nature" | "building" | "road"\` を付けると、名前（\`snow\`, \`sand\`, \`rock\`, \`wood\`, \`road\` 等）または色から \`grass\` / \`sand\` / \`rock\` / \`wood\` / \`asphalt\` / \`snow\` のプロシージャル材質が自動適用されます。
 - **WaterShader 水面・滝シェーダー**: \`tag: "water"\` の \`box3d\` / \`cylinder3d\` は反射・波紋付きのリアル水面に自動変換されます（縦長または名前に \`waterfall\` を含むと滝モード）。
 - **主な \`renderable\` PBR・形状フィールド**: \`roundness\` (0〜0.5), \`roughness\`, \`metalness\`, \`emissive\`, \`emissiveIntensity\`, \`opacity\`, \`blockPreset\`, \`visualPreset\` (${VISUAL_PRESET_CATALOG.length}種・MCP \`list_visual_presets\` 参照), \`visualAccent\`, \`splineRoad\` (\`controlPoints\` 2点以上 / \`guardrailStyle: "none" | "wood"\`), \`terrain\` (\`terrain3d\` 用), \`modelUrl\` (glTF/GLB)
-- **高品質 3D ビジュアルプリセット (\`renderable.visualPreset\`)**: 任意の \`box3d\` 等に \`visualPreset\`（例: \`"racing_kart"\`, \`"palm_tree"\`, \`"coastal_villa"\`, \`"sailboat"\`, \`"rainbow_itembox"\`, \`"battle_bus"\`, \`"loot_llama"\`, \`"treasure_chest"\`, \`"slurp_barrel"\`, \`"stylized_pine"\`, \`"crystal_cluster"\`, \`"relic_pedestal"\`）と \`visualAccent\` を付けるだけで、複数パーツ構成の PBR プロシージャル 3D モデルが描画・アニメ化されます。
+- **高品質 3D ビジュアルプリセット (\`renderable.visualPreset\`)**: 任意の \`box3d\` 等に \`visualPreset\`（例: \`"racing_kart"\`, \`"palm_tree"\`, \`"coastal_villa"\`, \`"sailboat"\`, \`"rainbow_itembox"\`, \`"battle_bus"\`, \`"loot_llama"\`, \`"treasure_chest"\`, \`"slurp_barrel"\`, \`"stylized_pine"\`, \`"crystal_cluster"\`, \`"relic_pedestal"\`, \`"slash_arc"\` (剣閃アーク), \`"shockwave_ring"\` (衝撃波リング), \`"story_beacon"\` (クエスト誘導光柱), \`"aura_pillar"\` (覚醒オーラ柱)）と \`visualAccent\` を付けるだけで、複数パーツ構成の PBR プロシージャル 3D モデルが描画・アニメ化されます。
 - **広大ハイトマップ地形 (\`terrain3d\`)**: オープンワールドや起伏のある山・丘・渓谷・砂丘・島を **1 個の軽量 Entity**（\`isStatic: true\`, \`tag: "ground"\`）で表現できます。\`renderable.terrain\`: \`{ seed: 42, width: 240, depth: 240, heightScale: 18, frequency: 0.012, octaves: 4, segments: 96, biome: "${TERRAIN_BIOMES.join('|')}", flatCenterRadius: 18, seaLevel: -2 }\`。中央 \`flatCenterRadius\` 範囲は \`y = entity.transform.y\` に自動平坦化されるため、プレイヤーや拠点を安全に配置でき、斜面歩行・レイキャスト・Rapier 物理にも完全対応します。
 - **ワールドプリセット**（MCP \`load_world_preset\`、\`timeOfDay\`: \`morning | day | sunset | night\`）:
 ${worldPresetLines}
@@ -1707,6 +1707,7 @@ ${worldPresetLines}
 - 属性アクセス: \`self.transform.x/y/z/rotationY\`, \`self.vx/vy/vz\`, \`self.grounded\`, \`ctx.scene.get(id)\` / \`find_by_tag(tag)\` / \`remove(id)\`
 - dict 戻り値注意: \`ctx.get_hud().get("phase")\`, \`ctx.set_hud({"score": 10, "phase": "clear"})\`, \`ctx.get_variable(k)\`, \`ctx.set_variable(k, v)\`
 - 入力/演出: \`ctx.input.is_down(code)\` / \`was_pressed(code)\`, \`ctx.sound.play_coin()/play_jump()/play_hit()/play_clear()\`, \`ctx.particles.emit({...})\`
+- 物語/実績/ランク: \`ctx.show_dialogue([{"speaker":"案内","text":"開始!","portrait":"✨","mood":"determined"}], mode="comms")\`, \`ctx.unlock_achievement({"id":"a1","title":"初達成","icon":"🏆"})\`, \`ctx.set_result({"gameId":"my_game","outcome":"clear","rank":"S","score":1200})\`
 - 禁止: \`os/sys/js/pyodide/urllib/http/open/eval/exec/__class__\` 等の危険 API（AST 検証でブロック）
 `
       : `
@@ -1727,6 +1728,10 @@ ${worldPresetLines}
   - \`ctx.get_terrain_height(x, z, terrain_id=None)\` → **\`float | None\`**（\`terrain3d\` 上の正確な地表 Y 座標を取得）
   - \`collisions\`（\`on_update\` 引数）→ CollisionEvent 配列（\`ev.entityA\`, \`ev.entityB\`, \`ev.isTrigger\`）
   - \`ctx.set_camera_pose(pose_dict)\` / \`ctx.particles.emit(options_dict)\` / \`print(...)\` / \`log(...)\`
+  - **物語会話・実績・リザルトランク（共通 UI 連動）**:
+    - \`ctx.show_dialogue([{"speaker": "姫", "text": "気をつけて！", "portrait": "👑", "accentColor": "#facc15", "mood": "determined", "duration": 4.0}], mode="comms", dialogue_id="intro")\`（\`mode\`: \`"comms"\` ライブ通信 / \`"modal"\` 中央会話、\`mood\`: \`neutral|happy|angry|surprised|sad|determined\`） / \`ctx.clear_dialogue()\`
+    - \`ctx.unlock_achievement({"id": "first_win", "title": "初勝利", "description": "クリア達成", "icon": "🏆"}, "game_id")\`
+    - \`ctx.set_result({"gameId": "my_game", "title": "VICTORY!", "outcome": "clear", "rank": "S", "score": 1500, "timeSeconds": 45.2, "stats": [{"label": "KO", "value": 20}], "unlockedReward": "黄金マント称号"})\`（クリア画面に S/A/B/C メダル＆localStorage 永続保存）
   - \`ctx.sound.play_tone(...)\` / \`play_coin()\` / \`play_jump()\` / \`play_hit()\` / \`play_clear()\` / \`play_game_over()\`
   - \`from clarity import create_entity, apply_damage, SplinePath, basis_to_euler_xyz, State\`
 - 正答スニペット例:

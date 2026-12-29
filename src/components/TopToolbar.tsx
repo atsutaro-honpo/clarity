@@ -33,6 +33,7 @@ export interface TopToolbarProps {
   showEditorPanel: boolean;
   engineRef: React.MutableRefObject<GameEngine | null>;
   onExitPlayOnly: () => void;
+  onEnterPlayOnly?: () => void;
   onPlay: () => void;
   onStopPlay: () => void;
   onTogglePause: () => void;
@@ -41,6 +42,7 @@ export interface TopToolbarProps {
   onToggleXRay: () => void;
   onOpenSampleGallery: () => void;
   onOpenMyProjects: () => void;
+  onOpenLearningHub?: () => void;
   onOpenAIStudio?: () => void;
   aiConnected?: boolean;
   onToggleObjectBrowser: () => void;
@@ -131,6 +133,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   showEditorPanel,
   engineRef,
   onExitPlayOnly,
+  onEnterPlayOnly,
   onPlay,
   onStopPlay,
   onTogglePause,
@@ -139,6 +142,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   onToggleXRay,
   onOpenSampleGallery,
   onOpenMyProjects,
+  onOpenLearningHub,
   onOpenAIStudio,
   aiConnected = false,
   onToggleObjectBrowser,
@@ -192,6 +196,45 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
       ▶ PLAY
     </ToolbarButton>
   );
+
+  const playOnlyButton = onEnterPlayOnly ? (
+    <ToolbarButton
+      onClick={onEnterPlayOnly}
+      blurOnClick
+      ariaLabel="Play専用モード"
+      title="編集UIを隠してフルスクリーンで遊ぶ"
+      helpTitle={isMobile ? undefined : 'Play専用モード（編集なし）'}
+      helpText={
+        isMobile
+          ? undefined
+          : 'すべての編集パネルを隠して、ゲーム画面だけで快適に遊べます。'
+      }
+      style={
+        isMobile
+          ? {
+              minHeight: 38,
+              padding: '0 10px',
+              borderRadius: 9,
+              border: '1px solid #38bdf8',
+              background: 'rgba(2, 132, 199, 0.85)',
+              color: '#ffffff',
+              fontSize: 12.5,
+              fontWeight: 700,
+            }
+          : {
+              padding: '7px 12px',
+              borderRadius: 8,
+              border: '1px solid #38bdf8',
+              background: 'rgba(2, 132, 199, 0.85)',
+              color: '#ffffff',
+              fontSize: 13.5,
+              fontWeight: 700,
+            }
+      }
+    >
+      {isMobile ? '🎮 Play' : '🎮 Play専用'}
+    </ToolbarButton>
+  ) : null;
 
   const stopButton = (
     <ToolbarButton
@@ -403,6 +446,26 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               >
                 💾
               </ToolbarButton>
+              {onOpenLearningHub && (
+                <ToolbarButton
+                  onClick={onOpenLearningHub}
+                  ariaLabel="学ぶ（ラーニングハブ）"
+                  title="学ぶ"
+                  style={{
+                    minHeight: 38,
+                    minWidth: 38,
+                    padding: '0 8px',
+                    borderRadius: 9,
+                    border: '1px solid #34d399',
+                    background: 'rgba(6, 78, 59, 0.85)',
+                    color: '#d1fae5',
+                    fontSize: 16,
+                    fontWeight: 700,
+                  }}
+                >
+                  🎓
+                </ToolbarButton>
+              )}
               {onOpenAIStudio && (
                 <ToolbarButton
                   onClick={onOpenAIStudio}
@@ -440,11 +503,13 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 </ToolbarButton>
               )}
               {playButton}
+              {playOnlyButton}
             </>
           ) : (
             <>
               {stopButton}
               {pauseButton}
+              {playOnlyButton}
             </>
           )}
         </div>
@@ -477,6 +542,22 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
       color: '#e0f2fe',
       fontWeight: 700,
     },
+    ...(onOpenLearningHub
+      ? [
+          {
+            key: 'learning-hub',
+            label: '🎓 学ぶ',
+            helpTitle: 'Clarity ラーニングハブ',
+            helpText:
+              'ステップ学習（Stage 1〜7）・1行 Python 改造チャレンジ・サンプル改造ミッションを 1 か所から開けます。',
+            onClick: onOpenLearningHub,
+            border: '#34d399',
+            background: 'rgba(6, 78, 59, 0.82)',
+            color: '#d1fae5',
+            fontWeight: 700,
+          } satisfies ToolButtonDef,
+        ]
+      : []),
     ...(onOpenAIStudio
       ? [
           {
@@ -695,6 +776,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             {mode === 'edit' ? (
               <>
                 {playButton}
+                {playOnlyButton}
                 {onUndo && onRedo && (
                   <div style={{ display: 'inline-flex', gap: 3 }}>
                     <ToolbarButton
@@ -762,6 +844,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               <>
                 {stopButton}
                 {pauseButton}
+                {playOnlyButton}
                 <ToolbarButton
                   onClick={onStepOneFrame}
                   blurOnClick

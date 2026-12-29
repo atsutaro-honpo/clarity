@@ -1,4 +1,9 @@
 import {
+  formatBlueprintForBuilderPrompt,
+  formatGenreGoldenGuideMarkdown,
+  type AIGameBlueprint,
+} from './aiArchitect';
+import {
   parsePlaytestPlan,
   type PlayAssertionResult,
   type PlaytestPlan,
@@ -502,6 +507,10 @@ export interface WebAIBuilderPromptOptions {
   compactSpec?: boolean;
   /** 出力を JSON オブジェクトのみ（コードフェンス不要）に最適化するか（BYOK JSON 強制時） */
   jsonOnlyOutput?: boolean;
+  /** 2段階生成（Architect → Builder）で作成した設計ブループリント */
+  blueprint?: AIGameBlueprint | null;
+  /** 新規作成時にジャンル別の黄金テンプレート指針を自動挿入するか（既定 true） */
+  includeGenreGuide?: boolean;
 }
 
 function selectRelevantRemixSections(
@@ -623,6 +632,15 @@ ${spec}`;
       ? `\n## 現在のシーン要約 (SceneSummary)\n\`\`\`json\n${JSON.stringify(options.currentSummary, null, 2)}\n\`\`\`\n`
       : '';
 
+  const genreGuideSection =
+    options.mode === 'new' && options.includeGenreGuide !== false
+      ? `\n${formatGenreGoldenGuideMarkdown(goal)}\n`
+      : '';
+
+  const blueprintSection = options.blueprint
+    ? `\n${formatBlueprintForBuilderPrompt(options.blueprint)}\n`
+    : '';
+
   return `あなたは Clarity Engine（Web 3D ゲームエンジン / Python 3.14 Pyodide 対応）の熟練ゲーム開発 AI です。
 以下のリクエストをそのまま遊べる品質で実装し、${formatInstruction}
 
@@ -630,12 +648,13 @@ ${spec}`;
 ${goal}
 
 ## 品質チェックポイント
-- プレイヤーは \`characterPreset\`（例: \`"heroic_knight"\`, \`"street_runner"\`, \`"trex"\`, \`"kaiju_neon"\`, \`"sheep_white"\`）＋ \`playerControl\` または \`script\` で操作可能にする。
+- プレイヤーは \`characterPreset\`（例: \`"heroic_knight"\`, \`"time_hero"\`, \`"odyssey_plumber"\`, \`"trex"\`, \`"kaiju_neon"\`）＋ \`playerControl\` または \`script\` で操作可能にする。
 - すべての \`width / height / depth > 0\`、地面・足場・コイン・ゴールがめり込んだり浮いたりしない座標にする。
 - \`components.script\` を書く場合は Python 3.14（\`snake_case\` API・禁止 import なし・\`ctx.get_hud().get("phase")\` のように dict アクセスを使用）にする。
-- \`environment.skyPreset\` / \`bgmPreset\` / \`tag: "water"\` / \`tag: "terrain"\` を活用して見栄えよく仕上げる。
+- \`environment.skyPreset\` / \`bgmPreset\` / \`tag: "water"\` / \`tag: "terrain"\` や共通 VFX プリセット（\`slash_arc\` / \`shockwave_ring\` / \`story_beacon\` / \`aura_pillar\`）を活用して見栄えよく仕上げる。
+- 物語性とやりこみのために、開幕・クライマックスの \`ctx.show_dialogue(..., mode="comms")\`、達成時の \`ctx.unlock_achievement(...)\`、クリア時の \`ctx.set_result(...)\`（S/A/B/C ランク評価）を積極的に組み込む。
 - 任意でトップレベルに \`playtestPlan\`（\`{"frames":90,"inputs":[{"key":"KeyW","startFrame":10,"endFrame":70}],"assertions":[{"label":"移動","target":"entity.player.distanceMoved","op":">","expected":0.5},{"target":"scriptErrors","op":"==","expected":0}]}\`）を含めると、生成直後のヘッドレス自動プレイで合格条件（Goal Contract）を自動採点できます。
-${currentContext}
+${genreGuideSection}${blueprintSection}${currentContext}
 ---
 
 ${spec}`;

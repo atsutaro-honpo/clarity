@@ -658,6 +658,30 @@ export {
   type ParticleEmitOptions,
 } from './fx/ParticleSystem';
 export {
+  detectGameGenre,
+  getGenreGoldenGuide,
+  formatGenreGoldenGuideMarkdown,
+  buildArchitectPrompt,
+  parseArchitectBlueprint,
+  formatBlueprintForBuilderPrompt,
+  type AIGameGenre,
+  type GenreGoldenGuide,
+  type AIGameBlueprint,
+} from './core/aiArchitect';
+export {
+  LEARNING_PROGRESS_STORAGE_KEY,
+  CURRICULUM_STAGES,
+  SAMPLE_REMIX_MISSIONS,
+  loadCompletedStages,
+  markStageCompleted,
+  findLineByPattern,
+  resolveMissionTarget,
+  type CurriculumStageNumber,
+  type CurriculumStageMeta,
+  type RemixMissionDifficulty,
+  type SampleRemixMission,
+} from './core/learningCatalog';
+export {
   DIALOGUE_VAR_KEY,
   DIALOGUE_LAST_ID_VAR_KEY,
   GAME_ID_VAR_KEY,

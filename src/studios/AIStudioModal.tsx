@@ -36,6 +36,7 @@ export interface AIStudioModalProps {
   onSetAIBridgeConfirm: (requireConfirm: boolean) => void;
   onSpawnPresetCharacter: (name: string, appearance: CharacterAppearance) => void;
   onLoadWorldPreset: (biome: WorldBiomeKey, timeOfDay: TimeOfDayKey) => void;
+  onOpenScriptBlankDrill?: (entityId: string) => void;
   onPlayNow: () => void;
   onClose: () => void;
 }
@@ -53,6 +54,7 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
   onSetAIBridgeConfirm,
   onSpawnPresetCharacter,
   onLoadWorldPreset,
+  onOpenScriptBlankDrill,
   onPlayNow,
   onClose,
 }) => {
@@ -327,6 +329,7 @@ export const AIStudioModal: React.FC<AIStudioModalProps> = ({
               assetEntries={assetEntries}
               worldPresetEntries={worldPresetEntries}
               onPlayNow={onPlayNow}
+              onOpenScriptBlankDrill={onOpenScriptBlankDrill}
             />
           )}
 

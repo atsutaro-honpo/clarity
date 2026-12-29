@@ -3,17 +3,22 @@ import {
   autoFixPythonApiCode,
   autoFixSceneIssues,
   buildAISelfRepairPrompt,
+  buildArchitectPrompt,
   buildWebAIBuilderPrompt,
+  detectGameGenre,
   diagnoseSceneAsync,
   diffScenes,
   executeAIBridgeTool,
   explainPythonError,
   extractAIJsonPayload,
+  getGenreGoldenGuide,
   getSceneSummary,
+  parseArchitectBlueprint,
   previewBatchOpsOnScene,
   serializeEntity,
   validateScopedBatchOps,
   verifySceneRuntimePlaytest,
+  type AIGameBlueprint,
   type AISpecAssetEntry,
   type AISpecWorldPresetEntry,
   type BehaviorPackId,
@@ -30,6 +35,7 @@ import { getAssetById } from '../../games/AssetCatalog';
 import {
   VISUAL_CATEGORY_LABEL_JA,
   buildVisualRepairPrompt,
+  callByokProvider,
   clampPlaytestFrames,
   estimateByokPromptCost,
   estimatePromptTokens,
@@ -65,6 +71,7 @@ export interface AIBuilderTabProps {
   assetEntries: readonly AISpecAssetEntry[];
   worldPresetEntries: readonly AISpecWorldPresetEntry[];
   onPlayNow: () => void;
+  onOpenScriptBlankDrill?: (entityId: string) => void;
 }
 
 export const AIBuilderTab: React.FC<AIBuilderTabProps> = ({
@@ -76,6 +83,7 @@ export const AIBuilderTab: React.FC<AIBuilderTabProps> = ({
   assetEntries,
   worldPresetEntries,
   onPlayNow,
+  onOpenScriptBlankDrill,
 }) => {
   const [ideaJa, setIdeaJa] = useState(
     () =>
@@ -115,6 +123,7 @@ export const AIBuilderTab: React.FC<AIBuilderTabProps> = ({
   const [lastVisualInspection, setLastVisualInspection] = useState<VisualInspectionResult | null>(
     null
   );
+  const [lastBlueprint, setLastBlueprint] = useState<AIGameBlueprint | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
   // Multi-turn iterative chat history with per-turn diff & undo snapshots
@@ -205,7 +214,8 @@ export const AIBuilderTab: React.FC<AIBuilderTabProps> = ({
   const buildCurrentPrompt = (
     overrideGoal?: string,
     overrideMode?: AIBuilderMode,
-    jsonOnly = false
+    jsonOnly = false,
+    blueprint?: AIGameBlueprint | null
   ): string => {
     const engine = engineRef.current;
     const activeMode = overrideMode ?? builderMode;
@@ -219,6 +229,7 @@ export const AIBuilderTab: React.FC<AIBuilderTabProps> = ({
       worldPresets: worldPresetEntries,
       compactSpec: isRemix ? compactRemixSpec : false,
       jsonOnlyOutput: jsonOnly,
+      blueprint: blueprint ?? undefined,
       currentSummary: isRemix && engine ? getSceneSummary(engine.scene) : undefined,
       ...(activeMode === 'scoped_remix'
         ? {
@@ -1181,10 +1192,6 @@ export const AIBuilderTab: React.FC<AIBuilderTabProps> = ({
       return;
     }
 
-    const initialPrompt =
-      options?.overridePrompt ??
-      buildCurrentPrompt(displayGoal, activeMode, byokConfig.enforceJson !== false);
-
     const conversationHistory =
       options?.followUpGoal && chatTurns.length > 0
         ? buildCompactConversationHistory(chatTurns)
@@ -1200,6 +1207,7 @@ export const AIBuilderTab: React.FC<AIBuilderTabProps> = ({
     setBusy(true);
     setStatusKind('idle');
     setLastScopedViolations(null);
+    setLastBlueprint(null);
     setStreamStats(null);
     setByokProgress('🤖 AI 直接生成を開始します...');
     setStatusMsg(
@@ -1209,9 +1217,55 @@ export const AIBuilderTab: React.FC<AIBuilderTabProps> = ({
     );
 
     try {
+      let architectBlueprint: AIGameBlueprint | null = null;
+      const shouldRunArchitect =
+        activeMode === 'new' &&
+        !options?.overridePrompt &&
+        byokConfig.enableTwoStageArchitect !== false;
+
+      if (shouldRunArchitect) {
+        const detectedGenre = detectGameGenre(displayGoal);
+        setByokProgress('📐 Stage 1/2: 設計ブループリントを立案中...');
+        try {
+          const rawArch = await callByokProvider(
+            byokConfig,
+            buildArchitectPrompt(displayGoal, detectedGenre),
+            {
+              enforceJson: true,
+              maxOutputTokens: 1200,
+              signal: controller.signal,
+            }
+          );
+          const parsedBp = parseArchitectBlueprint(rawArch, detectedGenre);
+          if (parsedBp) {
+            architectBlueprint = parsedBp;
+            setLastBlueprint(parsedBp);
+          }
+        } catch (archErr) {
+          if (
+            (archErr instanceof DOMException && archErr.name === 'AbortError') ||
+            (archErr instanceof Error && archErr.name === 'AbortError')
+          ) {
+            throw archErr;
+          }
+          // Architect stage is best-effort; gracefully fall back to Stage 2 Builder.
+          architectBlueprint = null;
+        }
+        setByokProgress('🛠️ Stage 2/2: 設計ブループリントに沿ってシーンを構築中...');
+      }
+
+      const stage2Prompt =
+        options?.overridePrompt ??
+        buildCurrentPrompt(
+          displayGoal,
+          activeMode,
+          byokConfig.enforceJson !== false,
+          architectBlueprint
+        );
+
       const result = await runByokGenerateWithSelfRepair<ParsedAIPayload>({
         config: byokConfig,
-        initialPrompt,
+        initialPrompt: stage2Prompt,
         conversationHistory,
         signal: controller.signal,
         onProgress: (msg) => {
@@ -2130,6 +2184,72 @@ export const AIBuilderTab: React.FC<AIBuilderTabProps> = ({
             </button>
           </div>
         </div>
+        {lastBlueprint && (
+          <div
+            data-testid="ai-architect-blueprint-card"
+            style={{
+              marginTop: 8,
+              padding: '9px 11px',
+              borderRadius: 9,
+              border: '1px solid rgba(56, 189, 248, 0.45)',
+              background: 'rgba(12, 74, 110, 0.25)',
+              fontSize: 11.5,
+              color: '#e0f2fe',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 5,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+              <strong style={{ color: '#7dd3fc' }}>
+                📐 設計ブループリント: {lastBlueprint.titleJa}
+              </strong>
+              <span
+                style={{
+                  fontSize: 10.5,
+                  fontWeight: 700,
+                  padding: '1px 7px',
+                  borderRadius: 999,
+                  background: 'rgba(56, 189, 248, 0.2)',
+                  border: '1px solid rgba(125, 211, 252, 0.45)',
+                  color: '#bae6fd',
+                }}
+              >
+                {getGenreGoldenGuide(lastBlueprint.genre).labelJa}
+              </span>
+            </div>
+            <div style={{ fontSize: 11, color: '#cbd5e1' }}>
+              クリア条件: {lastBlueprint.winConditionJa}
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
+              {lastBlueprint.recommendedPresets.map((p) => (
+                <span
+                  key={p}
+                  style={{
+                    fontSize: 10,
+                    padding: '1px 6px',
+                    borderRadius: 999,
+                    background: 'rgba(15, 23, 42, 0.8)',
+                    border: '1px solid rgba(148, 163, 184, 0.35)',
+                    color: '#e2e8f0',
+                  }}
+                >
+                  {p}
+                </span>
+              ))}
+              {lastBlueprint.dialogueBeats.length > 0 && (
+                <span style={{ fontSize: 10, color: '#fde68a', marginLeft: 4 }}>
+                  💬 会話 {lastBlueprint.dialogueBeats.length}件
+                </span>
+              )}
+              {lastBlueprint.achievements.length > 0 && (
+                <span style={{ fontSize: 10, color: '#86efac', marginLeft: 4 }}>
+                  🏆 実績 {lastBlueprint.achievements.length}件
+                </span>
+              )}
+            </div>
+          </div>
+        )}
         {byokProgress && (
           <div
             role="status"
@@ -2279,6 +2399,26 @@ export const AIBuilderTab: React.FC<AIBuilderTabProps> = ({
               >
                 ▶ 今すぐ遊ぶ
               </button>
+              {onOpenScriptBlankDrill && (() => {
+                const entities = engineRef.current?.getSnapshot().entities ?? [];
+                const preferredIds = new Set<string>([
+                  ...(lastDiff?.updatedEntities.map((e) => e.id) ?? []),
+                  ...(lastDiff?.addedEntities.map((e) => e.id) ?? []),
+                ]);
+                const target =
+                  entities.find((e) => preferredIds.has(e.id) && Boolean(e.components.script)) ??
+                  entities.find((e) => Boolean(e.components.script));
+                if (!target) return null;
+                return (
+                  <button
+                    type="button"
+                    onClick={() => onOpenScriptBlankDrill(target.id)}
+                    style={actionBtn('#5b21b6', '#a78bfa', '#f5f3ff')}
+                  >
+                    📝 穴埋め問題で学ぶ
+                  </button>
+                );
+              })()}
               <button
                 type="button"
                 onClick={handleUndo}
@@ -2289,6 +2429,52 @@ export const AIBuilderTab: React.FC<AIBuilderTabProps> = ({
             </>
           )}
         </div>
+        {appliedOnce && lastDiff && lastDiff.explanationsJa.length > 0 && (() => {
+          const entities = engineRef.current?.getSnapshot().entities ?? [];
+          const preferredIds = new Set<string>([
+            ...lastDiff.updatedEntities.map((e) => e.id),
+            ...lastDiff.addedEntities.map((e) => e.id),
+          ]);
+          const drillTarget =
+            entities.find((e) => preferredIds.has(e.id) && Boolean(e.components.script)) ??
+            entities.find((e) => Boolean(e.components.script));
+          return (
+            <div
+              style={{
+                marginTop: 8,
+                padding: '9px 11px',
+                borderRadius: 10,
+                border: '1px solid rgba(167, 139, 250, 0.45)',
+                background: 'linear-gradient(135deg, rgba(76, 29, 149, 0.25), rgba(14, 116, 144, 0.18))',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 5,
+              }}
+            >
+              <div style={{ fontSize: 12, fontWeight: 700, color: '#ddd6fe' }}>
+                💡 AIが作ったポイント（日本語解説）
+              </div>
+              {lastDiff.explanationsJa.slice(0, 3).map((line, idx) => (
+                <div key={`learn-exp-${idx}`} style={{ fontSize: 11.5, color: '#e2e8f0', lineHeight: 1.4 }}>
+                  ・{line}
+                </div>
+              ))}
+              {onOpenScriptBlankDrill && drillTarget && (
+                <button
+                  type="button"
+                  onClick={() => onOpenScriptBlankDrill(drillTarget.id)}
+                  style={{
+                    ...actionBtn('#6d28d9', '#c4b5fd', '#ffffff'),
+                    alignSelf: 'flex-start',
+                    marginTop: 3,
+                  }}
+                >
+                  📝 「{drillTarget.name}」のスクリプトを穴埋め問題にして挑戦
+                </button>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       {/* Status / Visual QA / Playtest / Diagnostics / Diff */}

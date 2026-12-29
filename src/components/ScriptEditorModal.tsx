@@ -41,6 +41,10 @@ export interface ScriptEditorModalProps {
   isPlaying?: boolean;
   scriptEntities?: ReadonlyArray<{ id: string; name: string }>;
   activeEntityId?: string;
+  initialLine?: number | null;
+  autoStartBlankDrill?: boolean;
+  initialOneLineChallengeId?: string | null;
+  missionBanner?: { titleJa: string; hintJa: string } | null;
   onSelectScriptEntity?: (entityId: string) => void;
   onStopPlay?: () => void;
   onChangeCode: (nextCode: string) => void;
@@ -104,6 +108,10 @@ export const ScriptEditorModal: React.FC<ScriptEditorModalProps> = ({
   isPlaying = false,
   scriptEntities,
   activeEntityId,
+  initialLine = null,
+  autoStartBlankDrill = false,
+  initialOneLineChallengeId = null,
+  missionBanner = null,
   onSelectScriptEntity,
   onStopPlay,
   onChangeCode,
@@ -115,6 +123,9 @@ export const ScriptEditorModal: React.FC<ScriptEditorModalProps> = ({
   const editorRef = useRef<CodeEditorHandle | null>(null);
   const debugSessionRef = useRef<ScriptDebugSession | null>(null);
   const popoutWinRef = useRef<Window | null>(null);
+  const autoBlankStartedKeyRef = useRef<string | null>(null);
+  const lastRuntimeErrorRef = useRef<string | undefined>(undefined);
+  const [missionBannerDismissed, setMissionBannerDismissed] = useState(false);
 
   const isNarrowViewport = typeof window !== 'undefined' && window.innerWidth < 900;
   const [layoutMode, setLayoutMode] = useState<ScriptEditorLayoutMode>(() =>
@@ -177,6 +188,63 @@ export const ScriptEditorModal: React.FC<ScriptEditorModalProps> = ({
     }, 180);
     return () => window.clearTimeout(timer);
   }, [code, pyReady]);
+
+  // 指定行へジャンプ（サンプル改造ミッション等）
+  useEffect(() => {
+    if (!initialLine || initialLine < 1) return;
+    const timer = window.setTimeout(() => {
+      editorRef.current?.revealLine(initialLine);
+    }, 140);
+    return () => window.clearTimeout(timer);
+  }, [initialLine, activeEntityId]);
+
+  // 1行改造チャレンジの直接起動
+  useEffect(() => {
+    if (!initialOneLineChallengeId) return;
+    setShowSidebar(true);
+    setSidebarTab('challenge');
+    setActiveChallengeId(initialOneLineChallengeId);
+  }, [initialOneLineChallengeId]);
+
+  // AI生成直後の穴埋めドリル自動起動（StrictMode二重実行ガード付き）
+  useEffect(() => {
+    if (!autoStartBlankDrill) {
+      autoBlankStartedKeyRef.current = null;
+      return;
+    }
+    const key = `${activeEntityId ?? entityName}:autoBlank`;
+    if (autoBlankStartedKeyRef.current === key) return;
+    autoBlankStartedKeyRef.current = key;
+    setShowSidebar(true);
+    setSidebarTab('challenge');
+    const generated = createBlankChallenge(code, 2);
+    if (!generated) {
+      setBlankResult(null);
+      setChallengeStatus({
+        ok: false,
+        message: '穴あき対象（apply_damage / raycast / self.vy / set_variable / transform 等）が見つかりませんでした。別のスクリプトを試すかコードを読んでみましょう。',
+      });
+      return;
+    }
+    setBlankChallenge(generated);
+    setBlankResult(null);
+    setChallengeStatus(null);
+    onChangeCode(generated.blankedCode);
+  }, [autoStartBlankDrill, activeEntityId, entityName, code, onChangeCode]);
+
+  // 新規ランタイムエラー発生時に先生モード（診断タブ）を自動で開く
+  useEffect(() => {
+    const trimmed = runtimeError?.trim() || '';
+    if (trimmed && trimmed !== lastRuntimeErrorRef.current) {
+      setShowSidebar(true);
+      setSidebarTab('coach');
+    }
+    lastRuntimeErrorRef.current = trimmed || undefined;
+  }, [runtimeError]);
+
+  useEffect(() => {
+    setMissionBannerDismissed(false);
+  }, [missionBanner?.titleJa]);
 
   // コード変更でデバッグセッションを自動リセット（ブレイクポイントは維持しつつ範囲外だけ除外）
   useEffect(() => {
@@ -829,6 +897,51 @@ export const ScriptEditorModal: React.FC<ScriptEditorModalProps> = ({
           </button>
         </div>
       </div>
+
+      {/* ミッションバナー（サンプル改造ミッション起動時） */}
+      {missionBanner && !missionBannerDismissed && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            padding: '7px 12px',
+            background: 'linear-gradient(90deg, rgba(14, 116, 144, 0.45), rgba(67, 56, 202, 0.42))',
+            borderBottom: '1px solid rgba(56, 189, 248, 0.4)',
+            color: '#e0f2fe',
+            fontSize: 12,
+          }}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+            <div style={{ fontWeight: 700, color: '#7dd3fc' }}>
+              🛠️ ミッション: {missionBanner.titleJa}
+              {initialLine ? ` (L${initialLine})` : ''}
+            </div>
+            <div style={{ fontSize: 11.5, color: '#e2e8f0', lineHeight: 1.4 }}>
+              💡 {missionBanner.hintJa}
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+            {initialLine && (
+              <button
+                type="button"
+                style={btnStyle(true)}
+                onClick={() => editorRef.current?.revealLine(initialLine)}
+              >
+                📍 L{initialLine}へ
+              </button>
+            )}
+            <button
+              type="button"
+              style={btnStyle()}
+              onClick={() => setMissionBannerDismissed(true)}
+            >
+              閉じる
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* メイン編集領域 */}
       <div

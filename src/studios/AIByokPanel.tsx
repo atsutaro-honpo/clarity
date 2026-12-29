@@ -40,6 +40,7 @@ export const AIByokPanel: React.FC<AIByokPanelProps> = ({
   const enablePlaytest = config.enableRuntimePlaytest !== false;
   const enableStreaming = config.enableStreaming !== false;
   const enableVisualInspect = config.enableVisualInspect !== false;
+  const enableTwoStageArchitect = config.enableTwoStageArchitect !== false;
   const playtestFrames = clampPlaytestFrames(config.playtestFrames);
 
   const [testingConn, setTestingConn] = useState(false);
@@ -486,6 +487,16 @@ export const AIByokPanel: React.FC<AIByokPanelProps> = ({
                 onChange={(e) => updateConfig({ enableVisualInspect: e.target.checked })}
               />
               👁️ 生成後にビューポート画像を AI 視覚チェック＆自動修復
+            </label>
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={enableTwoStageArchitect}
+                disabled={busy}
+                onChange={(e) => updateConfig({ enableTwoStageArchitect: e.target.checked })}
+              />
+              📐 2段階生成（設計ブループリント立案 → シーン構築）
             </label>
           </div>
 

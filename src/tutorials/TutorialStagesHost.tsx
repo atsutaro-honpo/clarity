@@ -1,5 +1,10 @@
-import React, { useState } from 'react';
-import type { EngineSnapshot, GameEngine } from '../engine';
+import React, { useEffect, useState } from 'react';
+import {
+  markStageCompleted,
+  type CurriculumStageNumber,
+  type EngineSnapshot,
+  type GameEngine,
+} from '../engine';
 import type { UIExperienceMode } from '../components/editor/editorStyles';
 import {
   FAST_SPIN_SCRIPT,
@@ -27,6 +32,8 @@ export interface TutorialStagesHostProps {
   isMobile: boolean;
   playOnlyMode: boolean;
   stage1Step: Stage1StepId | null;
+  requestedStage?: { stage: CurriculumStageNumber; token: number } | null;
+  onStageCompleted?: (stage: CurriculumStageNumber) => void;
   onSetStage1Step: (step: Stage1StepId | null) => void;
   onMarkStage1Done: () => void;
   onChangeUIMode: (mode: UIExperienceMode) => void;
@@ -41,6 +48,8 @@ export const TutorialStagesHost: React.FC<TutorialStagesHostProps> = ({
   isMobile,
   playOnlyMode,
   stage1Step,
+  requestedStage = null,
+  onStageCompleted,
   onSetStage1Step,
   onMarkStage1Done,
   onChangeUIMode,
@@ -54,6 +63,33 @@ export const TutorialStagesHost: React.FC<TutorialStagesHostProps> = ({
   const [stage5Step, setStage5Step] = useState<Stage5StepId | null>(null);
   const [stage6Step, setStage6Step] = useState<Stage6StepId | null>(null);
   const [stage7Step, setStage7Step] = useState<Stage7StepId | null>(null);
+
+  const recordStageDone = (stage: CurriculumStageNumber): void => {
+    markStageCompleted(stage);
+    onStageCompleted?.(stage);
+  };
+
+  useEffect(() => {
+    if (!requestedStage) return;
+    setStage2Step(null);
+    setStage3Step(null);
+    setStage4Step(null);
+    setStage5Step(null);
+    setStage6Step(null);
+    setStage7Step(null);
+    if (requestedStage.stage === 1) {
+      onSetStage1Step('place_player');
+    } else {
+      onSetStage1Step(null);
+      if (requestedStage.stage === 2) setStage2Step('place_box');
+      else if (requestedStage.stage === 3) setStage3Step('switch_2d');
+      else if (requestedStage.stage === 4) setStage4Step('try_sunset');
+      else if (requestedStage.stage === 5) setStage5Step('place_enemy');
+      else if (requestedStage.stage === 6) setStage6Step('place_script_obj');
+      else if (requestedStage.stage === 7) setStage7Step('overview_mcp');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestedStage?.token]);
 
   if (playOnlyMode) return null;
 
@@ -121,10 +157,14 @@ export const TutorialStagesHost: React.FC<TutorialStagesHostProps> = ({
             if (snapshot.mode === 'play') {
               engineRef.current?.stopPlay();
             }
+            recordStageDone(1);
             onMarkStage1Done();
             setStage2Step('place_box');
           }}
-          onFinish={onMarkStage1Done}
+          onFinish={() => {
+            recordStageDone(1);
+            onMarkStage1Done();
+          }}
           onSkip={onMarkStage1Done}
         />
       )}
@@ -179,10 +219,14 @@ export const TutorialStagesHost: React.FC<TutorialStagesHostProps> = ({
             if (snapshot.mode === 'play') {
               engineRef.current?.stopPlay();
             }
+            recordStageDone(2);
             setStage2Step(null);
             setStage3Step('switch_2d');
           }}
-          onFinish={() => setStage2Step(null)}
+          onFinish={() => {
+            recordStageDone(2);
+            setStage2Step(null);
+          }}
           onSkip={() => setStage2Step(null)}
         />
       )}
@@ -212,10 +256,14 @@ export const TutorialStagesHost: React.FC<TutorialStagesHostProps> = ({
             if (snapshot.mode === 'play') {
               engineRef.current?.stopPlay();
             }
+            recordStageDone(3);
             setStage3Step(null);
             setStage4Step('try_sunset');
           }}
-          onFinish={() => setStage3Step(null)}
+          onFinish={() => {
+            recordStageDone(3);
+            setStage3Step(null);
+          }}
           onSkip={() => setStage3Step(null)}
         />
       )}
@@ -244,10 +292,14 @@ export const TutorialStagesHost: React.FC<TutorialStagesHostProps> = ({
             if (snapshot.mode === 'play') {
               engineRef.current?.stopPlay();
             }
+            recordStageDone(4);
             setStage4Step(null);
             setStage5Step('place_enemy');
           }}
-          onFinish={() => setStage4Step(null)}
+          onFinish={() => {
+            recordStageDone(4);
+            setStage4Step(null);
+          }}
           onSkip={() => setStage4Step(null)}
         />
       )}
@@ -321,10 +373,14 @@ export const TutorialStagesHost: React.FC<TutorialStagesHostProps> = ({
             if (snapshot.mode === 'play') {
               engineRef.current?.stopPlay();
             }
+            recordStageDone(5);
             setStage5Step(null);
             setStage6Step('place_script_obj');
           }}
-          onFinish={() => setStage5Step(null)}
+          onFinish={() => {
+            recordStageDone(5);
+            setStage5Step(null);
+          }}
           onSkip={() => setStage5Step(null)}
         />
       )}
@@ -378,10 +434,14 @@ export const TutorialStagesHost: React.FC<TutorialStagesHostProps> = ({
             if (snapshot.mode === 'play') {
               engineRef.current?.stopPlay();
             }
+            recordStageDone(6);
             setStage6Step(null);
             setStage7Step('overview_mcp');
           }}
-          onFinish={() => setStage6Step(null)}
+          onFinish={() => {
+            recordStageDone(6);
+            setStage6Step(null);
+          }}
           onSkip={() => setStage6Step(null)}
         />
       )}
@@ -428,10 +488,14 @@ export const TutorialStagesHost: React.FC<TutorialStagesHostProps> = ({
           }}
           onAdvance={(next) => setStage7Step(next)}
           onOpenObjectStudio={() => {
+            recordStageDone(7);
             setStage7Step(null);
             onOpenObjectStudio();
           }}
-          onFinish={() => setStage7Step(null)}
+          onFinish={() => {
+            recordStageDone(7);
+            setStage7Step(null);
+          }}
           onSkip={() => setStage7Step(null)}
         />
       )}

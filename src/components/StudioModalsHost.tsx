@@ -7,6 +7,7 @@ import {
   type EngineSnapshot,
   type Entity,
   type GameEngine,
+  type SampleRemixMission,
   type ScriptBehavior,
   createDefaultBehavior,
   normalizeCharacterAppearance,
@@ -84,6 +85,20 @@ const ScriptEditorModal = lazy(
     }))
   )
 );
+const LearningHubModal = lazy(
+  retryImport(() =>
+    import('./LearningHubModal').then((m) => ({
+      default: m.LearningHubModal,
+    }))
+  )
+);
+
+export interface ScriptModalLaunchOptions {
+  initialLine?: number | null;
+  autoStartBlankDrill?: boolean;
+  initialOneLineChallengeId?: string | null;
+  missionBanner?: { titleJa: string; hintJa: string } | null;
+}
 
 export interface PendingAIConfirmState {
   id: number;
@@ -135,7 +150,15 @@ export interface StudioModalsHostProps {
   onLoadWorldPreset: (biome: WorldBiomeKey, timeOfDay: TimeOfDayKey) => void;
   onOpenAIStudio?: (intent?: AIStudioLaunchIntent) => void;
   onCloseAIStudio: () => void;
+  onOpenScriptBlankDrill?: (entityId: string) => void;
+  showLearningHub?: boolean;
+  completedStages?: readonly number[];
+  onStartLearningStage?: (stage: 1 | 2 | 3 | 4 | 5 | 6 | 7) => void;
+  onStartOneLineChallenge?: (challengeId: string) => void;
+  onStartRemixMission?: (mission: SampleRemixMission) => void;
+  onCloseLearningHub?: () => void;
   scriptModalEntityId: string | null;
+  scriptModalOptions?: ScriptModalLaunchOptions | null;
   onSelectScriptEntity: (entityId: string) => void;
   onCloseScriptModal: () => void;
   pendingAIConfirm: PendingAIConfirmState | null;
@@ -177,7 +200,15 @@ export const StudioModalsHost: React.FC<StudioModalsHostProps> = ({
   onLoadWorldPreset,
   onOpenAIStudio,
   onCloseAIStudio,
+  onOpenScriptBlankDrill,
+  showLearningHub = false,
+  completedStages = [],
+  onStartLearningStage,
+  onStartOneLineChallenge,
+  onStartRemixMission,
+  onCloseLearningHub,
   scriptModalEntityId,
+  scriptModalOptions = null,
   onSelectScriptEntity,
   onCloseScriptModal,
   pendingAIConfirm,
@@ -475,6 +506,7 @@ export const StudioModalsHost: React.FC<StudioModalsHostProps> = ({
                 engine.focusEntity(added.id);
               }}
               onLoadWorldPreset={onLoadWorldPreset}
+              onOpenScriptBlankDrill={onOpenScriptBlankDrill}
               onPlayNow={() => {
                 onCloseAIStudio();
                 engineRef.current?.play();
@@ -485,16 +517,36 @@ export const StudioModalsHost: React.FC<StudioModalsHostProps> = ({
         </ModalErrorBoundary>
       )}
 
+      {showLearningHub && onCloseLearningHub && onStartLearningStage && onStartOneLineChallenge && onStartRemixMission && (
+        <ModalErrorBoundary title="Learning Hub" onClose={onCloseLearningHub}>
+          <Suspense fallback={null}>
+            <LearningHubModal
+              isMobile={isMobile}
+              completedStages={completedStages}
+              onStartStage={onStartLearningStage}
+              onStartOneLineChallenge={onStartOneLineChallenge}
+              onStartRemixMission={onStartRemixMission}
+              onClose={onCloseLearningHub}
+            />
+          </Suspense>
+        </ModalErrorBoundary>
+      )}
+
       {modalScriptEntity && modalScriptComp && (
         <ModalErrorBoundary title="Script Editor" onClose={onCloseScriptModal}>
           <Suspense fallback={null}>
             <ScriptEditorModal
+              key={`${modalScriptEntity.id}:${scriptModalOptions?.initialLine ?? ''}:${scriptModalOptions?.autoStartBlankDrill ? 'blank' : ''}:${scriptModalOptions?.initialOneLineChallengeId ?? ''}`}
               entityName={modalScriptEntity.name}
               entitySnapshot={modalScriptEntity}
               code={modalScriptComp.code ?? ''}
               enabled={modalScriptComp.enabled !== false}
               runtimeError={modalScriptComp.lastError}
               isPlaying={snapshot.mode === 'play'}
+              initialLine={scriptModalOptions?.initialLine ?? null}
+              autoStartBlankDrill={scriptModalOptions?.autoStartBlankDrill ?? false}
+              initialOneLineChallengeId={scriptModalOptions?.initialOneLineChallengeId ?? null}
+              missionBanner={scriptModalOptions?.missionBanner ?? null}
               onStopPlay={() => engineRef.current?.stopPlay()}
               scriptEntities={snapshot.entities
                 .filter((e) => Boolean(e.components.script))

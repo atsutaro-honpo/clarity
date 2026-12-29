@@ -12,11 +12,13 @@ import {
   type CameraMode,
   type CharacterAppearance,
   type ConsoleLogEntry,
+  type CurriculumStageNumber,
   type EngineSnapshot,
   GameEngine,
   type GameResultPayload,
   type GizmoMode,
   type HudState,
+  type SampleRemixMission,
   type ScriptBehavior,
   SimpleAABBPhysics,
   ThreeRenderer,
@@ -29,11 +31,14 @@ import {
   getVoxelBlockIcons,
   isPythonRuntimeLoading,
   isPythonRuntimeReady,
+  loadCompletedStages,
+  markStageCompleted,
   onPythonRuntimeStatusChange,
   parseAchievementToast,
   parseDialogueState,
   parseResultPayload,
   preloadPythonRuntime,
+  resolveMissionTarget,
   sampleSceneTerrainHeight,
 } from './engine';
 import {
@@ -80,10 +85,10 @@ import {
   CommandPaletteModal,
   buildEditorCommandPaletteActions,
 } from './components/CommandPaletteModal';
-import { StudioModalsHost } from './components/StudioModalsHost';
+import { StudioModalsHost, type ScriptModalLaunchOptions } from './components/StudioModalsHost';
 import type { AIStudioLaunchIntent } from './studios/aiStudioLaunch';
 import { SHOW_LEGACY_TUTORIALS, STAGE1_STORAGE_KEY } from './tutorials/tutorialConfig';
-import { createBaseplateSceneJSON } from './tutorials/baseplateScene';
+import { createBaseplateSceneJSON, createStarterScriptBoxOptions } from './tutorials/baseplateScene';
 import type { Stage1StepId } from './tutorials/Stage1Tutorial';
 import { TutorialStagesHost } from './tutorials/TutorialStagesHost';
 import { useIsMobile } from './hooks/useIsMobile';
@@ -137,7 +142,18 @@ export const App: React.FC = () => {
   });
   const [showAIStudio, setShowAIStudio] = useState(false);
   const [aiStudioIntent, setAiStudioIntent] = useState<AIStudioLaunchIntent | null>(null);
+  const [showLearningHub, setShowLearningHub] = useState(false);
+  const [completedStages, setCompletedStages] = useState<CurriculumStageNumber[]>(() =>
+    loadCompletedStages()
+  );
+  const [requestedTutorialStage, setRequestedTutorialStage] = useState<{
+    stage: CurriculumStageNumber;
+    token: number;
+  } | null>(null);
   const [scriptModalEntityId, setScriptModalEntityId] = useState<string | null>(null);
+  const [scriptModalOptions, setScriptModalOptions] = useState<ScriptModalLaunchOptions | null>(
+    null
+  );
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [editorToast, setEditorToast] = useState<string | null>(null);
   const editorToastTimerRef = useRef<number | null>(null);
@@ -856,7 +872,7 @@ export const App: React.FC = () => {
 
   const handleLoadTutorial = async (
     tutorial: TutorialDefinition,
-    options?: { autoPlay?: boolean }
+    options?: { autoPlay?: boolean; playOnly?: boolean }
   ): Promise<void> => {
     const engine = engineRef.current;
     if (!engine) return;
@@ -866,6 +882,15 @@ export const App: React.FC = () => {
     setActiveTutorial(tutorial);
     setCompletedSteps({});
     setShowTutorialGuide(!options?.autoPlay);
+    if (options?.playOnly) {
+      setPlayOnlyMode(true);
+      setShowObjectBrowser(false);
+      setShowAssetBrowser(false);
+      setShowEditorPanel(false);
+      setStampTarget(null);
+    } else if (options?.autoPlay === false) {
+      setPlayOnlyMode(false);
+    }
 
     const physicsReady = tutorial.recommendedPhysics
       ? applyPhysicsByKey(tutorial.recommendedPhysics)
@@ -1065,7 +1090,72 @@ export const App: React.FC = () => {
     }
     engine.selectEntity(entityId, false);
     void preloadPythonRuntime().catch(() => {});
+    setScriptModalOptions(null);
     setScriptModalEntityId(entityId);
+  };
+
+  const handleOpenScriptBlankDrill = useCallback((entityId: string): void => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const target = engine.scene.get(entityId);
+    if (!target || !target.components.script) return;
+    setShowAIStudio(false);
+    setAiStudioIntent(null);
+    engine.selectEntity(entityId, false);
+    void preloadPythonRuntime().catch(() => {});
+    setScriptModalOptions({ autoStartBlankDrill: true });
+    setScriptModalEntityId(entityId);
+  }, []);
+
+  const handleStartLearningStage = useCallback((stage: CurriculumStageNumber): void => {
+    setShowLearningHub(false);
+    setPlayOnlyMode(false);
+    setRequestedTutorialStage({ stage, token: Date.now() });
+  }, []);
+
+  const handleStartOneLineChallenge = useCallback((challengeId: string): void => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    setShowLearningHub(false);
+    setPlayOnlyMode(false);
+    if (engine.getSnapshot().mode === 'play') {
+      engine.stopPlay();
+    }
+    let target = engine.getSnapshot().entities.find((e) => Boolean(e.components.script));
+    if (!target) {
+      target = engine.addEntity(createStarterScriptBoxOptions());
+    }
+    engine.selectEntity(target.id, false);
+    engine.focusEntity(target.id);
+    void preloadPythonRuntime().catch(() => {});
+    setScriptModalOptions({ initialOneLineChallengeId: challengeId });
+    setScriptModalEntityId(target.id);
+  }, []);
+
+  const handleStartRemixMission = async (mission: SampleRemixMission): Promise<void> => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    setShowLearningHub(false);
+    setPlayOnlyMode(false);
+    const { TUTORIAL_SCENES } = await import('./games/TutorialScenes');
+    const tutorial = TUTORIAL_SCENES.find((t) => t.id === mission.tutorialId);
+    if (!tutorial) {
+      notifyEditorToast('対象サンプルが見つかりませんでした');
+      return;
+    }
+    await handleLoadTutorial(tutorial, { autoPlay: false, playOnly: false });
+    const target = resolveMissionTarget(engine.getSnapshot().entities, mission);
+    if (!target) {
+      notifyEditorToast('このサンプルにスクリプト Entity がありません');
+      return;
+    }
+    engine.selectEntity(target.entity.id, false);
+    void preloadPythonRuntime().catch(() => {});
+    setScriptModalOptions({
+      initialLine: target.line,
+      missionBanner: { titleJa: mission.titleJa, hintJa: mission.hintJa },
+    });
+    setScriptModalEntityId(target.entity.id);
   };
 
   const handleOpenAIStudio = useCallback((intent?: AIStudioLaunchIntent): void => {
@@ -1118,6 +1208,19 @@ export const App: React.FC = () => {
     },
     [handleOpenAIStudio]
   );
+
+  const handleEnterPlayOnly = useCallback((): void => {
+    setPlayOnlyMode(true);
+    setShowObjectBrowser(false);
+    setShowAssetBrowser(false);
+    setShowEditorPanel(false);
+    setStampTarget(null);
+    setShowCommandPalette(false);
+    const engine = engineRef.current;
+    if (engine && engine.getSnapshot().mode !== 'play') {
+      engine.play();
+    }
+  }, []);
 
   const handleExitPlayOnly = (): void => {
     setPlayOnlyMode(false);
@@ -1372,6 +1475,7 @@ export const App: React.FC = () => {
           showEditorPanel={showEditorPanel}
           engineRef={engineRef}
           onExitPlayOnly={handleExitPlayOnly}
+          onEnterPlayOnly={handleEnterPlayOnly}
           onPlay={() => engineRef.current?.play()}
           onStopPlay={() => engineRef.current?.stopPlay()}
           onTogglePause={() => engineRef.current?.setPaused(!snapshot.isPaused)}
@@ -1380,6 +1484,7 @@ export const App: React.FC = () => {
           onToggleXRay={() => engineRef.current?.setXRayEnabled(!snapshot.xrayEnabled)}
           onOpenSampleGallery={() => setShowSampleGallery(true)}
           onOpenMyProjects={() => setShowMyProjectsModal(true)}
+          onOpenLearningHub={() => setShowLearningHub(true)}
           onOpenAIStudio={() => setShowAIStudio(true)}
           aiConnected={aiBridgeState.status === 'connected'}
           onToggleObjectBrowser={() => setShowObjectBrowser((v) => !v)}
@@ -1487,6 +1592,7 @@ export const App: React.FC = () => {
             hud.phase === 'playing'
           }
           fpsPointerLocked={fpsPointerLocked}
+          hasTouchControls={isMobile || isTouch}
           hasBottomHotbar={snapshot.uiWidgets.some(
             (w) => w.type === 'hotbar' && w.hotbarMode !== 'build'
           )}
@@ -1619,7 +1725,7 @@ export const App: React.FC = () => {
       />
 
       {/* Right Editor Debug Panel (Desktop Side / Mobile Bottom Sheet) */}
-      {showEditorPanel && (!isMobile || !playOnlyMode) && (
+      {showEditorPanel && !playOnlyMode && (
         (() => {
           const panel = (
           <DebugPanel
@@ -1905,9 +2011,25 @@ export const App: React.FC = () => {
           setShowAIStudio(false);
           setAiStudioIntent(null);
         }}
+        onOpenScriptBlankDrill={handleOpenScriptBlankDrill}
+        showLearningHub={showLearningHub}
+        completedStages={completedStages}
+        onStartLearningStage={handleStartLearningStage}
+        onStartOneLineChallenge={handleStartOneLineChallenge}
+        onStartRemixMission={(mission) => {
+          void handleStartRemixMission(mission);
+        }}
+        onCloseLearningHub={() => setShowLearningHub(false)}
         scriptModalEntityId={scriptModalEntityId}
-        onSelectScriptEntity={(id) => setScriptModalEntityId(id)}
-        onCloseScriptModal={() => setScriptModalEntityId(null)}
+        scriptModalOptions={scriptModalOptions}
+        onSelectScriptEntity={(id) => {
+          setScriptModalOptions(null);
+          setScriptModalEntityId(id);
+        }}
+        onCloseScriptModal={() => {
+          setScriptModalEntityId(null);
+          setScriptModalOptions(null);
+        }}
         pendingAIConfirm={pendingAIConfirm}
         onResolveAIConfirm={resolveCurrentAIConfirm}
       />
@@ -1955,6 +2077,11 @@ export const App: React.FC = () => {
         isMobile={isMobile}
         playOnlyMode={playOnlyMode}
         stage1Step={stage1Step}
+        requestedStage={requestedTutorialStage}
+        onStageCompleted={(stage) => {
+          const next = markStageCompleted(stage);
+          setCompletedStages(next);
+        }}
         onSetStage1Step={setStage1Step}
         onMarkStage1Done={markStage1Done}
         onChangeUIMode={handleChangeUIMode}

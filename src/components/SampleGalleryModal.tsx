@@ -12,7 +12,7 @@ import { SampleThumbnail } from './SampleThumbnails';
 
 export interface SampleGalleryModalProps {
   activeTutorialId: string | null;
-  onLoadTutorial: (tutorial: TutorialDefinition, options?: { autoPlay?: boolean }) => void;
+  onLoadTutorial: (tutorial: TutorialDefinition, options?: { autoPlay?: boolean; playOnly?: boolean }) => void;
   onClose: () => void;
 }
 
@@ -378,7 +378,7 @@ export const SampleGalleryModal: React.FC<SampleGalleryModalProps> = ({
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 2 }}>
                           <button
                             type="button"
-                            onClick={() => onLoadTutorial(tut, { autoPlay: true })}
+                            onClick={() => onLoadTutorial(tut, { autoPlay: true, playOnly: true })}
                             style={{
                               padding: '8px 6px',
                               borderRadius: 8,
@@ -534,7 +534,7 @@ export const SampleGalleryModal: React.FC<SampleGalleryModalProps> = ({
                           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 4 }}>
                             <button
                               type="button"
-                              onClick={() => onLoadTutorial(tut, { autoPlay: true })}
+                              onClick={() => onLoadTutorial(tut, { autoPlay: true, playOnly: true })}
                               style={{
                                 padding: '7px 6px',
                                 borderRadius: 7,
